@@ -2,57 +2,61 @@
 
 Spine is an enterprise-grade, high-performance distributed version control ecosystem and modern developer collaboration platform engineered entirely in safe systems Rust.
 
-This document describes the end-to-end architectural design, cryptographic storage engines, multi-tenant isolation boundaries, Git LFS data-flow pipelines, and disaster recovery guarantees of Spine.
+This document describes the end-to-end architectural design, cryptographic storage engines, multi-tenant isolation boundaries, Git LFS data-flow pipelines, Nerve CLI synchronization wire protocols, and cloud infrastructure guarantees of Spine.
 
 ---
 
 ## 1. System Ecosystem & Multi-Tier Topology
 
-Spine separates concerns cleanly between the decentralized client-side version control engine (**Spine VCS**) and the centralized enterprise collaboration platform (**Spine Forge**).
+Spine separates concerns cleanly between the decentralized client-side version control engine (**Spine VCS & Nerve CLI**), the centralized enterprise collaboration platform (**Spine Forge Backend & Spine Forge Web**), and the cloud persistence infrastructure.
 
 ```mermaid
 flowchart TD
     subgraph ClientTier["Developer Workstation"]
-        CLI["Spine CLI (spine)"]
+        NerveCLI["Nerve CLI (nerve) / Spine CLI (spine)"]
         GitClient["Standard Git / Git LFS Client"]
-        Browser["Web Browser (React + Vite SPA)"]
+        Browser["Modern Web Browser (Chrome, Firefox, Safari)"]
     end
 
-    subgraph EdgeTier["Edge & Gateway Services"]
-        ReverseProxy["Reverse Proxy (TLS Termination, Nginx / Traefik)"]
+    subgraph EdgeTier["Azure Edge & Ingress (spine-node-01-nsg)"]
+        Firewall["Azure Network Security Group (Port 80/443 Only)"]
+        ReverseProxy["NGINX Reverse Proxy & SSL Termination"]
+        Firewall --> ReverseProxy
     end
 
-    subgraph ForgeTier["Spine Forge Platform"]
-        API["Axum HTTP / WebSocket API Server"]
+    subgraph ServiceTier["Spine Application Services"]
+        SpineWeb["Spine Forge Web (Next.js 16 + React 19 + Turbopack)"]
+        AxumBackend["Spine Forge Backend (Rust Axum Async Gateway)"]
         AuthModule["Auth & RBAC Module (Session, PAT, Capability Tokens)"]
         LfsHandler["Git LFS v2 Handler & Capability Verifier"]
-        StorageEngine["Storage Abstraction Layer (Local CAS, S3 Provider)"]
         UploadRegistry["In-Flight Upload Registry (Durable Leases)"]
-        GCWorker["Garbage Collection Worker (Tombstone & Grace Period)"]
+        GCWorker["Garbage Collection Worker (Tombstones & Grace Period)"]
     end
 
-    subgraph DataTier["State & Persistence Tier"]
-        PG[("PostgreSQL 16+ (Metadata, RBAC, lfs_objects)")]
+    subgraph PersistenceTier["Storage & State Infrastructure"]
+        Postgres[("PostgreSQL 16+ (Metadata, RBAC, lfs_objects)")]
         RedisCache[("Redis 7+ (Sessions & Rate Limiting)")]
-        CAS[("Content-Addressed Storage (Chunks & Manifests)")]
+        SingleCopyDisk[("Azure Managed Data Disk (/mnt/spine-data)")]
     end
 
-    CLI -->|"Native Spine Protocol"| API
-    GitClient -->|"Git Smart HTTP & LFS Batch"| API
-    Browser -->|"HTTPS / WebSocket"| ReverseProxy
-    ReverseProxy --> API
+    NerveCLI -->|"Nerve Wire Protocol / REST (Port 443/80)"| Firewall
+    GitClient -->|"Git Smart HTTP & LFS Batch"| Firewall
+    Browser -->|"HTTPS / WebSocket"| Firewall
 
-    API --> AuthModule
-    API --> LfsHandler
+    ReverseProxy -->|"Forward UI Traffic"| SpineWeb
+    ReverseProxy -->|"Forward API / Git Traffic"| AxumBackend
+
+    AxumBackend --> AuthModule
+    AxumBackend --> LfsHandler
     LfsHandler --> UploadRegistry
-    LfsHandler --> StorageEngine
+    LfsHandler --> SingleCopyDisk
     GCWorker --> UploadRegistry
-    GCWorker --> StorageEngine
+    GCWorker --> SingleCopyDisk
 
-    API --> PG
-    API --> RedisCache
-    StorageEngine --> CAS
-    GCWorker --> PG
+    AxumBackend --> Postgres
+    AxumBackend --> RedisCache
+    SpineWeb --> Postgres
+    GCWorker --> Postgres
 ```
 
 ---
@@ -162,6 +166,58 @@ stateDiagram-v2
     CleanState --> [*] : Terminate
 ```
 
+### 2.4 Nerve CLI Architecture & Forge Integration
+
+`nerve` is the developer-facing command-line tool built upon the Spine VCS foundation. While `spine` provides low-level local VCS commands (`add`, `commit`, `branch`, `undo`), `nerve` layers first-class forge integration, remote synchronization, and credential management.
+
+```mermaid
+flowchart TD
+    subgraph NerveCore["Nerve CLI Architecture"]
+        Dispatcher["Command Dispatcher (nerve)"]
+        LocalOps["Local VCS Subsystem (spine-core, spine-journal)"]
+        RemoteOps["Remote Synchronization Subsystem (ops_forge.rs)"]
+        AuthOps["Authentication & Credential Store (wincred / SecretService)"]
+        MigrateOps["Migration Engine (Git to Spine pack converter)"]
+    end
+
+    subgraph ExternalEnd["Endpoints & Storage"]
+        LocalFS[(".spine/ Local Repository & Journal")]
+        Keyring[("OS Secure Keyring (Windows Credential Manager / Secret Service)")]
+        SpineForge["Spine Forge HTTP REST & Wire API"]
+    end
+
+    Dispatcher -->|"add, commit, status, undo, redo"| LocalOps
+    Dispatcher -->|"clone, pull, push, fetch"| RemoteOps
+    Dispatcher -->|"auth login, auth status, auth logout"| AuthOps
+    Dispatcher -->|"migrate <git_dir>"| MigrateOps
+
+    LocalOps --> LocalFS
+    AuthOps --> Keyring
+    AuthOps -->|"Session Validation / Login"| SpineForge
+    RemoteOps -->|"Capability Token Exchange & Pack Streams"| SpineForge
+    MigrateOps -->|"Read Git Objects & Write Spine Merkle DAG"| LocalFS
+```
+
+#### Credential Storage Security
+When a developer runs `nerve auth login`, credentials and capability tokens are not stored in plaintext dotfiles. Nerve persists authentication tokens in the operating system's native secure credential manager:
+- **Windows:** Windows Credential Manager (`wincred` via `target_name = "spine_forge_cli"`).
+- **macOS:** Apple Keychain Services.
+- **Linux:** FreeDesktop Secret Service via DBus.
+
+### 2.5 Git-to-Spine Migration Engine (`nerve migrate`)
+
+To enable seamless adoption without losing commit history, Spine provides an automated migration pipeline that translates standard Git repositories into native `.spine` format:
+
+```mermaid
+flowchart LR
+    GitRepo["Git Repository (.git)"] --> ReadGit["Enumerate Git Commits & Trees"]
+    ReadGit --> TransOIDs["BLAKE3 Domain-Separated Hash Computation"]
+    TransOIDs --> WriteBlobs["Write Zstandard Objects to .spine/objects/"]
+    WriteBlobs --> BuildDAG["Reconstruct Merkle DAG in .spine/refs/"]
+    BuildDAG --> InitJournal["Initialize Transaction Journal (.spine/journal/)"]
+    InitJournal --> SpineRepo["Native Spine Repository (.spine)"]
+```
+
 ---
 
 ## 3. Spine Forge Platform (`github-alternative/`)
@@ -191,6 +247,46 @@ flowchart LR
     CapAuth --> CapVerify{"Verify Signature, Expiry, Repo, OID, and Operation"}
     CapVerify -->|"Valid"| AllowLfs["Permit Git LFS Transfer"]
     CapVerify -->|"Invalid or Mismatched"| Deny["403 Forbidden"]
+```
+
+### 3.2 Nerve Distributed Wire Protocol & Sync Engine
+
+Synchronization between client workstations running `nerve` and the Spine Forge server operates via an authenticated, 4-phase wire protocol executed over HTTP/HTTPS:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Client as Nerve CLI
+    participant Edge as Azure NGINX Reverse Proxy
+    participant Server as Spine Forge API
+    participant DB as PostgreSQL / State
+    participant CAS as SingleCopy Storage Disk
+
+    Note over Client, CAS: Phase 1: Reference Discovery & Handshake
+    Client->>Edge: GET /api/v1/repos/{owner}/{name}/info/refs?service=spine-upload-pack
+    Edge->>Server: Route to Forge Handler
+    Server->>DB: Check Read Access & Fetch Active Branch Tips
+    DB-->>Server: Refs (HEAD, refs/heads/main, tags)
+    Server-->>Client: 200 OK (Capabilities + Reference Advertisements)
+
+    Note over Client, CAS: Phase 2: Want / Have Negotiation
+    Client->>Client: Compute Topological Graph Difference
+    Client->>Edge: POST /api/v1/repos/{owner}/{name}/spine-upload-pack (Wants & Haves)
+    Edge->>Server: Forward Negotiation
+    Server->>CAS: Calculate Missing Object Set
+
+    Note over Client, CAS: Phase 3: Packfile Streaming
+    Server-->>Client: Stream Zstd-compressed Packfile (.spk)
+    Client->>Client: Verify BLAKE3 Checksums & Index Pack (.spx)
+    Client->>Client: Unpack to .spine/objects/
+
+    Note over Client, CAS: Phase 4: Atomic Ref Update Proposal (Push only)
+    Client->>Edge: POST /api/v1/repos/{owner}/{name}/spine-receive-pack (Capability Token + RefUpdates)
+    Edge->>Server: Forward Update Request
+    Server->>Server: Validate Capability Ticket Signature & Expiry
+    Server->>DB: Atomic Compare-And-Swap on Branch Ref (Prevent Non-Fast-Forward)
+    DB-->>Server: Ref Updated Successfully
+    Server-->>Client: 200 OK (Unpack OK, Ref Updated)
 ```
 
 ---
@@ -353,7 +449,108 @@ sequenceDiagram
 
 ---
 
-## 7. Migration & Upgrade Operability
+## 7. Azure Cloud SingleCopy Infrastructure & Durability Topology
+
+The production deployment of Spine operates on Microsoft Azure under a high-efficiency **SingleCopy** durability architecture designed to maximize disk performance and eliminate multi-node replication cost while leveraging Azure Managed Disks' built-in physical redundancy (99.999% availability).
+
+### 7.1 Azure Resource Topology
+
+The physical and network architecture matches the live Azure for Students topology:
+
+```mermaid
+graph TD
+    subgraph Azure_Network["Azure Virtual Network (vnet-indiasouthcentral-1)"]
+        direction TB
+        NSG["Network Security Group (spine-node-01-nsg)<br/>Inbound: 80, 443 | Admin: 22"]
+        PIP["Public IP Address (spine-node-01-ip)<br/>172.128.32.136"]
+        NIC["Network Interface (spine-node-01584)"]
+        PIP --> NIC
+        NSG --> NIC
+    end
+
+    subgraph Azure_Compute["Compute Node (spine-node-01)"]
+        direction TB
+        VM["Virtual Machine (Ubuntu 22.04 LTS)<br/>B2s Standard (2 vCPU, 4GB RAM)"]
+        NIC --> VM
+        OSDisk["OS Disk (spine-node-01_OsDisk_1)<br/>30GB Standard SSD (Root /)"]
+        DataDisk["Dedicated Data Disk (spine-node-01_DataDisk_0)<br/>64GB Managed Disk (/mnt/spine-data)"]
+        VM --> OSDisk
+        VM --> DataDisk
+    end
+
+    subgraph Storage_Layout["SingleCopy Mount Structure (/mnt/spine-data)"]
+        direction LR
+        Repos[".spine/ Repositories"]
+        CASChunks["CAS Storage Blobs"]
+        UploadLeases[".spine_uploads/ Leases"]
+        DataDisk --> Repos
+        DataDisk --> CASChunks
+        DataDisk --> UploadLeases
+    end
+
+    subgraph Diagnostics["Azure Management Services"]
+        NW["NetworkWatcher_indiasouthcentral"]
+        AutoShutdown["Scheduled Auto-Shutdown (19:00 UTC)<br/>Protects $100 Student Credits"]
+    end
+```
+
+### 7.2 SingleCopy Durability & Convergence Guarantee
+Unlike legacy distributed systems that enforce 3x replication across separate compute instances—multiplying cloud disk costs by 300%—Spine's SingleCopy engine delegates hardware block resilience to Azure Managed Disks (LRS with 3 synchronous physical copies under the hood).
+- **Disk Utilization:** Exact 1x footprint on `/mnt/spine-data`.
+- **Snapshot Backups:** Nightly Azure managed disk snapshots provide point-in-time recovery without application downtime.
+- **Credit Preservation:** Automated daily shutdown at 19:00 UTC protects the user's $100 student subscription credits.
+
+---
+
+## 8. Spine Forge Web Application Architecture (`spine-web`)
+
+`spine-web` is the user-facing web portal for the Spine ecosystem, engineered using Next.js 16 (App Router), React 19, and Tailwind CSS to achieve pixel-perfect GitHub fidelity, high-throughput static generation, and instant client interactivity.
+
+```mermaid
+flowchart TD
+    subgraph BrowserClient["Browser Client (React 19 Interactive State)"]
+        Router["App Router Navigation"]
+        Theme["Dark / Light / High-Contrast Theme System"]
+        Interactions["Interactive Modals (Followers, Stars, Fork, Clone CLI)"]
+    end
+
+    subgraph NextServer["Next.js 16 Server Architecture (Turbopack)"]
+        SSGEngine["Static Generation (419 Pre-Rendered Repo Routes)"]
+        APIRoutes["REST API Layer (/api/v1/...)"]
+        CacheLayer["Next.js Cache & Dynamic Data Loader"]
+    end
+
+    subgraph UIRoutes["Application Route Hierarchy"]
+        Home["/ (Home & Feed)"]
+        Explore["/explore (Trending & Public Repos)"]
+        RepoView["/repo/[owner]/[name] (Code, Commits, Blame, Branches)"]
+        UserView["/user/[username] (Profile, Contribution Graph, Stars)"]
+        CLIDownloads["/cli (Nerve CLI Multi-OS Installers)"]
+        NewRepo["/new (Initialize Repository)"]
+    end
+
+    subgraph BackendBridge["Data Integration Layer"]
+        SpineAPI["Spine Forge Axum Backend (Port 8080)"]
+        PostgresDB[("PostgreSQL 16")]
+    end
+
+    Router --> UIRoutes
+    UIRoutes --> SSGEngine
+    UIRoutes --> APIRoutes
+    APIRoutes --> BackendBridge
+    SSGEngine --> CacheLayer
+    CacheLayer --> BackendBridge
+```
+
+### 8.1 Key UI Subsystems
+1. **Repository Explorer:** Dynamic directory tree traversal, raw code rendering, syntax-highlighted viewers, and instant branch switching.
+2. **Activity & Contribution Matrix:** Fully reactive contribution heatmap with historical year selector, commit breakdown lists, and streak calculations matching GitHub's SVG rendering spec.
+3. **Interactive Social Graph:** Live asynchronous follower/following state mutations, star/unstar toggle with live count updates, and repository search indexing.
+4. **Nerve CLI Portal (`/cli`):** Copy-to-clipboard commands for Windows (`irm http://... | iex`), macOS/Linux (`curl -fsSL ... | sh`), package manager commands (`winget`, `brew`, `yay`), and direct binary downloads.
+
+---
+
+## 9. Migration & Upgrade Operability
 
 Database schema evolutions are managed using versioned, forward-compatible SQL migrations with zero data loss.
 
@@ -365,7 +562,7 @@ For existing installations upgrading to multi-tenant LFS isolation (Migration `0
 
 ---
 
-## 8. Summary of Security & Operational Invariants
+## 10. Summary of Security & Operational Invariants
 
 1. **Deterministic Hashing:** BLAKE3 with domain separation prevents cross-type collisions.
 2. **Path Confinement:** Working trees and storage roots strictly reject path traversal and symlink escapes.
