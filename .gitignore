@@ -38,4 +38,6 @@ tmp_rehearsal/
 .docker-compose.rehearsal-*.yml
 __pycache__/
 *.pyc
+scratch/
+
 
