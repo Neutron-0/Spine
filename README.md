@@ -9,7 +9,7 @@
 
 **A high-performance, Rust-native distributed version-control ecosystem and modern developer collaboration platform.**
 
-[Architecture](file:///d:/Vault/Spine/ARCHITECTURE.md) • [Contributing](file:///d:/Vault/Spine/CONTRIBUTING.md) • [Security Policy](file:///d:/Vault/Spine/SECURITY.md) • [Code of Conduct](file:///d:/Vault/Spine/CODE_OF_CONDUCT.md) • [License](file:///d:/Vault/Spine/LICENSE)
+[Architecture](file:///d:/Vault/Spine/ARCHITECTURE.md) • [Controlled Release Plan](file:///d:/Vault/Spine/CONTROLLED_RELEASE_PLAN.md) • [Contributing](file:///d:/Vault/Spine/CONTRIBUTING.md) • [Security Policy](file:///d:/Vault/Spine/SECURITY.md) • [License](file:///d:/Vault/Spine/LICENSE)
 
 </div>
 
@@ -91,11 +91,12 @@ spine/
 ├── ARCHITECTURE.md            # Deep system architecture & Mermaid diagrams
 ├── CONTRIBUTING.md            # Developer guides, testing requirements, CI rules
 ├── SECURITY.md                # Security disclosure, threat model, boundaries
-├── LICENSE                    # Dual MIT / Apache-2.0 license notice
+├── LICENSE                    # Proprietary Source-Available License
+├── CONTROLLED_RELEASE_PLAN.md # 4-phase rollout plan and Azure durability SLAs
 ├── docs/                      # Technical specifications, ADRs, and guides
 ├── git-alternative/           # Spine VCS engine, libraries, and CLI
 │   ├── apps/
-│   │   └── spine-cli/         # Native `spine` command-line tool
+│   │   └── spine-cli/         # Native `spine` & `nerve` command-line binaries
 │   └── crates/
 │       ├── spine-core/        # Object IDs, types, signatures, domain separation
 │       ├── spine-format/      # Binary serialization and encoding protocols
