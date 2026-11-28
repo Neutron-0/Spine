@@ -112,6 +112,28 @@ pub async fn http_request(
     let header_part = parts.next().unwrap_or("");
     let body_part = parts.next().unwrap_or("").to_string();
 
+    let mut clean_body = body_part;
+    if header_part.to_lowercase().contains("transfer-encoding: chunked") {
+        let mut unchunked = String::new();
+        let mut lines = clean_body.lines();
+        while let Some(chunk_len_line) = lines.next() {
+            let chunk_len_str = chunk_len_line.trim().split(';').next().unwrap_or("");
+            if let Ok(len) = usize::from_str_radix(chunk_len_str, 16) {
+                if len == 0 {
+                    break;
+                }
+                if let Some(chunk_data) = lines.next() {
+                    unchunked.push_str(chunk_data);
+                }
+            } else if !chunk_len_str.is_empty() {
+                unchunked.push_str(chunk_len_line);
+            }
+        }
+        if !unchunked.is_empty() {
+            clean_body = unchunked;
+        }
+    }
+
     let status_code: u16 = header_part
         .lines()
         .next()
@@ -119,7 +141,7 @@ pub async fn http_request(
         .and_then(|code| code.parse().ok())
         .unwrap_or(500);
 
-    Ok((status_code, body_part))
+    Ok((status_code, clean_body))
 }
 
 pub async fn get_capability_ticket(

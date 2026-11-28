@@ -39,8 +39,8 @@ use uuid::Uuid;
 
 #[derive(Parser)]
 #[command(
-    name = "spine",
-    about = "Spine — High-performance Rust-native Version Control System",
+    name = "nerve",
+    about = "Nerve — High-performance Rust-native Version Control System for Spine Forge",
     version = "0.2.0"
 )]
 struct Cli {

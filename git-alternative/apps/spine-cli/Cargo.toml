@@ -6,6 +6,10 @@ authors.workspace = true
 license.workspace = true
 
 [[bin]]
+name = "nerve"
+path = "src/main.rs"
+
+[[bin]]
 name = "spine"
 path = "src/main.rs"
 
