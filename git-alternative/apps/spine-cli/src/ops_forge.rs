@@ -535,6 +535,12 @@ pub async fn cmd_repo_clone(
     Ok(())
 }
 
+pub async fn cmd_repo_clone_url(url: &str, dir: Option<&str>) -> Result<()> {
+    let (host, owner, repo) = parse_forge_remote(url)?;
+    let slug = format!("{}/{}", owner, repo);
+    cmd_repo_clone(&slug, dir, Some(&host)).await
+}
+
 fn parse_forge_remote(remote_url: &str) -> Result<(String, String, String)> {
     let trimmed = remote_url.trim().trim_end_matches('/');
     let parsed = reqwest::Url::parse(trimmed).context("Invalid HTTP/HTTPS remote URL")?;
@@ -574,10 +580,32 @@ pub async fn cmd_forge_push(
     ))?;
 
     let index = Index::load_from_file(spine_dir.join("index"))?;
-    let paths: Vec<String> = index.iter().map(|e| e.path.clone()).collect();
-    if paths.is_empty() {
+    let local_paths: std::collections::BTreeSet<String> = index
+        .iter()
+        .map(|e| e.path.replace('\\', "/"))
+        .collect();
+    if local_paths.is_empty() {
         println!("No tracked files to push.");
         return Ok(());
+    }
+
+    // Read local HEAD commit message if available
+    let mut commit_msg = format!("Push via Nerve CLI ({})", branch);
+    let head_ref = spine_dir.join("refs").join("heads").join(branch);
+    if head_ref.exists() {
+        if let Ok(hex) = std::fs::read_to_string(&head_ref) {
+            if let Ok(oid) = ObjectId::from_hex(hex.trim()) {
+                if let Ok(store) = CompositeObjectStore::new(spine_dir, HashAlgorithm::Blake3, 3) {
+                    if let Ok((ObjectType::Commit, raw)) = store.read_object(&oid) {
+                        if let Ok(c) = spine_format::deserialize_commit(&raw) {
+                            if !c.message.trim().is_empty() {
+                                commit_msg = c.message;
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // Ensure target branch exists on remote (ignore 409 already exists)
@@ -585,20 +613,58 @@ pub async fn cmd_forge_push(
     let branch_payload = serde_json::json!({ "name": branch }).to_string();
     let _ = http_request("POST", &branch_url, Some(&branch_payload), Some(&creds.token)).await;
 
+    // Fetch current remote file list so we only push changed/new files and delete removed files
+    let files_list_url = format!(
+        "{}/api/v1/repos/{}/{}/files?branch={}",
+        host, owner, repo, branch
+    );
+    let mut remote_files = std::collections::BTreeSet::new();
+    if let Ok((200, list_body)) =
+        http_request("GET", &files_list_url, None, Some(&creds.token)).await
+    {
+        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&list_body) {
+            if let Some(arr) = parsed["files"].as_array() {
+                for item in arr {
+                    if item["type"].as_str() == Some("file") {
+                        if let Some(p) = item["path"].as_str() {
+                            remote_files.insert(p.trim_start_matches('/').to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     let files_url = format!("{}/api/v1/repos/{}/{}/files", host, owner, repo);
     let mut pushed = 0usize;
-    for rel_path in paths {
-        let full_path = worktree_root.join(&rel_path);
+    let mut deleted = 0usize;
+    for rel_path in &local_paths {
+        let full_path = worktree_root.join(rel_path);
         if !full_path.is_file() {
             continue;
         }
         let Ok(content) = std::fs::read_to_string(&full_path) else {
             continue;
         };
+        if remote_files.contains(rel_path) {
+            let check_url = format!(
+                "{}/api/v1/repos/{}/{}/files?branch={}&path={}",
+                host, owner, repo, branch, rel_path
+            );
+            if let Ok((200, r_body)) =
+                http_request("GET", &check_url, None, Some(&creds.token)).await
+            {
+                if let Ok(r_json) = serde_json::from_str::<serde_json::Value>(&r_body) {
+                    if r_json["content"].as_str() == Some(content.as_str()) {
+                        continue;
+                    }
+                }
+            }
+        }
         let payload = serde_json::json!({
-            "path": rel_path.replace('\\', "/"),
+            "path": rel_path,
             "content": content,
-            "commitMessage": format!("Push {} via Nerve CLI", rel_path),
+            "commitMessage": commit_msg,
             "branch": branch,
         })
         .to_string();
@@ -610,7 +676,37 @@ pub async fn cmd_forge_push(
         pushed += 1;
     }
 
-    println!("Pushed {} file(s) to {}/{} (branch '{}')", pushed, owner, repo, branch);
+    for remote_path in remote_files {
+        if !local_paths.contains(&remote_path) {
+            let payload = serde_json::json!({
+                "path": remote_path,
+                "commitMessage": commit_msg,
+                "branch": branch,
+            })
+            .to_string();
+            let (status, resp_body) =
+                http_request("DELETE", &files_url, Some(&payload), Some(&creds.token)).await?;
+            if status == 200 {
+                deleted += 1;
+            } else {
+                bail!(
+                    "Failed deleting '{}' (HTTP {}): {}",
+                    remote_path,
+                    status,
+                    resp_body
+                );
+            }
+        }
+    }
+
+    if pushed == 0 && deleted == 0 {
+        println!("Everything up-to-date on {}/{} ({})", owner, repo, branch);
+    } else {
+        println!(
+            "Pushed {} updated/new file(s), {} deleted file(s) to {}/{} (branch '{}')",
+            pushed, deleted, owner, repo, branch
+        );
+    }
     Ok(())
 }
 

@@ -264,7 +264,11 @@ pub fn cmd_mv(
         abs_dst
     };
 
-    if final_dst.exists() && abs_src != final_dst {
+    let is_case_only_rename = cfg!(windows)
+        && abs_src
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&final_dst.to_string_lossy());
+    if final_dst.exists() && abs_src != final_dst && !is_case_only_rename {
         bail!(
             "fatal: destination '{}' already exists",
             final_dst.display()
@@ -346,7 +350,9 @@ pub fn cmd_rm(
                     let _disk_content = fs::read(&file_abs)?;
                     let (_mode, size, mtime_secs, mtime_nanos) =
                         spine_worktree::metadata_to_stat(&fs::metadata(&file_abs)?);
-                    let cur_entry = index.get(&path).unwrap();
+                    let cur_entry = index.get(&path).ok_or_else(|| {
+                        anyhow::anyhow!("fatal: '{}' is not tracked in index", path)
+                    })?;
                     if size != cur_entry.file_size
                         || mtime_secs != cur_entry.mtime_secs
                         || mtime_nanos != cur_entry.mtime_nanos

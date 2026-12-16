@@ -1131,6 +1131,28 @@ fn restore_snapshot(
     Ok(())
 }
 
+fn collect_branches_recursive(
+    base_dir: &Path,
+    dir: &Path,
+    out: &mut Vec<(String, Option<ObjectId>)>,
+) -> Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.is_dir() {
+            collect_branches_recursive(base_dir, &path, out)?;
+        } else if path.is_file() {
+            if let Ok(rel) = path.strip_prefix(base_dir) {
+                let name = rel.to_string_lossy().replace('\\', "/");
+                let content = fs::read_to_string(&path)?.trim().to_string();
+                let oid = ObjectId::from_hex(&content).ok();
+                out.push((name, oid));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn list_branches(spine_dir: &Path) -> Result<Vec<(String, Option<ObjectId>)>> {
     let heads_dir = spine_dir.join("refs").join("heads");
     if !heads_dir.exists() {
@@ -1138,17 +1160,7 @@ fn list_branches(spine_dir: &Path) -> Result<Vec<(String, Option<ObjectId>)>> {
     }
 
     let mut branches = Vec::new();
-    for entry in fs::read_dir(heads_dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        if path.is_file() {
-            let name = path.file_name().unwrap().to_string_lossy().to_string();
-            let content = fs::read_to_string(&path)?.trim().to_string();
-            let oid = ObjectId::from_hex(&content).ok();
-            branches.push((name, oid));
-        }
-    }
-
+    collect_branches_recursive(&heads_dir, &heads_dir, &mut branches)?;
     branches.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(branches)
 }
@@ -1319,16 +1331,23 @@ async fn main() -> Result<()> {
             let mut index = Index::load_from_file(&index_path)?;
             let ignore = IgnoreRules::load_from_dir(&worktree_root);
 
+            let cwd = env::current_dir()?;
             let mut total_staged = 0;
+            let mut normalized_targets = Vec::new();
             for p in &paths {
                 let abs_p = if p.is_absolute() {
                     p.clone()
                 } else {
-                    worktree_root.join(p)
+                    cwd.join(p)
                 };
+                let rel_for_stage = abs_p
+                    .strip_prefix(&worktree_root)
+                    .map(|r| r.to_path_buf())
+                    .unwrap_or_else(|_| p.clone());
+                let rel_norm = rel_for_stage.to_string_lossy().replace('\\', "/");
+                normalized_targets.push(rel_norm.clone());
+
                 if abs_p.is_file() {
-                    let rel = abs_p.strip_prefix(&worktree_root).unwrap_or(&abs_p);
-                    let rel_norm = rel.to_string_lossy().replace('\\', "/");
                     if let Ok(Some(pointer_bytes)) =
                         ops_lfs::process_lfs_add(&worktree_root, &rel_norm, &abs_p)
                     {
@@ -1349,18 +1368,18 @@ async fn main() -> Result<()> {
                         continue;
                     }
                 }
-                total_staged += stage_path(&worktree_root, p, &mut index, &store, &ignore)?;
+                total_staged +=
+                    stage_path(&worktree_root, &rel_for_stage, &mut index, &store, &ignore)?;
             }
 
             // If a merge is in progress, mark resolved conflicts
             if let Ok(Some(mut ms)) = MergeState::load_from_dir(&spine_dir) {
                 let mut to_resolve = Vec::new();
-                for p in &paths {
-                    let p_str = p.to_string_lossy();
-                    let p_norm = p_str.replace('\\', "/");
+                for p_norm in &normalized_targets {
                     for c in &ms.conflicts {
                         if p_norm == "."
-                            || p_norm == c.path
+                            || p_norm.is_empty()
+                            || p_norm == &c.path
                             || c.path
                                 .starts_with(&format!("{}/", p_norm.trim_end_matches('/')))
                         {
@@ -1396,17 +1415,19 @@ async fn main() -> Result<()> {
 
             if let Some(ref branch) = state.head_ref_name {
                 println!("On branch {}", branch);
+            } else if let Some(cid) = state.head_commit_id {
+                println!("HEAD detached at {}", cid);
             } else {
-                println!("HEAD detached at {}", state.head_commit_id.unwrap());
+                println!("HEAD detached (no commits yet)");
             }
 
             // Check merge state
             if let Ok(Some(ms)) = MergeState::load_from_dir(&spine_dir) {
                 println!("*** You have unmerged paths. ***");
                 println!(
-                    "  (fix conflicts and run \"spine commit\" or \"spine merge --continue\")"
+                    "  (fix conflicts and run \"nerve commit\" or \"nerve merge --continue\")"
                 );
-                println!("  (use \"spine merge --abort\" to abort the merge)\n");
+                println!("  (use \"nerve merge --abort\" to abort the merge)\n");
                 let unresolved = ms.unresolved_conflicts();
                 if !unresolved.is_empty() {
                     println!("Unmerged paths:");
@@ -2000,7 +2021,9 @@ async fn main() -> Result<()> {
                 for path in &rep.unstaged_modified {
                     let disk_path = worktree_root.join(path);
                     let disk_content = fs::read_to_string(&disk_path).unwrap_or_default();
-                    let idx_entry = index.get(path).unwrap();
+                    let Some(idx_entry) = index.get(path) else {
+                        continue;
+                    };
                     let (_, blob_content) = store.read_object(&idx_entry.object_id)?;
                     let idx_str = String::from_utf8_lossy(&blob_content);
 
@@ -2961,7 +2984,9 @@ async fn main() -> Result<()> {
 
             match action.unwrap_or(RemoteAction::List) {
                 RemoteAction::Add { name, url } => {
-                    SpineUrl::parse(&url).context("Invalid remote URL")?;
+                    if !url.starts_with("http://") && !url.starts_with("https://") {
+                        SpineUrl::parse(&url).context("Invalid remote URL")?;
+                    }
                     config.add_remote(&name, &url);
                     config.save_to_file(&config_path)?;
                     println!("Added remote '{}' with URL '{}'", name, url);
@@ -2993,7 +3018,9 @@ async fn main() -> Result<()> {
                     }
                 }
                 RemoteAction::SetUrl { name, url } => {
-                    SpineUrl::parse(&url).context("Invalid remote URL")?;
+                    if !url.starts_with("http://") && !url.starts_with("https://") {
+                        SpineUrl::parse(&url).context("Invalid remote URL")?;
+                    }
                     if config.set_remote_url(&name, &url) {
                         config.save_to_file(&config_path)?;
                         println!("Updated remote '{}' URL to '{}'", name, url);
@@ -3005,6 +3032,15 @@ async fn main() -> Result<()> {
         }
 
         Commands::Clone { url, directory } => {
+            let dir_str = directory.as_ref().map(|d| d.to_string_lossy().into_owned());
+            if url.starts_with("http://") || url.starts_with("https://") {
+                ops_forge::cmd_repo_clone_url(&url, dir_str.as_deref()).await?;
+                return Ok(());
+            }
+            if !url.contains("://") && url.contains('/') {
+                ops_forge::cmd_repo_clone(&url, dir_str.as_deref(), None).await?;
+                return Ok(());
+            }
             let parsed_url = SpineUrl::parse(&url).context("Invalid clone URL")?;
             let target_dir = match directory {
                 Some(d) => {

@@ -45,10 +45,11 @@ pub fn cmd_reset(
         flatten_tree(store, &target_commit.root_tree, "", &mut target_files)?;
 
         for path_arg in paths {
+            let cwd = std::env::current_dir()?;
             let abs_path = if path_arg.is_absolute() {
                 path_arg.clone()
             } else {
-                worktree_root.join(path_arg)
+                cwd.join(path_arg)
             };
 
             let rel = match abs_path.strip_prefix(worktree_root) {
@@ -84,14 +85,21 @@ pub fn cmd_reset(
                 break;
             }
 
-            // Find matching index paths
-            let matching: Vec<String> = index
-                .iter()
-                .filter(|e| e.path == norm || e.path.starts_with(&format!("{}/", norm)))
-                .map(|e| e.path.clone())
-                .collect();
+            // Find matching paths across both index and target commit (so staged deletions can be unstaged)
+            let mut matching_set = std::collections::BTreeSet::new();
+            for e in index.iter() {
+                if e.path == norm || e.path.starts_with(&format!("{}/", norm)) {
+                    matching_set.insert(e.path.clone());
+                }
+            }
+            for k in target_files.keys() {
+                if k == &norm || k.starts_with(&format!("{}/", norm)) {
+                    matching_set.insert(k.clone());
+                }
+            }
+            let matching: Vec<String> = matching_set.into_iter().collect();
 
-            if matching.is_empty() && !target_files.contains_key(&norm) {
+            if matching.is_empty() {
                 bail!("fatal: pathspec '{}' did not match any files", norm);
             }
 
@@ -250,11 +258,12 @@ pub fn cmd_restore(
 
     let mut restored_count = 0;
 
+    let cwd = std::env::current_dir()?;
     for target in paths {
         let abs_target = if target.is_absolute() {
             target.clone()
         } else {
-            worktree_root.join(target)
+            cwd.join(target)
         };
 
         let rel = match abs_target.strip_prefix(worktree_root) {
@@ -263,24 +272,24 @@ pub fn cmd_restore(
         };
         let norm = normalize_rel_path(rel)?;
 
-        // Find candidate files
+        // Find candidate files (handle "." -> norm == "" by matching all paths)
         let candidate_paths: Vec<String> = if let Some(ref sfiles) = source_files {
             sfiles
                 .keys()
-                .filter(|p| *p == &norm || p.starts_with(&format!("{}/", norm)))
+                .filter(|p| norm.is_empty() || *p == &norm || p.starts_with(&format!("{}/", norm)))
                 .cloned()
                 .collect()
         } else {
             index
                 .iter()
-                .filter(|e| e.path == norm || e.path.starts_with(&format!("{}/", norm)))
+                .filter(|e| norm.is_empty() || e.path == norm || e.path.starts_with(&format!("{}/", norm)))
                 .map(|e| e.path.clone())
                 .collect()
         };
 
         if candidate_paths.is_empty() {
             bail!(
-                "fatal: pathspec '{}' did not match any file(s) known to spine",
+                "fatal: pathspec '{}' did not match any file(s) known to nerve",
                 norm
             );
         }
@@ -636,6 +645,19 @@ pub fn cmd_cherry_pick(
     }
 
     if skip_cp {
+        if let Ok(Some(state)) = CherryPickState::load_from_dir(spine_dir) {
+            let _ = MergeState::clear(spine_dir);
+            if let Ok(orig_commit) = get_commit(store, &state.orig_head) {
+                let _ = crate::execute_switch(
+                    worktree_root,
+                    index,
+                    store,
+                    None,
+                    &orig_commit.root_tree,
+                );
+                let _ = index.save_to_file(spine_dir.join("index"));
+            }
+        }
         CherryPickState::clear(spine_dir)?;
         println!("Skipped current cherry-pick commit");
         return Ok(());
@@ -886,6 +908,17 @@ pub fn cmd_rebase(
         let mut state = RebaseState::load_from_dir(spine_dir)?
             .ok_or_else(|| anyhow::anyhow!("fatal: no rebase in progress to skip"))?;
 
+        let _ = MergeState::clear(spine_dir);
+        if let Ok(onto_commit) = get_commit(store, &state.onto) {
+            let _ = crate::execute_switch(
+                worktree_root,
+                index,
+                store,
+                None,
+                &onto_commit.root_tree,
+            );
+            let _ = index.save_to_file(spine_dir.join("index"));
+        }
         state.current_commit = None;
         return replay_remaining_rebase(
             worktree_root,

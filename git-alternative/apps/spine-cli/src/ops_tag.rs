@@ -32,7 +32,19 @@ pub fn cmd_tag_create(
     annotate: bool,
     message: Option<String>,
 ) -> Result<()> {
-    if name.is_empty() || name.contains(' ') || name.contains('/') || name.contains('~') {
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.starts_with('.')
+        || name.ends_with('.')
+        || name.contains("..")
+        || name.chars().any(|c| {
+            matches!(
+                c,
+                ' ' | '/' | '\\' | '~' | ':' | '*' | '?' | '"' | '<' | '>' | '|'
+            )
+        })
+    {
         bail!("fatal: invalid tag name '{}'", name);
     }
 
