@@ -477,9 +477,9 @@ pub enum PackageAction {
 pub enum AuthAction {
     /// Log in to a Spine Forge instance
     Login {
-        /// Forge host URL (e.g. http://127.0.0.1:3000)
-        #[arg(long, default_value = "http://127.0.0.1:3000")]
-        host: String,
+        /// Forge host URL (defaults to SPINE_URL or http://127.0.0.1:3000)
+        #[arg(long)]
+        host: Option<String>,
         /// Username or email
         #[arg(short, long)]
         username: Option<String>,
@@ -488,7 +488,11 @@ pub enum AuthAction {
         token: Option<String>,
     },
     /// Show current authentication status
-    Status,
+    Status {
+        /// Forge host URL
+        #[arg(long)]
+        host: Option<String>,
+    },
     /// Log out from Spine Forge
     Logout {
         /// Forge host URL
@@ -512,6 +516,16 @@ pub enum RepoAction {
         /// Durability policy: SingleCopy, TwoCopies, ThreeCopies
         #[arg(long, default_value = "ThreeCopies")]
         durability: String,
+        /// Forge host URL
+        #[arg(long)]
+        host: Option<String>,
+    },
+    /// Clone a repository (<owner>/<repo>) from Spine Forge
+    Clone {
+        /// Repository slug (<owner>/<repo>)
+        target: String,
+        /// Optional destination directory
+        dir: Option<String>,
         /// Forge host URL
         #[arg(long)]
         host: Option<String>,
@@ -3946,8 +3960,12 @@ async fn main() -> Result<()> {
                 host,
                 username,
                 token,
-            } => ops_forge::cmd_auth_login(&host, username.as_deref(), token.as_deref()).await?,
-            AuthAction::Status => ops_forge::cmd_auth_status().await?,
+            } => {
+                let resolved_host = ops_forge::resolve_forge_host(host.as_deref());
+                ops_forge::cmd_auth_login(&resolved_host, username.as_deref(), token.as_deref())
+                    .await?
+            }
+            AuthAction::Status { host } => ops_forge::cmd_auth_status(host.as_deref()).await?,
             AuthAction::Logout { host } => ops_forge::cmd_auth_logout(host.as_deref()).await?,
         },
 
@@ -3967,6 +3985,9 @@ async fn main() -> Result<()> {
                     host.as_deref(),
                 )
                 .await?
+            }
+            RepoAction::Clone { target, dir, host } => {
+                ops_forge::cmd_repo_clone(&target, dir.as_deref(), host.as_deref()).await?
             }
         },
 

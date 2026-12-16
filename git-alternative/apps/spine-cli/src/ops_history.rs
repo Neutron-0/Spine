@@ -656,7 +656,9 @@ pub fn cmd_cherry_pick(
         let target_commit = get_commit(store, &state.target_commit)?;
 
         let head_state = crate::resolve_head(spine_dir)?;
-        let head_oid = head_state.head_commit_id.unwrap();
+        let head_oid = head_state
+            .head_commit_id
+            .ok_or_else(|| anyhow::anyhow!("fatal: cannot continue cherry-pick on unborn HEAD"))?;
 
         let new_commit = Commit::new_simple(
             new_tree_id,
@@ -1195,7 +1197,9 @@ pub fn cmd_bisect(
                 Some(r) => {
                     crate::resolve_commit_ref_advanced(spine_dir, primary_spine_dir, store, r)?
                 }
-                None => crate::resolve_head(spine_dir)?.head_commit_id.unwrap(),
+                None => crate::resolve_head(spine_dir)?
+                    .head_commit_id
+                    .ok_or_else(|| anyhow::anyhow!("fatal: no commits on HEAD for bisect"))?,
             };
             state.bad_commit = b_oid;
 
@@ -1210,7 +1214,9 @@ pub fn cmd_bisect(
                 Some(r) => {
                     crate::resolve_commit_ref_advanced(spine_dir, primary_spine_dir, store, r)?
                 }
-                None => crate::resolve_head(spine_dir)?.head_commit_id.unwrap(),
+                None => crate::resolve_head(spine_dir)?
+                    .head_commit_id
+                    .ok_or_else(|| anyhow::anyhow!("fatal: no commits on HEAD for bisect"))?,
             };
             if !state.good_commits.contains(&g_oid) {
                 state.good_commits.push(g_oid);
@@ -1227,7 +1233,9 @@ pub fn cmd_bisect(
                 Some(r) => {
                     crate::resolve_commit_ref_advanced(spine_dir, primary_spine_dir, store, r)?
                 }
-                None => crate::resolve_head(spine_dir)?.head_commit_id.unwrap(),
+                None => crate::resolve_head(spine_dir)?
+                    .head_commit_id
+                    .ok_or_else(|| anyhow::anyhow!("fatal: no commits on HEAD for bisect"))?,
             };
             if !state.skipped_commits.contains(&s_oid) {
                 state.skipped_commits.push(s_oid);

@@ -203,10 +203,14 @@ Spine does not rely on subjective claims. Every performance advantage is measure
 
 ### 2. Detailed Performance Multipliers
 
-#### A. Hashing & Staging Speed: 6.2x to 8.0x Faster
-Git historically relied on SHA-1 (which was broken by the SHAttered collision attack in 2017) and is gradually transitioning to SHA-256. SHA-256 tops out at roughly 350–450 MB/s on modern CPU cores.
-* **Spine Engine:** Employs **BLAKE3**, which leverages SIMD tree parallelism (AVX-512 and AVX2) to process data at **~2.8 GB/s** on 4 MiB blocks.
-* **Why it matters:** Running `nerve add .` or committing large codebases with tens of thousands of files finishes in milliseconds, eliminating the noticeable staging pause in large Git repositories.
+#### A. Hashing & Staging Speed: 6.2x to 8.0x Faster (BLAKE3 + SHA-256)
+Git historically relied on SHA-1 (broken by the SHAttered collision attack in 2017) and is gradually transitioning to single-threaded SHA-256 (~350–450 MB/s on modern CPU cores).
+* **Spine Engine:** Employs **256-bit BLAKE3** by default (`HashAlgorithm::Blake3`), leveraging SIMD tree parallelism (AVX-512 / AVX2) to hash at **~2.8 GB/s**, while also supporting **SHA-256** (`--hash sha256`) for GitHub/compliance interoperability. Every object uses strict **domain separation** (`SPINE\0<type>\0<len>\0<payload>`) so blobs, trees, commits, and tags can never collide.
+* **Why it's better than GitHub:** Faster staging (`nerve add .`), immunity to SHA-1/length-extension attacks, and cryptographic type separation without sacrificing SHA-256 compatibility when required.
+
+#### C-1. Lossless Zstandard Compression vs Git's Legacy zlib
+Git compresses objects and packfiles with 1990s single-threaded `zlib` (DEFLATE), which decompresses at ~400 MB/s and leaves significant storage savings on the table.
+* **Spine Engine:** Compresses loose objects and `.spk` packfiles using **Zstandard (`zstd`)** (skipping compression for `< 64 B` or incompressible payloads so files never bloat). Every read performs **100% lossless decompression** and verifies the decompressed bytes against the object's cryptographic `ObjectId` digest—guaranteeing bit-for-bit identical recovery at **~1.9 GB/s** (~4.7x faster than `zlib`).
 
 #### B. Fearless Undo vs Dangerous Reflog: 30x to 100x Faster
 In Git, recovering from an accidental `commit`, `merge`, or `rebase` requires navigating `git reflog`, identifying SHA hashes, and executing destructive `git reset --hard` commands that risk discarding uncommitted working tree modifications.
