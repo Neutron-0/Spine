@@ -3258,6 +3258,11 @@ async fn main() -> Result<()> {
             let local_oid = ObjectId::from_hex(local_oid_str.trim())?;
 
             println!("Pushing to {} ({})", remote, r.url);
+            if r.url.starts_with("http://") || r.url.starts_with("https://") {
+                ops_forge::cmd_forge_push(&_worktree_root, &spine_dir, &r.url, &target_branch)
+                    .await?;
+                return Ok(());
+            }
             let auth_override = ops_forge::resolve_remote_auth(&r.url, "write").await;
             let mut client = SpineClient::connect(&r.url, auth_override.as_deref(), None)
                 .await
@@ -3405,6 +3410,11 @@ async fn main() -> Result<()> {
                 )
             })?;
 
+            if r.url.starts_with("http://") || r.url.starts_with("https://") {
+                ops_forge::cmd_forge_pull(&worktree_root, &spine_dir, &r.url, &target_branch)
+                    .await?;
+                return Ok(());
+            }
             let auth_override = ops_forge::resolve_remote_auth(&r.url, "read").await;
             let mut client = SpineClient::connect(&r.url, auth_override.as_deref(), None)
                 .await
@@ -3927,7 +3937,13 @@ async fn main() -> Result<()> {
         }
 
         Commands::Cluster { action } => match action.unwrap_or(ClusterAction::Status) {
-            ClusterAction::Status => ops_cluster::cmd_cluster_status(None)?,
+            ClusterAction::Status => {
+                if std::path::Path::new(".spine-coordinator-state.json").exists() {
+                    ops_cluster::cmd_cluster_status(None)?
+                } else {
+                    ops_forge::cmd_forge_cluster_status(None).await?
+                }
+            }
         },
 
         Commands::Node { action } => match action {

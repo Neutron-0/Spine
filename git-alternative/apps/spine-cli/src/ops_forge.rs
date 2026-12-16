@@ -1,8 +1,57 @@
 use crate::ops_credentials::{mask_token, HostCredentials, OsCredentialManager};
 use anyhow::{bail, Context, Result};
-use std::sync::Arc;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
+use spine_config::SpineConfig;
+use spine_core::{Commit, HashAlgorithm, ObjectId, ObjectType};
+use spine_index::Index;
+use spine_object_store::{CompositeObjectStore, ObjectStore};
+use spine_worktree::{stage_path, write_index_to_tree, IgnoreRules};
+use std::path::{Path, PathBuf};
+
+fn active_host_file() -> Option<PathBuf> {
+    let home = std::env::var("USERPROFILE")
+        .or_else(|_| std::env::var("HOME"))
+        .ok()?;
+    Some(PathBuf::from(home).join(".spine").join("active_host"))
+}
+
+pub fn save_active_host(host: &str) {
+    if let Some(path) = active_host_file() {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::write(path, host.trim().trim_end_matches('/'));
+    }
+}
+
+pub fn load_active_host() -> Option<String> {
+    let path = active_host_file()?;
+    let raw = std::fs::read_to_string(path).ok()?;
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+pub fn resolve_forge_host(explicit: Option<&str>) -> String {
+    if let Some(h) = explicit {
+        let t = h.trim().trim_end_matches('/');
+        if !t.is_empty() {
+            return t.to_string();
+        }
+    }
+    if let Ok(env_h) = std::env::var("SPINE_URL") {
+        let t = env_h.trim().trim_end_matches('/');
+        if !t.is_empty() {
+            return t.to_string();
+        }
+    }
+    if let Some(saved) = load_active_host() {
+        return saved;
+    }
+    "http://127.0.0.1:3000".to_string()
+}
 
 pub fn load_credentials(host: &str) -> Result<Option<HostCredentials>> {
     let mgr = OsCredentialManager::default_manager()?;
@@ -19,212 +68,50 @@ pub fn clear_credentials(host: &str) -> Result<()> {
     mgr.delete_credentials(host)
 }
 
-pub fn resolve_forge_host(explicit: Option<&str>) -> String {
-    if let Some(h) = explicit {
-        let t = h.trim().trim_end_matches('/');
-        if !t.is_empty() {
-            return t.to_string();
-        }
-    }
-    if let Ok(env_h) = std::env::var("SPINE_URL") {
-        let t = env_h.trim().trim_end_matches('/');
-        if !t.is_empty() {
-            return t.to_string();
-        }
-    }
-    "http://127.0.0.1:3000".to_string()
+fn build_http_client() -> Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .use_native_tls()
+        .user_agent("nerve-cli/0.2.0")
+        .timeout(std::time::Duration::from_secs(60))
+        .build()
+        .context("Failed to initialize HTTP/TLS client")
 }
 
-fn find_header_end(buf: &[u8]) -> Option<usize> {
-    buf.windows(4).position(|w| w == b"\r\n\r\n")
-}
-
-fn decode_chunked_bytes(raw: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut pos = 0;
-    while pos < raw.len() {
-        let Some(rel_crlf) = raw[pos..].windows(2).position(|w| w == b"\r\n") else {
-            break;
-        };
-        let len_line = String::from_utf8_lossy(&raw[pos..pos + rel_crlf]);
-        let len_hex = len_line.trim().split(';').next().unwrap_or("");
-        let Ok(chunk_len) = usize::from_str_radix(len_hex, 16) else {
-            break;
-        };
-        pos += rel_crlf + 2;
-        if chunk_len == 0 {
-            break;
-        }
-        let end = (pos + chunk_len).min(raw.len());
-        out.extend_from_slice(&raw[pos..end]);
-        pos = end;
-        if raw.get(pos..pos + 2) == Some(b"\r\n") {
-            pos += 2;
-        }
-    }
-    out
-}
-
-/// Lightweight async HTTP/1.1 & HTTPS client returning raw bytes (UTF-8 & binary safe).
+/// Async HTTP/HTTPS client using OS-native TLS (SChannel on Windows, Security.framework on macOS, OpenSSL on Linux).
 pub async fn http_request_bytes(
     method: &str,
     url_str: &str,
     body: Option<&str>,
     token: Option<&str>,
 ) -> Result<(u16, Vec<u8>)> {
-    let mut current_url = url_str.trim().to_string();
-    for _redirect in 0..5 {
-        let is_https = current_url.starts_with("https://");
-        let is_http = current_url.starts_with("http://");
-        if !is_http && !is_https {
-            bail!("URL must start with http:// or https:// (got {})", current_url);
-        }
-
-        let rest = if is_https {
-            current_url.strip_prefix("https://").unwrap()
-        } else {
-            current_url.strip_prefix("http://").unwrap()
-        };
-
-        let (host_port, path) = match rest.find('/') {
-            Some(idx) => (&rest[..idx], &rest[idx..]),
-            None => (rest, "/"),
-        };
-
-        let (host, port) = if host_port.starts_with('[') {
-            if let Some(end_bracket) = host_port.find(']') {
-                let h = &host_port[1..end_bracket];
-                let after = &host_port[end_bracket + 1..];
-                let p = if let Some(p_str) = after.strip_prefix(':') {
-                    p_str.parse().context("Invalid port")?
-                } else {
-                    if is_https { 443 } else { 80 }
-                };
-                (h, p)
-            } else {
-                bail!("Invalid IPv6 host in URL: {}", host_port);
-            }
-        } else if let Some(idx) = host_port.rfind(':') {
-            let h = &host_port[..idx];
-            let p: u16 = host_port[idx + 1..].parse().context("Invalid port")?;
-            (h, p)
-        } else {
-            (host_port, if is_https { 443 } else { 80 })
-        };
-
-        let connect_addr = if host.contains(':') {
-            format!("[{}]:{}", host, port)
-        } else {
-            format!("{}:{}", host, port)
-        };
-        let tcp_stream = TcpStream::connect(&connect_addr)
-            .await
-            .with_context(|| format!("Connecting to {}", connect_addr))?;
-
-        let host_header = if (is_https && port == 443) || (is_http && port == 80) {
-            if host.contains(':') { format!("[{}]", host) } else { host.to_string() }
-        } else if host.contains(':') {
-            format!("[{}]:{}", host, port)
-        } else {
-            format!("{}:{}", host, port)
-        };
-
-        let mut req_str = format!(
-            "{} {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: nerve-cli/0.2.0\r\nAccept: */*\r\nConnection: close\r\n",
-            method, path, host_header
-        );
-
-        if let Some(tok) = token {
-            req_str.push_str(&format!("Authorization: Bearer {}\r\n", tok));
-        }
-
-        if let Some(b) = body {
-            req_str.push_str("Content-Type: application/json\r\n");
-            req_str.push_str(&format!("Content-Length: {}\r\n\r\n", b.len()));
-            req_str.push_str(b);
-        } else {
-            req_str.push_str("\r\n");
-        }
-
-        let resp_bytes = if is_https {
-            let server_name = rustls_pki_types::ServerName::try_from(host.to_string())
-                .map_err(|e| anyhow::anyhow!("Invalid server name {}: {:?}", host, e))?;
-
-            let mut root_store = rustls::RootCertStore::empty();
-            root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-            let client_cfg = rustls::ClientConfig::builder()
-                .with_root_certificates(root_store)
-                .with_no_client_auth();
-
-            let connector = tokio_rustls::TlsConnector::from(Arc::new(client_cfg));
-            let mut tls_stream = connector
-                .connect(server_name, tcp_stream)
-                .await
-                .with_context(|| format!("TLS handshake failed with {}", host))?;
-
-            tls_stream.write_all(req_str.as_bytes()).await?;
-            tls_stream.flush().await?;
-
-            let mut buf = Vec::new();
-            tls_stream.read_to_end(&mut buf).await?;
-            buf
-        } else {
-            let mut stream = tcp_stream;
-            stream.write_all(req_str.as_bytes()).await?;
-            stream.flush().await?;
-
-            let mut buf = Vec::new();
-            stream.read_to_end(&mut buf).await?;
-            buf
-        };
-
-        let header_end = find_header_end(&resp_bytes).unwrap_or(resp_bytes.len());
-        let header_part = String::from_utf8_lossy(&resp_bytes[..header_end]);
-        let raw_body = if header_end + 4 <= resp_bytes.len() {
-            &resp_bytes[header_end + 4..]
-        } else {
-            &[]
-        };
-
-        let status_code: u16 = header_part
-            .lines()
-            .next()
-            .and_then(|line| line.split_whitespace().nth(1))
-            .and_then(|code| code.parse().ok())
-            .unwrap_or(500);
-
-        if method.eq_ignore_ascii_case("GET")
-            && matches!(status_code, 301 | 302 | 303 | 307 | 308)
-        {
-            if let Some(loc_line) = header_part
-                .lines()
-                .find(|l| l.to_ascii_lowercase().starts_with("location:"))
-            {
-                let loc = loc_line.split_once(':').map(|(_, v)| v.trim()).unwrap_or("");
-                if loc.starts_with("http://") || loc.starts_with("https://") {
-                    current_url = loc.to_string();
-                    continue;
-                } else if loc.starts_with('/') {
-                    let scheme = if is_https { "https" } else { "http" };
-                    current_url = format!("{}://{}{}", scheme, host_header, loc);
-                    continue;
-                }
-            }
-        }
-
-        let body_bytes = if header_part.to_lowercase().contains("transfer-encoding: chunked") {
-            decode_chunked_bytes(raw_body)
-        } else {
-            raw_body.to_vec()
-        };
-
-        return Ok((status_code, body_bytes));
+    let trimmed = url_str.trim();
+    if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+        bail!("URL must start with http:// or https:// (got {})", url_str);
     }
 
-    bail!("Too many HTTP redirects")
+    let client = build_http_client()?;
+    let req_method = reqwest::Method::from_bytes(method.as_bytes())
+        .with_context(|| format!("Invalid HTTP method: {}", method))?;
+
+    let mut req = client.request(req_method, trimmed);
+    if let Some(tok) = token {
+        req = req.bearer_auth(tok);
+    }
+    if let Some(b) = body {
+        req = req
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(b.to_string());
+    }
+
+    let resp = req
+        .send()
+        .await
+        .with_context(|| format!("Request failed for {}", trimmed))?;
+    let status = resp.status().as_u16();
+    let bytes = resp.bytes().await?.to_vec();
+    Ok((status, bytes))
 }
 
-/// Lightweight async HTTP 1.1 and HTTPS client supporting certificate validation.
 pub async fn http_request(
     method: &str,
     url_str: &str,
@@ -243,7 +130,8 @@ pub async fn get_capability_ticket(
 ) -> Result<String> {
     let creds = load_credentials(forge_host)?.ok_or_else(|| {
         anyhow::anyhow!(
-            "Not logged in to {}. Run `spine auth login` first.",
+            "Not logged in to {}. Run `nerve auth login --host {}` first.",
+            forge_host,
             forge_host
         )
     })?;
@@ -297,6 +185,9 @@ pub async fn resolve_remote_auth(url_str: &str, operation: &str) -> Option<Strin
                 candidate_hosts.push(t);
             }
         }
+        if let Some(saved) = load_active_host() {
+            candidate_hosts.push(saved);
+        }
         candidate_hosts.push(format!("http://{}:3000", parsed.host));
         candidate_hosts.push(format!("https://{}", parsed.host));
         candidate_hosts.push(format!("http://{}:8080", parsed.host));
@@ -313,10 +204,9 @@ pub async fn resolve_remote_auth(url_str: &str, operation: &str) -> Option<Strin
 }
 
 pub async fn cmd_auth_login(host: &str, username: Option<&str>, token: Option<&str>) -> Result<()> {
-    let clean_host = host.trim_end_matches('/');
+    let clean_host = host.trim().trim_end_matches('/');
 
     if let Some(tok) = token {
-        // Authenticate via token
         let check_url = format!("{}/api/v1/auth/session", clean_host);
         let (status, body) = http_request("GET", &check_url, None, Some(tok)).await?;
         if status != 200 {
@@ -337,6 +227,7 @@ pub async fn cmd_auth_login(host: &str, username: Option<&str>, token: Option<&s
             expires_at_nanos: now + (30 * 24 * 3600 * 1_000_000_000),
         };
         save_credentials(creds)?;
+        save_active_host(clean_host);
         println!(
             "Authentication successful for user '{}' on {} (Credential secured in OS store)",
             user_name, clean_host
@@ -354,9 +245,8 @@ pub async fn cmd_auth_login(host: &str, username: Option<&str>, token: Option<&s
         }
     };
 
-    println!("Enter password:");
-    let mut pwd = String::new();
-    std::io::stdin().read_line(&mut pwd)?;
+    let pwd = rpassword::prompt_password("Enter password: ")
+        .context("Failed to read password from terminal")?;
     let clean_pwd = pwd.trim();
 
     let login_url = format!("{}/api/v1/auth/login", clean_host);
@@ -367,7 +257,7 @@ pub async fn cmd_auth_login(host: &str, username: Option<&str>, token: Option<&s
 
     let (status, body) = http_request("POST", &login_url, Some(&payload.to_string()), None).await?;
     if status != 200 {
-        bail!("Login failed: {}", body);
+        bail!("Login failed (HTTP {}): {}", status, body);
     }
 
     let parsed: serde_json::Value = serde_json::from_str(&body)?;
@@ -389,6 +279,7 @@ pub async fn cmd_auth_login(host: &str, username: Option<&str>, token: Option<&s
         expires_at_nanos: expires,
     };
     save_credentials(creds)?;
+    save_active_host(clean_host);
     println!(
         "Authentication successful for user '{}' on {} (Credential secured in OS store)",
         user_name, clean_host
@@ -461,8 +352,10 @@ pub async fn cmd_repo_create(
     host: Option<&str>,
 ) -> Result<()> {
     let target_host = resolve_forge_host(host);
-    let creds =
-        load_credentials(&target_host)?.context("Not logged in. Run `nerve auth login` first.")?;
+    let creds = load_credentials(&target_host)?.context(format!(
+        "Not logged in to {}. Run `nerve auth login --host {}` first.",
+        target_host, target_host
+    ))?;
 
     let create_url = format!("{}/api/v1/repos", target_host);
     let payload = serde_json::json!({
@@ -480,7 +373,7 @@ pub async fn cmd_repo_create(
     .await?;
 
     if status != 201 && status != 200 {
-        bail!("Failed to create repository: {}", body);
+        bail!("Failed to create repository (HTTP {}): {}", status, body);
     }
 
     let parsed: serde_json::Value = serde_json::from_str(&body)?;
@@ -493,6 +386,71 @@ pub async fn cmd_repo_create(
     println!("  Owner:   {}", repo_owner);
     println!("  Private: {}", is_priv);
     println!("  URL:     {}/repo/{}/{}", target_host, repo_owner, repo_name);
+    Ok(())
+}
+
+fn init_spine_repo_and_commit(
+    worktree_root: &Path,
+    remote_url: &str,
+    author_name: &str,
+    message: &str,
+) -> Result<()> {
+    let spine_dir = worktree_root.join(".spine");
+    if !spine_dir.exists() {
+        std::fs::create_dir_all(spine_dir.join("objects"))?;
+        std::fs::create_dir_all(spine_dir.join("refs").join("heads"))?;
+        std::fs::create_dir_all(spine_dir.join("journal").join("records"))?;
+        std::fs::create_dir_all(spine_dir.join("tmp"))?;
+        std::fs::write(spine_dir.join("HEAD"), "ref: refs/heads/main\n")?;
+    }
+
+    let config_path = spine_dir.join("spine.toml");
+    let mut config = if config_path.exists() {
+        SpineConfig::load_from_file(&config_path)?
+    } else {
+        SpineConfig::default()
+    };
+    if config.get_remote("origin").is_none() {
+        config.add_remote("origin", remote_url);
+    } else {
+        config.set_remote_url("origin", remote_url);
+    }
+    config.save_to_file(&config_path)?;
+
+    let store = CompositeObjectStore::new(&spine_dir, HashAlgorithm::Blake3, 3)?;
+    let index_path = spine_dir.join("index");
+    let mut index = if index_path.exists() {
+        Index::load_from_file(&index_path)?
+    } else {
+        Index::default()
+    };
+    let ignore = IgnoreRules::load_from_dir(worktree_root);
+    stage_path(worktree_root, worktree_root, &mut index, &store, &ignore)?;
+    index.save_to_file(&index_path)?;
+
+    let root_tree_id = write_index_to_tree(&index, &store)?;
+    let head_ref = spine_dir.join("refs").join("heads").join("main");
+    let mut parents = Vec::new();
+    if head_ref.exists() {
+        if let Ok(hex) = std::fs::read_to_string(&head_ref) {
+            if let Ok(pid) = ObjectId::from_hex(hex.trim()) {
+                parents.push(pid);
+            }
+        }
+    }
+
+    let now_nanos = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
+    let commit = Commit::new_simple(
+        root_tree_id,
+        parents,
+        author_name.to_string(),
+        format!("{}@spine.local", author_name),
+        now_nanos,
+        message.to_string(),
+    );
+    let commit_bytes = spine_format::serialize_commit(&commit);
+    let commit_oid = store.write_object(ObjectType::Commit, &commit_bytes)?;
+    std::fs::write(head_ref, format!("{}\n", commit_oid.to_hex()))?;
     Ok(())
 }
 
@@ -510,19 +468,21 @@ pub async fn cmd_repo_clone(
         bail!("Expected <owner>/<repo> (got '{}')", target);
     }
 
-    let token = load_credentials(&target_host)?.map(|c| c.token);
-    let archive_url = format!(
-        "{}/api/v1/repos/{}/{}/archive",
-        target_host, owner, repo
-    );
-    let (status, zip_bytes) =
-        http_request_bytes("GET", &archive_url, None, token.as_deref()).await?;
+    let creds = load_credentials(&target_host)?;
+    let token = creds.as_ref().map(|c| c.token.as_str());
+    let author = creds
+        .as_ref()
+        .map(|c| c.username.as_str())
+        .unwrap_or("developer");
+
+    let archive_url = format!("{}/api/v1/repos/{}/{}/archive", target_host, owner, repo);
+    let (status, zip_bytes) = http_request_bytes("GET", &archive_url, None, token).await?;
     if status != 200 {
         let msg = String::from_utf8_lossy(&zip_bytes);
         bail!("Failed to clone {}/{} (HTTP {}): {}", owner, repo, status, msg);
     }
 
-    let dest_dir = std::path::PathBuf::from(dir.unwrap_or(repo));
+    let dest_dir = PathBuf::from(dir.unwrap_or(repo));
     if dest_dir.exists() {
         bail!("Destination '{}' already exists", dest_dir.display());
     }
@@ -535,11 +495,10 @@ pub async fn cmd_repo_clone(
         let Some(enclosed) = file.enclosed_name().map(|p| p.to_path_buf()) else {
             continue;
         };
-        // Strip top-level `<repo>-<branch>/` directory if present
         let mut comps = enclosed.components();
-        let rel_path: std::path::PathBuf = match comps.next() {
+        let rel_path: PathBuf = match comps.next() {
             Some(_) => {
-                let tail: std::path::PathBuf = comps.collect();
+                let tail: PathBuf = comps.collect();
                 if tail.as_os_str().is_empty() {
                     continue;
                 }
@@ -559,6 +518,192 @@ pub async fn cmd_repo_clone(
         }
     }
 
-    println!("Cloned {}/{} into {}", owner, repo, dest_dir.display());
+    let remote_url = format!("{}/repo/{}/{}", target_host, owner, repo);
+    init_spine_repo_and_commit(
+        &dest_dir,
+        &remote_url,
+        author,
+        &format!("Clone {}/{} from {}", owner, repo, target_host),
+    )?;
+
+    println!(
+        "Cloned {}/{} into {} (initialized .spine repository)",
+        owner,
+        repo,
+        dest_dir.display()
+    );
+    Ok(())
+}
+
+fn parse_forge_remote(remote_url: &str) -> Result<(String, String, String)> {
+    let trimmed = remote_url.trim().trim_end_matches('/');
+    let parsed = reqwest::Url::parse(trimmed).context("Invalid HTTP/HTTPS remote URL")?;
+    let host = format!(
+        "{}://{}{}",
+        parsed.scheme(),
+        parsed.host_str().context("Missing host in remote URL")?,
+        parsed
+            .port()
+            .map(|p| format!(":{}", p))
+            .unwrap_or_default()
+    );
+    let segs: Vec<&str> = parsed
+        .path_segments()
+        .map(|s| s.filter(|p| !p.is_empty()).collect())
+        .unwrap_or_default();
+    let (owner, repo) = if segs.len() >= 3 && segs[0] == "repo" {
+        (segs[1], segs[2])
+    } else if segs.len() >= 2 {
+        (segs[0], segs[1])
+    } else {
+        bail!("Remote URL '{}' must end with /repo/<owner>/<name>", remote_url);
+    };
+    Ok((host, owner.to_string(), repo.to_string()))
+}
+
+pub async fn cmd_forge_push(
+    worktree_root: &Path,
+    spine_dir: &Path,
+    remote_url: &str,
+    branch: &str,
+) -> Result<()> {
+    let (host, owner, repo) = parse_forge_remote(remote_url)?;
+    let creds = load_credentials(&host)?.context(format!(
+        "Not logged in to {}. Run `nerve auth login --host {}` first.",
+        host, host
+    ))?;
+
+    let index = Index::load_from_file(spine_dir.join("index"))?;
+    let paths: Vec<String> = index.iter().map(|e| e.path.clone()).collect();
+    if paths.is_empty() {
+        println!("No tracked files to push.");
+        return Ok(());
+    }
+
+    // Ensure target branch exists on remote (ignore 409 already exists)
+    let branch_url = format!("{}/api/v1/repos/{}/{}/branches", host, owner, repo);
+    let branch_payload = serde_json::json!({ "name": branch }).to_string();
+    let _ = http_request("POST", &branch_url, Some(&branch_payload), Some(&creds.token)).await;
+
+    let files_url = format!("{}/api/v1/repos/{}/{}/files", host, owner, repo);
+    let mut pushed = 0usize;
+    for rel_path in paths {
+        let full_path = worktree_root.join(&rel_path);
+        if !full_path.is_file() {
+            continue;
+        }
+        let Ok(content) = std::fs::read_to_string(&full_path) else {
+            continue;
+        };
+        let payload = serde_json::json!({
+            "path": rel_path.replace('\\', "/"),
+            "content": content,
+            "commitMessage": format!("Push {} via Nerve CLI", rel_path),
+            "branch": branch,
+        })
+        .to_string();
+        let (status, resp_body) =
+            http_request("PUT", &files_url, Some(&payload), Some(&creds.token)).await?;
+        if status != 200 {
+            bail!("Failed pushing '{}' (HTTP {}): {}", rel_path, status, resp_body);
+        }
+        pushed += 1;
+    }
+
+    println!("Pushed {} file(s) to {}/{} (branch '{}')", pushed, owner, repo, branch);
+    Ok(())
+}
+
+pub async fn cmd_forge_pull(
+    worktree_root: &Path,
+    _spine_dir: &Path,
+    remote_url: &str,
+    branch: &str,
+) -> Result<()> {
+    let (host, owner, repo) = parse_forge_remote(remote_url)?;
+    let creds = load_credentials(&host)?;
+    let token = creds.as_ref().map(|c| c.token.as_str());
+    let author = creds
+        .as_ref()
+        .map(|c| c.username.as_str())
+        .unwrap_or("developer");
+
+    let archive_url = format!(
+        "{}/api/v1/repos/{}/{}/archive?branch={}",
+        host, owner, repo, branch
+    );
+    let (status, zip_bytes) = http_request_bytes("GET", &archive_url, None, token).await?;
+    if status != 200 {
+        let msg = String::from_utf8_lossy(&zip_bytes);
+        bail!("Failed to pull {}/{} (HTTP {}): {}", owner, repo, status, msg);
+    }
+
+    let cursor = std::io::Cursor::new(zip_bytes);
+    let mut archive = zip::ZipArchive::new(cursor).context("Invalid ZIP archive from server")?;
+    let mut updated = 0usize;
+    for i in 0..archive.len() {
+        let mut file = archive.by_index(i)?;
+        let Some(enclosed) = file.enclosed_name().map(|p| p.to_path_buf()) else {
+            continue;
+        };
+        let mut comps = enclosed.components();
+        let rel_path: PathBuf = match comps.next() {
+            Some(_) => {
+                let tail: PathBuf = comps.collect();
+                if tail.as_os_str().is_empty() {
+                    continue;
+                }
+                tail
+            }
+            None => continue,
+        };
+        let out_path = worktree_root.join(&rel_path);
+        if file.is_dir() {
+            std::fs::create_dir_all(&out_path)?;
+        } else {
+            if let Some(parent) = out_path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let mut out_file = std::fs::File::create(&out_path)?;
+            std::io::copy(&mut file, &mut out_file)?;
+            updated += 1;
+        }
+    }
+
+    init_spine_repo_and_commit(
+        worktree_root,
+        remote_url,
+        author,
+        &format!("Pull {}/{} ({})", owner, repo, branch),
+    )?;
+    println!("Pulled {} file(s) from {}/{} ({})", updated, owner, repo, branch);
+    Ok(())
+}
+
+pub async fn cmd_forge_cluster_status(host: Option<&str>) -> Result<()> {
+    let target_host = resolve_forge_host(host);
+    let url = format!("{}/api/v1/cluster/status", target_host);
+    let (status, body) = http_request("GET", &url, None, None).await?;
+    if status != 200 {
+        bail!("Failed to query cluster status (HTTP {}): {}", status, body);
+    }
+    let parsed: serde_json::Value = serde_json::from_str(&body)?;
+    println!("=== Spine Forge Cluster Status ({}) ===", target_host);
+    println!("  Service:    {}", parsed["service"].as_str().unwrap_or("spine-forge"));
+    println!("  Status:     {}", parsed["status"].as_str().unwrap_or("unknown"));
+    println!("  Protocol:   {}", parsed["protocol"].as_str().unwrap_or("Spine"));
+    println!(
+        "  Durability: {} ({})",
+        parsed["durability_policy"].as_str().unwrap_or("SingleCopy"),
+        parsed["azure_region"].as_str().unwrap_or("cloud")
+    );
+    if let Some(t) = parsed.get("telemetry") {
+        println!(
+            "  Telemetry:  {} public repos · {} commits · {} users",
+            t["repositories"].as_u64().unwrap_or(0),
+            t["total_commits"].as_u64().unwrap_or(0),
+            t["users"].as_u64().unwrap_or(0)
+        );
+    }
     Ok(())
 }
