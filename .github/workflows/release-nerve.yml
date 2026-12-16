@@ -1,0 +1,50 @@
+name: Release Nerve CLI
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            asset: nerve-linux-x86_64
+            bin: nerve
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            asset: nerve-macos-arm64
+            bin: nerve
+          - os: macos-13
+            target: x86_64-apple-darwin
+            asset: nerve-macos-x86_64
+            bin: nerve
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset: nerve-windows-x86_64.exe
+            bin: nerve.exe
+
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build release nerve binary
+        working-directory: git-alternative
+        run: cargo build --release -p spine-cli --bin nerve
+      - name: Stage artifact
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp "git-alternative/target/release/${{ matrix.bin }}" "dist/${{ matrix.asset }}"
+      - name: Upload to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/${{ matrix.asset }}
+          tag_name: ${{ github.ref_name }}
