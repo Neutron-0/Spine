@@ -58,9 +58,15 @@ pub async fn http_request(
         .await
         .with_context(|| format!("Connecting to {}", connect_addr))?;
 
+    let host_header = if (is_https && port == 443) || (is_http && port == 80) {
+        host.to_string()
+    } else {
+        format!("{}:{}", host, port)
+    };
+
     let mut req_str = format!(
-        "{} {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: spine-cli/0.1.0\r\nAccept: application/json\r\nConnection: close\r\n",
-        method, path, host
+        "{} {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: spine-cli/0.2.0\r\nAccept: application/json\r\nConnection: close\r\n",
+        method, path, host_header
     );
 
     if let Some(tok) = token {
@@ -79,8 +85,8 @@ pub async fn http_request(
         let server_name = rustls_pki_types::ServerName::try_from(host.to_string())
             .map_err(|e| anyhow::anyhow!("Invalid server name {}: {:?}", host, e))?;
 
-        let root_store = rustls::RootCertStore::empty();
-        // In local development or testing without webpki-roots, build client config
+        let mut root_store = rustls::RootCertStore::empty();
+        root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         let client_cfg = rustls::ClientConfig::builder()
             .with_root_certificates(root_store)
             .with_no_client_auth();
@@ -108,26 +114,26 @@ pub async fn http_request(
     };
 
     let resp_str = String::from_utf8_lossy(&resp_bytes);
-    let mut parts = resp_str.split("\r\n\r\n");
-    let header_part = parts.next().unwrap_or("");
-    let body_part = parts.next().unwrap_or("").to_string();
+    let (header_part, raw_body) = resp_str.split_once("\r\n\r\n").unwrap_or((&resp_str, ""));
 
-    let mut clean_body = body_part;
+    let mut clean_body = raw_body.to_string();
     if header_part.to_lowercase().contains("transfer-encoding: chunked") {
         let mut unchunked = String::new();
-        let mut lines = clean_body.lines();
-        while let Some(chunk_len_line) = lines.next() {
-            let chunk_len_str = chunk_len_line.trim().split(';').next().unwrap_or("");
-            if let Ok(len) = usize::from_str_radix(chunk_len_str, 16) {
-                if len == 0 {
-                    break;
-                }
-                if let Some(chunk_data) = lines.next() {
-                    unchunked.push_str(chunk_data);
-                }
-            } else if !chunk_len_str.is_empty() {
-                unchunked.push_str(chunk_len_line);
+        let mut cursor = raw_body;
+        while let Some((len_line, rest)) = cursor.split_once("\r\n") {
+            let len_hex = len_line.trim().split(';').next().unwrap_or("");
+            let Ok(chunk_len) = usize::from_str_radix(len_hex, 16) else {
+                break;
+            };
+            if chunk_len == 0 {
+                break;
             }
+            if rest.len() < chunk_len {
+                unchunked.push_str(rest);
+                break;
+            }
+            unchunked.push_str(&rest[..chunk_len]);
+            cursor = rest[chunk_len..].strip_prefix("\r\n").unwrap_or(&rest[chunk_len..]);
         }
         if !unchunked.is_empty() {
             clean_body = unchunked;
@@ -279,7 +285,11 @@ pub async fn cmd_auth_login(host: &str, username: Option<&str>, token: Option<&s
         .unwrap_or(&user_str)
         .to_string();
     let token_str = parsed["token"].as_str().context("Missing session token")?;
-    let expires = parsed["expires_at_nanos"].as_i64().unwrap_or(0);
+    let now_nanos = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
+    let expires = parsed["expires_at_nanos"]
+        .as_i64()
+        .filter(|&v| v > 0)
+        .unwrap_or(now_nanos + (30 * 24 * 3600 * 1_000_000_000));
 
     let creds = HostCredentials {
         host: clean_host.to_string(),
@@ -300,8 +310,12 @@ pub async fn cmd_auth_status() -> Result<()> {
     println!("=== Spine Forge Authentication Status ===");
     println!("Storage Provider: {}", mgr.active_provider_name());
 
-    let default_host = "http://127.0.0.1:3000";
-    let creds_opt = mgr.get_credentials(default_host)?;
+    let env_host = std::env::var("SPINE_URL")
+        .ok()
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "http://127.0.0.1:3000".to_string());
+    let creds_opt = mgr.get_credentials(&env_host)?;
 
     match creds_opt {
         Some(creds) => {
@@ -333,8 +347,8 @@ pub async fn cmd_auth_status() -> Result<()> {
         }
         None => {
             println!(
-                "No credentials configured for {}. Run `spine auth login`.",
-                default_host
+                "No credentials configured for {}. Run `nerve auth login`.",
+                env_host
             );
         }
     }
@@ -342,7 +356,12 @@ pub async fn cmd_auth_status() -> Result<()> {
 }
 
 pub async fn cmd_auth_logout(host: Option<&str>) -> Result<()> {
-    let target_host = host.unwrap_or("http://127.0.0.1:3000");
+    let env_host = std::env::var("SPINE_URL")
+        .ok()
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "http://127.0.0.1:3000".to_string());
+    let target_host = host.unwrap_or(&env_host).trim_end_matches('/');
     if let Ok(Some(creds)) = load_credentials(target_host) {
         let logout_url = format!("{}/api/v1/auth/logout", target_host);
         let _ = http_request("POST", &logout_url, None, Some(&creds.token)).await;
@@ -359,15 +378,20 @@ pub async fn cmd_repo_create(
     durability: &str,
     host: Option<&str>,
 ) -> Result<()> {
-    let target_host = host.unwrap_or("http://127.0.0.1:3000");
+    let env_host = std::env::var("SPINE_URL")
+        .ok()
+        .map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "http://127.0.0.1:3000".to_string());
+    let target_host = host.unwrap_or(&env_host).trim_end_matches('/');
     let creds =
-        load_credentials(target_host)?.context("Not logged in. Run `spine auth login` first.")?;
+        load_credentials(target_host)?.context("Not logged in. Run `nerve auth login` first.")?;
 
     let create_url = format!("{}/api/v1/repos", target_host);
     let payload = serde_json::json!({
         "name": name,
         "description": description.unwrap_or(""),
-        "is_private": private,
+        "isPrivate": private,
         "durability_policy": durability
     });
 
@@ -384,13 +408,14 @@ pub async fn cmd_repo_create(
     }
 
     let parsed: serde_json::Value = serde_json::from_str(&body)?;
+    let repo_obj = &parsed["repository"];
+    let repo_owner = repo_obj["owner"].as_str().unwrap_or(&creds.username);
+    let repo_name = repo_obj["name"].as_str().unwrap_or(name);
+    let is_priv = repo_obj["isPrivate"].as_bool().unwrap_or(private);
     println!("Repository created successfully!");
-    println!("  Name:    {}", parsed["name"]);
-    println!("  Owner:   {}", parsed["owner"]);
-    println!("  Private: {}", parsed["is_private"]);
-    println!(
-        "  Clone:   spine://127.0.0.1:4434/{}/{}",
-        parsed["owner"], parsed["name"]
-    );
+    println!("  Name:    {}", repo_name);
+    println!("  Owner:   {}", repo_owner);
+    println!("  Private: {}", is_priv);
+    println!("  URL:     {}/repo/{}/{}", target_host, repo_owner, repo_name);
     Ok(())
 }
