@@ -52,6 +52,7 @@ toml.workspace = true
 tokio-rustls.workspace = true
 rustls.workspace = true
 rustls-pki-types.workspace = true
+webpki-roots.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
