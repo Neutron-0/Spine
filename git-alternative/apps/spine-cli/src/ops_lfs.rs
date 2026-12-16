@@ -592,6 +592,10 @@ fn walk_tree_files(dir: &Path) -> Result<Vec<PathBuf>> {
             let entry = entry?;
             let path = entry.path();
             if path.is_dir() {
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if name == ".spine" || name == ".git" {
+                    continue;
+                }
                 results.extend(walk_tree_files(&path)?);
             } else {
                 results.push(path);

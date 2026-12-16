@@ -23,6 +23,10 @@ pub struct HostCredentials {
     pub expires_at_nanos: i64,
 }
 
+fn normalize_host(host: &str) -> String {
+    host.trim().trim_end_matches('/').to_lowercase()
+}
+
 /// Masks a sensitive token to prevent leakage in terminal status logs.
 pub fn mask_token(token: &str) -> String {
     let trimmed = token.trim();
@@ -66,7 +70,9 @@ impl WindowsCredentialStorage {
     }
 
     fn target_name(host: &str) -> Vec<u16> {
-        let mut s: Vec<u16> = format!("SpineForge/{}", host).encode_utf16().collect();
+        let mut s: Vec<u16> = format!("SpineForge/{}", normalize_host(host))
+            .encode_utf16()
+            .collect();
         s.push(0);
         s
     }
@@ -227,25 +233,33 @@ impl SecureFallbackStorage {
         Self { path }
     }
 
-    fn load(&self) -> BTreeMap<String, HostCredentials> {
-        if self.path.exists() {
-            if let Ok(content) = fs::read_to_string(&self.path) {
-                if let Ok(map) = serde_json::from_str(&content) {
-                    return map;
-                }
-            }
+    fn load(&self) -> Result<BTreeMap<String, HostCredentials>> {
+        if !self.path.exists() {
+            return Ok(BTreeMap::new());
         }
-        BTreeMap::new()
+        let content = fs::read_to_string(&self.path)
+            .with_context(|| format!("Reading keyring {}", self.path.display()))?;
+        if content.trim().is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let map = serde_json::from_str(&content)
+            .with_context(|| format!("Parsing keyring {}", self.path.display()))?;
+        Ok(map)
     }
 
     fn save(&self, map: &BTreeMap<String, HostCredentials>) -> Result<()> {
         let json_str = serde_json::to_string_pretty(map)?;
-        fs::write(&self.path, json_str)?;
+        if let Some(parent) = self.path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let tmp = self.path.with_extension("json.tmp");
+        fs::write(&tmp, json_str)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(0o600));
+            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
         }
+        fs::rename(&tmp, &self.path)?;
         Ok(())
     }
 }
@@ -256,18 +270,20 @@ impl CredentialStorage for SecureFallbackStorage {
     }
 
     fn get(&self, host: &str) -> Result<Option<HostCredentials>> {
-        let map = self.load();
-        Ok(map.get(host).cloned())
+        let map = self.load()?;
+        let key = normalize_host(host);
+        Ok(map.get(&key).or_else(|| map.get(host)).cloned())
     }
 
     fn set(&self, creds: HostCredentials) -> Result<()> {
-        let mut map = self.load();
-        map.insert(creds.host.clone(), creds);
+        let mut map = self.load()?;
+        map.insert(normalize_host(&creds.host), creds);
         self.save(&map)
     }
 
     fn delete(&self, host: &str) -> Result<()> {
-        let mut map = self.load();
+        let mut map = self.load()?;
+        map.remove(&normalize_host(host));
         map.remove(host);
         self.save(&map)
     }
