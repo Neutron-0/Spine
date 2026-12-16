@@ -256,7 +256,10 @@ pub fn cmd_mv(
 
     // Determine final destination path (if dest is an existing directory)
     let final_dst = if abs_dst.is_dir() {
-        abs_dst.join(abs_src.file_name().unwrap())
+        let fname = abs_src
+            .file_name()
+            .ok_or_else(|| anyhow::anyhow!("fatal: invalid source path '{}'", norm_src))?;
+        abs_dst.join(fname)
     } else {
         abs_dst
     };

@@ -132,24 +132,30 @@ impl CredentialStorage for WindowsCredentialStorage {
             }
 
             let cred = &*p_cred;
-            let blob_slice = std::slice::from_raw_parts(
-                cred.credential_blob,
-                cred.credential_blob_size as usize,
-            );
-            let blob_str = String::from_utf8_lossy(blob_slice);
-
-            // Stored format: username|token|expires_at_nanos
-            let parts: Vec<&str> = blob_str.split('|').collect();
-            let parsed = if parts.len() >= 3 {
-                let username = parts[0].to_string();
-                let token = parts[1].to_string();
-                let exp: i64 = parts[2].parse().unwrap_or(0);
-                Some(HostCredentials {
-                    host: host.to_string(),
-                    username,
-                    token,
-                    expires_at_nanos: exp,
-                })
+            let parsed = if !cred.credential_blob.is_null() && cred.credential_blob_size > 0 {
+                let blob_slice = std::slice::from_raw_parts(
+                    cred.credential_blob,
+                    cred.credential_blob_size as usize,
+                );
+                if let Ok(json_creds) = serde_json::from_slice::<HostCredentials>(blob_slice) {
+                    Some(json_creds)
+                } else {
+                    let blob_str = String::from_utf8_lossy(blob_slice);
+                    let parts: Vec<&str> = blob_str.split('|').collect();
+                    if parts.len() >= 3 {
+                        let username = parts[0].to_string();
+                        let token = parts[1].to_string();
+                        let exp: i64 = parts[2].parse().unwrap_or(0);
+                        Some(HostCredentials {
+                            host: host.to_string(),
+                            username,
+                            token,
+                            expires_at_nanos: exp,
+                        })
+                    } else {
+                        None
+                    }
+                }
             } else {
                 None
             };
@@ -162,11 +168,7 @@ impl CredentialStorage for WindowsCredentialStorage {
     fn set(&self, creds: HostCredentials) -> Result<()> {
         let mut target = Self::target_name(&creds.host);
         let mut user = Self::to_wide(&creds.username);
-        let blob_str = format!(
-            "{}|{}|{}",
-            creds.username, creds.token, creds.expires_at_nanos
-        );
-        let mut blob_bytes = blob_str.into_bytes();
+        let mut blob_bytes = serde_json::to_vec(&creds)?;
 
         let cred = CREDENTIALW {
             flags: 0,
@@ -239,6 +241,11 @@ impl SecureFallbackStorage {
     fn save(&self, map: &BTreeMap<String, HostCredentials>) -> Result<()> {
         let json_str = serde_json::to_string_pretty(map)?;
         fs::write(&self.path, json_str)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(0o600));
+        }
         Ok(())
     }
 }
