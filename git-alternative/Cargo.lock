@@ -2098,6 +2098,7 @@ name = "spine-worktree"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "rayon",
  "serde",
  "serde_json",
  "spine-core",

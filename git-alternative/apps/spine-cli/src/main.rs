@@ -67,7 +67,11 @@ enum Commands {
         paths: Vec<PathBuf>,
     },
     /// Show working tree and staging status
-    Status,
+    Status {
+        /// Give output in short format
+        #[arg(short, long)]
+        short: bool,
+    },
     /// Record changes to the repository
     Commit {
         /// Commit message
@@ -208,6 +212,9 @@ enum Commands {
         remote: String,
         /// Branch name to pull
         branch: Option<String>,
+        /// Overwrite local uncommitted changes
+        #[arg(short, long)]
+        force: bool,
     },
     /// Create, list, or delete tags
     Tag {
@@ -526,6 +533,15 @@ pub enum RepoAction {
         target: String,
         /// Optional destination directory
         dir: Option<String>,
+        /// Forge host URL
+        #[arg(long)]
+        host: Option<String>,
+    },
+    /// List accessible repositories on Spine Forge
+    List {
+        /// Optional owner username filter
+        #[arg(long)]
+        owner: Option<String>,
         /// Forge host URL
         #[arg(long)]
         host: Option<String>,
@@ -1404,7 +1420,7 @@ async fn main() -> Result<()> {
             }
         }
 
-        Commands::Status => {
+        Commands::Status { short } => {
             let (worktree_root, spine_dir) = find_repo_root()?;
             let config = load_repo_config(&spine_dir)?;
             let store = open_store(&spine_dir, &config)?;
@@ -1412,6 +1428,29 @@ async fn main() -> Result<()> {
             let index = Index::load_from_file(&index_path)?;
             let ignore = IgnoreRules::load_from_dir(&worktree_root);
             let state = resolve_head(&spine_dir)?;
+
+            if short {
+                let mut head_tree_id = None;
+                if let Some(cid) = state.head_commit_id {
+                    if let Ok(commit) = get_commit(&store, &cid) {
+                        head_tree_id = Some(commit.root_tree);
+                    }
+                }
+                let report = compute_status(
+                    &worktree_root,
+                    &index,
+                    &store,
+                    head_tree_id.as_ref(),
+                    &ignore,
+                )?;
+                for f in &report.staged_new { println!("A  {}", f); }
+                for f in &report.staged_modified { println!("M  {}", f); }
+                for f in &report.staged_deleted { println!("D  {}", f); }
+                for f in &report.unstaged_modified { println!(" M {}", f); }
+                for f in &report.unstaged_deleted { println!(" D {}", f); }
+                for f in &report.untracked { println!("?? {}", f); }
+                return Ok(());
+            }
 
             if let Some(ref branch) = state.head_ref_name {
                 println!("On branch {}", branch);
@@ -1993,24 +2032,27 @@ async fn main() -> Result<()> {
                 } else {
                     for ch in &changes {
                         let path = ch.path();
-                        let (old_c, new_c) = match ch {
+                        let (old_bytes, new_bytes) = match ch {
                             spine_diff::TreeChange::Added { object_id, .. } => {
                                 let (_, b) = store.read_object(object_id)?;
-                                (String::new(), String::from_utf8_lossy(&b).to_string())
+                                (Vec::new(), b)
                             }
                             spine_diff::TreeChange::Deleted { object_id, .. } => {
                                 let (_, b) = store.read_object(object_id)?;
-                                (String::from_utf8_lossy(&b).to_string(), String::new())
+                                (b, Vec::new())
                             }
                             spine_diff::TreeChange::Modified { old_id, new_id, .. } => {
                                 let (_, b1) = store.read_object(old_id)?;
                                 let (_, b2) = store.read_object(new_id)?;
-                                (
-                                    String::from_utf8_lossy(&b1).to_string(),
-                                    String::from_utf8_lossy(&b2).to_string(),
-                                )
+                                (b1, b2)
                             }
                         };
+                        if spine_diff::is_binary(&old_bytes) || spine_diff::is_binary(&new_bytes) {
+                            println!("Binary files a/{} and b/{} differ", path, path);
+                            continue;
+                        }
+                        let old_c = String::from_utf8_lossy(&old_bytes);
+                        let new_c = String::from_utf8_lossy(&new_bytes);
                         print!("{}", format_unified_diff(path, &old_c, &new_c));
                     }
                 }
@@ -2020,11 +2062,16 @@ async fn main() -> Result<()> {
 
                 for path in &rep.unstaged_modified {
                     let disk_path = worktree_root.join(path);
-                    let disk_content = fs::read_to_string(&disk_path).unwrap_or_default();
+                    let disk_bytes = fs::read(&disk_path).unwrap_or_default();
                     let Some(idx_entry) = index.get(path) else {
                         continue;
                     };
                     let (_, blob_content) = store.read_object(&idx_entry.object_id)?;
+                    if spine_diff::is_binary(&disk_bytes) || spine_diff::is_binary(&blob_content) {
+                        println!("Binary files a/{} and b/{} differ", path, path);
+                        continue;
+                    }
+                    let disk_content = String::from_utf8_lossy(&disk_bytes);
                     let idx_str = String::from_utf8_lossy(&blob_content);
 
                     print!("{}", format_unified_diff(path, &idx_str, &disk_content));
@@ -3265,7 +3312,6 @@ async fn main() -> Result<()> {
             let (_worktree_root, spine_dir) = find_repo_root()?;
             let config_path = spine_dir.join("spine.toml");
             let config = SpineConfig::load_from_file(&config_path)?;
-            let store = open_store(&spine_dir, &config)?;
 
             let r = config.get_remote(&remote).ok_or_else(|| {
                 anyhow::anyhow!(
@@ -3295,10 +3341,21 @@ async fn main() -> Result<()> {
 
             println!("Pushing to {} ({})", remote, r.url);
             if r.url.starts_with("http://") || r.url.starts_with("https://") {
-                ops_forge::cmd_forge_push(&_worktree_root, &spine_dir, &r.url, &target_branch)
-                    .await?;
+                let hash_algo = match config.repository.hash_algorithm.as_str() {
+                    "sha256" | "SHA256" => spine_core::HashAlgorithm::Sha256,
+                    _ => spine_core::HashAlgorithm::Blake3,
+                };
+                ops_forge::cmd_forge_push(
+                    &_worktree_root,
+                    &spine_dir,
+                    &r.url,
+                    &target_branch,
+                    hash_algo,
+                )
+                .await?;
                 return Ok(());
             }
+            let store = open_store(&spine_dir, &config)?;
             let auth_override = ops_forge::resolve_remote_auth(&r.url, "write").await;
             let mut client = SpineClient::connect(&r.url, auth_override.as_deref(), None)
                 .await
@@ -3421,11 +3478,10 @@ async fn main() -> Result<()> {
             }
         }
 
-        Commands::Pull { remote, branch } => {
+        Commands::Pull { remote, branch, force } => {
             let (worktree_root, spine_dir) = find_repo_root()?;
             let config_path = spine_dir.join("spine.toml");
             let config = SpineConfig::load_from_file(&config_path)?;
-            let store = open_store(&spine_dir, &config)?;
 
             let target_branch = match branch {
                 Some(b) => b,
@@ -3447,10 +3503,22 @@ async fn main() -> Result<()> {
             })?;
 
             if r.url.starts_with("http://") || r.url.starts_with("https://") {
-                ops_forge::cmd_forge_pull(&worktree_root, &spine_dir, &r.url, &target_branch)
-                    .await?;
+                let hash_algo = match config.repository.hash_algorithm.as_str() {
+                    "sha256" | "SHA256" => spine_core::HashAlgorithm::Sha256,
+                    _ => spine_core::HashAlgorithm::Blake3,
+                };
+                ops_forge::cmd_forge_pull(
+                    &worktree_root,
+                    &spine_dir,
+                    &r.url,
+                    &target_branch,
+                    hash_algo,
+                    force,
+                )
+                .await?;
                 return Ok(());
             }
+            let store = open_store(&spine_dir, &config)?;
             let auth_override = ops_forge::resolve_remote_auth(&r.url, "read").await;
             let mut client = SpineClient::connect(&r.url, auth_override.as_deref(), None)
                 .await
@@ -4040,6 +4108,9 @@ async fn main() -> Result<()> {
             }
             RepoAction::Clone { target, dir, host } => {
                 ops_forge::cmd_repo_clone(&target, dir.as_deref(), host.as_deref()).await?
+            }
+            RepoAction::List { owner, host } => {
+                ops_forge::cmd_repo_list(owner.as_deref(), host.as_deref()).await?
             }
         },
 

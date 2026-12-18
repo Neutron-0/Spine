@@ -14,6 +14,7 @@ pub use stash::{
     stash_apply, stash_clear, stash_drop, stash_pop, stash_push, StashEntry, StashList,
 };
 
+use rayon::prelude::*;
 use spine_core::{FileMode, ObjectId, ObjectType, TreeEntry};
 use spine_format::deserialize_tree;
 use spine_index::{Index, IndexEntry, StageStatus};
@@ -198,6 +199,15 @@ pub fn scan_worktree<P: AsRef<Path>>(
     Ok(files)
 }
 
+fn scan_worktree_with_meta(
+    root: &Path,
+    ignore: &IgnoreRules,
+) -> Result<BTreeMap<String, (PathBuf, Option<Metadata>)>, WorktreeError> {
+    let mut files = BTreeMap::new();
+    scan_dir_recursive_meta(root, root, ignore, &mut files)?;
+    Ok(files)
+}
+
 fn scan_dir_recursive(
     base: &Path,
     current: &Path,
@@ -221,6 +231,38 @@ fn scan_dir_recursive(
             scan_dir_recursive(base, &path, ignore, files)?;
         } else if file_type.is_file() || file_type.is_symlink() {
             files.insert(norm, path);
+        }
+    }
+    Ok(())
+}
+
+fn scan_dir_recursive_meta(
+    base: &Path,
+    current: &Path,
+    ignore: &IgnoreRules,
+    files: &mut BTreeMap<String, (PathBuf, Option<Metadata>)>,
+) -> Result<(), WorktreeError> {
+    for entry in fs::read_dir(current)? {
+        let entry = entry?;
+        let path = entry.path();
+        let rel = path
+            .strip_prefix(base)
+            .map_err(|_| WorktreeError::UnsafePath("Failed to strip prefix".into()))?;
+        let norm = normalize_rel_path(rel)?;
+
+        if norm.is_empty() || ignore.is_ignored(&norm) {
+            continue;
+        }
+
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
+            scan_dir_recursive_meta(base, &path, ignore, files)?;
+        } else if file_type.is_file() {
+            let meta = entry.metadata().ok();
+            files.insert(norm, (path, meta));
+        } else if file_type.is_symlink() {
+            let meta = fs::metadata(&path).ok();
+            files.insert(norm, (path, meta));
         }
     }
     Ok(())
@@ -287,9 +329,62 @@ pub fn stage_path<P: AsRef<Path>, S: ObjectStore>(
     let mut staged_count = 0;
 
     if meta.is_dir() {
-        let files = scan_worktree(&abs_target, ignore)?;
-        for (_, full_file_path) in files {
-            staged_count += stage_single_file(root_path, &full_file_path, index, store)?;
+        let files = scan_worktree_with_meta(&abs_target, ignore)?;
+        let entries_to_stage: Vec<(String, PathBuf, Option<Metadata>, Option<IndexEntry>)> = files
+            .into_iter()
+            .map(|(_, (full_file_path, cached_meta))| {
+                let rel = full_file_path
+                    .strip_prefix(root_path)
+                    .map_err(|_| WorktreeError::UnsafePath("File outside repo root".into()))?;
+                let norm = normalize_rel_path(rel)?;
+                let existing = index.get(&norm).cloned();
+                Ok((norm, full_file_path, cached_meta, existing))
+            })
+            .collect::<Result<Vec<_>, WorktreeError>>()?;
+
+        let results: Vec<Result<IndexEntry, WorktreeError>> = entries_to_stage
+            .into_par_iter()
+            .map(|(norm, full_file_path, cached_meta, existing)| {
+                let meta = match cached_meta {
+                    Some(m) => m,
+                    None => fs::metadata(&full_file_path)?,
+                };
+                let (mode, size, mtime_secs, mtime_nanos) = metadata_to_stat(&meta);
+
+                if let Some(prev) = existing {
+                    if prev.file_size == size
+                        && prev.mtime_secs == mtime_secs
+                        && prev.mtime_nanos == mtime_nanos
+                        && prev.mode == mode
+                        && prev.stage_status == StageStatus::Staged
+                        && store.has_object(&prev.object_id)
+                    {
+                        return Ok(prev);
+                    }
+                }
+
+                let mut contents = Vec::new();
+                let mut f = fs::File::open(&full_file_path)?;
+                f.read_to_end(&mut contents)?;
+                let object_id = store.write_object(ObjectType::Blob, &contents)?;
+
+                Ok(IndexEntry {
+                    path: norm,
+                    mode,
+                    file_size: size,
+                    mtime_secs,
+                    mtime_nanos,
+                    inode: 0,
+                    object_id,
+                    stage_status: StageStatus::Staged,
+                })
+            })
+            .collect();
+
+        for res in results {
+            let entry = res?;
+            index.add_or_update(entry);
+            staged_count += 1;
         }
     } else {
         staged_count += stage_single_file(root_path, &abs_target, index, store)?;
@@ -311,6 +406,18 @@ fn stage_single_file<S: ObjectStore>(
 
     let meta = fs::metadata(file_path)?;
     let (mode, size, mtime_secs, mtime_nanos) = metadata_to_stat(&meta);
+
+    if let Some(prev) = index.get(&norm) {
+        if prev.file_size == size
+            && prev.mtime_secs == mtime_secs
+            && prev.mtime_nanos == mtime_nanos
+            && prev.mode == mode
+            && prev.stage_status == StageStatus::Staged
+            && store.has_object(&prev.object_id)
+        {
+            return Ok(1);
+        }
+    }
 
     let mut contents = Vec::new();
     let mut f = fs::File::open(file_path)?;
@@ -343,7 +450,7 @@ pub fn compute_status<P: AsRef<Path>, S: ObjectStore>(
     let mut report = StatusReport::default();
     let root_path = root.as_ref();
 
-    let disk_files = scan_worktree(root_path, ignore)?;
+    let disk_files = scan_worktree_with_meta(root_path, ignore)?;
 
     let mut head_files = BTreeMap::new();
     if let Some(tree_id) = head_tree_id {
@@ -373,8 +480,9 @@ pub fn compute_status<P: AsRef<Path>, S: ObjectStore>(
     // 2. Evaluate Unstaged Changes (Disk vs Index)
     for entry in index.iter() {
         match disk_files.get(&entry.path) {
-            Some(disk_abs_path) => {
-                if let Ok(meta) = fs::metadata(disk_abs_path) {
+            Some((disk_abs_path, cached_meta)) => {
+                let meta_opt = cached_meta.as_ref().cloned().or_else(|| fs::metadata(disk_abs_path).ok());
+                if let Some(meta) = meta_opt {
                     let (_, size, mtime_secs, mtime_nanos) = metadata_to_stat(&meta);
                     // Fast stat check
                     if size != entry.file_size

@@ -67,6 +67,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 tempfile = "3.10"
 uuid = { version = "1.8", features = ["v4", "fast-rng"] }
 hex = "0.4"
+rayon = "1.10"
 criterion = "0.5"
 
 ed25519-dalek = { version = "2.1", features = ["rand_core", "serde", "zeroize"] }

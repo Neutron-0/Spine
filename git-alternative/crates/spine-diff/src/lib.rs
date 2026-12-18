@@ -311,7 +311,7 @@ pub fn compute_line_diff(old_text: &str, new_text: &str) -> Vec<DiffOp> {
     ops
 }
 
-/// Formats line diff into a standard unified diff string.
+/// Formats line diff into a standard unified diff string with ±3-line hunks.
 pub fn format_unified_diff(path: &str, old_text: &str, new_text: &str) -> String {
     let ops = compute_line_diff(old_text, new_text);
     let mut out = String::new();
@@ -327,16 +327,82 @@ pub fn format_unified_diff(path: &str, old_text: &str, new_text: &str) -> String
     let _ = writeln!(&mut out, "--- a/{}", path);
     let _ = writeln!(&mut out, "+++ b/{}", path);
 
-    for op in ops {
+    const CONTEXT: usize = 3;
+    let n = ops.len();
+    // Track 1-based line numbers before each op
+    let mut old_line_at = Vec::with_capacity(n + 1);
+    let mut new_line_at = Vec::with_capacity(n + 1);
+    let (mut ol, mut nl) = (1usize, 1usize);
+    for op in &ops {
+        old_line_at.push(ol);
+        new_line_at.push(nl);
         match op {
-            DiffOp::Context(line) => {
-                let _ = writeln!(&mut out, " {}", line);
+            DiffOp::Context(_) => {
+                ol += 1;
+                nl += 1;
             }
-            DiffOp::Addition(line) => {
-                let _ = writeln!(&mut out, "+{}", line);
+            DiffOp::Deletion(_) => ol += 1,
+            DiffOp::Addition(_) => nl += 1,
+        }
+    }
+    old_line_at.push(ol);
+    new_line_at.push(nl);
+
+    // Build merged hunk index ranges [start..end) over `ops`
+    let mut hunks: Vec<(usize, usize)> = Vec::new();
+    for (idx, op) in ops.iter().enumerate() {
+        if matches!(op, DiffOp::Addition(_) | DiffOp::Deletion(_)) {
+            let start = idx.saturating_sub(CONTEXT);
+            let end = (idx + CONTEXT + 1).min(n);
+            if let Some(last) = hunks.last_mut() {
+                if start <= last.1 {
+                    last.1 = last.1.max(end);
+                    continue;
+                }
             }
-            DiffOp::Deletion(line) => {
-                let _ = writeln!(&mut out, "-{}", line);
+            hunks.push((start, end));
+        }
+    }
+
+    for (start, end) in hunks {
+        let mut old_count = 0usize;
+        let mut new_count = 0usize;
+        for op in &ops[start..end] {
+            match op {
+                DiffOp::Context(_) => {
+                    old_count += 1;
+                    new_count += 1;
+                }
+                DiffOp::Deletion(_) => old_count += 1,
+                DiffOp::Addition(_) => new_count += 1,
+            }
+        }
+        let old_start = if old_count == 0 {
+            old_line_at[start].saturating_sub(1)
+        } else {
+            old_line_at[start]
+        };
+        let new_start = if new_count == 0 {
+            new_line_at[start].saturating_sub(1)
+        } else {
+            new_line_at[start]
+        };
+        let _ = writeln!(
+            &mut out,
+            "@@ -{},{} +{},{} @@",
+            old_start, old_count, new_start, new_count
+        );
+        for op in &ops[start..end] {
+            match op {
+                DiffOp::Context(line) => {
+                    let _ = writeln!(&mut out, " {}", line);
+                }
+                DiffOp::Addition(line) => {
+                    let _ = writeln!(&mut out, "+{}", line);
+                }
+                DiffOp::Deletion(line) => {
+                    let _ = writeln!(&mut out, "-{}", line);
+                }
             }
         }
     }

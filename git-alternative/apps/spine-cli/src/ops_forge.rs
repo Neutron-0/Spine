@@ -6,6 +6,7 @@ use spine_index::Index;
 use spine_object_store::{CompositeObjectStore, ObjectStore};
 use spine_worktree::{stage_path, write_index_to_tree, IgnoreRules};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 fn active_host_file() -> Option<PathBuf> {
     let home = std::env::var("USERPROFILE")
@@ -68,13 +69,35 @@ pub fn clear_credentials(host: &str) -> Result<()> {
     mgr.delete_credentials(host)
 }
 
-fn build_http_client() -> Result<reqwest::Client> {
-    reqwest::Client::builder()
+static HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+
+fn build_http_client() -> Result<&'static reqwest::Client> {
+    if let Some(c) = HTTP_CLIENT.get() {
+        return Ok(c);
+    }
+    let client = reqwest::Client::builder()
         .use_native_tls()
         .user_agent("nerve-cli/0.2.0")
         .timeout(std::time::Duration::from_secs(60))
         .build()
-        .context("Failed to initialize HTTP/TLS client")
+        .context("Failed to initialize HTTP/TLS client")?;
+    let _ = HTTP_CLIENT.set(client);
+    Ok(HTTP_CLIENT.get().expect("OnceLock initialized"))
+}
+
+fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as usize;
+        let b1 = if chunk.len() > 1 { chunk[1] as usize } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as usize } else { 0 };
+        out.push(TABLE[(b0 >> 2) & 0x3F] as char);
+        out.push(TABLE[((b0 << 4) | (b1 >> 4)) & 0x3F] as char);
+        out.push(if chunk.len() > 1 { TABLE[((b1 << 2) | (b2 >> 6)) & 0x3F] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TABLE[b2 & 0x3F] as char } else { '=' });
+    }
+    out
 }
 
 /// Async HTTP/HTTPS client using OS-native TLS (SChannel on Windows, Security.framework on macOS, OpenSSL on Linux).
@@ -394,6 +417,7 @@ fn init_spine_repo_and_commit(
     remote_url: &str,
     author_name: &str,
     message: &str,
+    hash_algo: HashAlgorithm,
 ) -> Result<()> {
     let spine_dir = worktree_root.join(".spine");
     if !spine_dir.exists() {
@@ -417,7 +441,7 @@ fn init_spine_repo_and_commit(
     }
     config.save_to_file(&config_path)?;
 
-    let store = CompositeObjectStore::new(&spine_dir, HashAlgorithm::Blake3, 3)?;
+    let store = CompositeObjectStore::new(&spine_dir, hash_algo, 3)?;
     let index_path = spine_dir.join("index");
     let mut index = if index_path.exists() {
         Index::load_from_file(&index_path)?
@@ -524,6 +548,7 @@ pub async fn cmd_repo_clone(
         &remote_url,
         author,
         &format!("Clone {}/{} from {}", owner, repo, target_host),
+        HashAlgorithm::Blake3,
     )?;
 
     println!(
@@ -567,11 +592,41 @@ fn parse_forge_remote(remote_url: &str) -> Result<(String, String, String)> {
     Ok((host, owner.to_string(), repo.to_string()))
 }
 
+pub async fn cmd_repo_list(owner: Option<&str>, host: Option<&str>) -> Result<()> {
+    let target_host = resolve_forge_host(host);
+    let creds = load_credentials(&target_host)?;
+    let token = creds.as_ref().map(|c| c.token.as_str());
+    let query = owner
+        .map(|o| format!("?owner={}", o.trim()))
+        .unwrap_or_default();
+    let url = format!("{}/api/v1/repos{}", target_host, query);
+    let (status, body) = http_request("GET", &url, None, token).await?;
+    if status != 200 {
+        bail!("Failed to list repositories (HTTP {}): {}", status, body);
+    }
+    let parsed: serde_json::Value = serde_json::from_str(&body)?;
+    let repos = parsed["repositories"].as_array().cloned().unwrap_or_default();
+    if repos.is_empty() {
+        println!("No repositories found on {}.", target_host);
+        return Ok(());
+    }
+    println!("=== Repositories on {} ({}) ===", target_host, repos.len());
+    for r in repos {
+        let r_owner = r["owner"].as_str().unwrap_or("");
+        let r_name = r["name"].as_str().unwrap_or("");
+        let vis = if r["isPrivate"].as_bool().unwrap_or(false) { "private" } else { "public" };
+        let desc = r["description"].as_str().unwrap_or("");
+        println!("  {}/{} [{}]  {}", r_owner, r_name, vis, desc);
+    }
+    Ok(())
+}
+
 pub async fn cmd_forge_push(
     worktree_root: &Path,
     spine_dir: &Path,
     remote_url: &str,
     branch: &str,
+    hash_algo: HashAlgorithm,
 ) -> Result<()> {
     let (host, owner, repo) = parse_forge_remote(remote_url)?;
     let creds = load_credentials(&host)?.context(format!(
@@ -595,7 +650,7 @@ pub async fn cmd_forge_push(
     if head_ref.exists() {
         if let Ok(hex) = std::fs::read_to_string(&head_ref) {
             if let Ok(oid) = ObjectId::from_hex(hex.trim()) {
-                if let Ok(store) = CompositeObjectStore::new(spine_dir, HashAlgorithm::Blake3, 3) {
+                if let Ok(store) = CompositeObjectStore::new(spine_dir, hash_algo, 3) {
                     if let Ok((ObjectType::Commit, raw)) = store.read_object(&oid) {
                         if let Ok(c) = spine_format::deserialize_commit(&raw) {
                             if !c.message.trim().is_empty() {
@@ -613,7 +668,7 @@ pub async fn cmd_forge_push(
     let branch_payload = serde_json::json!({ "name": branch }).to_string();
     let _ = http_request("POST", &branch_url, Some(&branch_payload), Some(&creds.token)).await;
 
-    // Fetch current remote file list so we only push changed/new files and delete removed files
+    // Fetch current remote file list so we detect deletions
     let files_list_url = format!(
         "{}/api/v1/repos/{}/{}/files?branch={}",
         host, owner, repo, branch
@@ -635,76 +690,54 @@ pub async fn cmd_forge_push(
         }
     }
 
-    let files_url = format!("{}/api/v1/repos/{}/{}/files", host, owner, repo);
-    let mut pushed = 0usize;
-    let mut deleted = 0usize;
+    let mut upserts = Vec::new();
     for rel_path in &local_paths {
         let full_path = worktree_root.join(rel_path);
         if !full_path.is_file() {
             continue;
         }
-        let Ok(content) = std::fs::read_to_string(&full_path) else {
-            continue;
-        };
-        if remote_files.contains(rel_path) {
-            let check_url = format!(
-                "{}/api/v1/repos/{}/{}/files?branch={}&path={}",
-                host, owner, repo, branch, rel_path
-            );
-            if let Ok((200, r_body)) =
-                http_request("GET", &check_url, None, Some(&creds.token)).await
-            {
-                if let Ok(r_json) = serde_json::from_str::<serde_json::Value>(&r_body) {
-                    if r_json["content"].as_str() == Some(content.as_str()) {
-                        continue;
-                    }
-                }
-            }
-        }
-        let payload = serde_json::json!({
-            "path": rel_path,
-            "content": content,
-            "commitMessage": commit_msg,
-            "branch": branch,
-        })
-        .to_string();
-        let (status, resp_body) =
-            http_request("PUT", &files_url, Some(&payload), Some(&creds.token)).await?;
-        if status != 200 {
-            bail!("Failed pushing '{}' (HTTP {}): {}", rel_path, status, resp_body);
-        }
-        pushed += 1;
-    }
-
-    for remote_path in remote_files {
-        if !local_paths.contains(&remote_path) {
-            let payload = serde_json::json!({
-                "path": remote_path,
-                "commitMessage": commit_msg,
-                "branch": branch,
-            })
-            .to_string();
-            let (status, resp_body) =
-                http_request("DELETE", &files_url, Some(&payload), Some(&creds.token)).await?;
-            if status == 200 {
-                deleted += 1;
-            } else {
-                bail!(
-                    "Failed deleting '{}' (HTTP {}): {}",
-                    remote_path,
-                    status,
-                    resp_body
-                );
-            }
+        let raw_bytes = std::fs::read(&full_path)?;
+        match String::from_utf8(raw_bytes) {
+            Ok(text) => upserts.push(serde_json::json!({
+                "path": rel_path,
+                "content": text,
+            })),
+            Err(err) => upserts.push(serde_json::json!({
+                "path": rel_path,
+                "contentBase64": encode_base64(err.as_bytes()),
+            })),
         }
     }
 
-    if pushed == 0 && deleted == 0 {
+    let deletes: Vec<String> = remote_files
+        .into_iter()
+        .filter(|rp| !local_paths.contains(rp))
+        .collect();
+
+    let batch_url = format!("{}/api/v1/repos/{}/{}/commits", host, owner, repo);
+    let batch_payload = serde_json::json!({
+        "branch": branch,
+        "message": commit_msg,
+        "upserts": upserts,
+        "deletes": deletes,
+    })
+    .to_string();
+    let (status, resp_body) =
+        http_request("POST", &batch_url, Some(&batch_payload), Some(&creds.token)).await?;
+    if status != 200 {
+        bail!("Batch push failed (HTTP {}): {}", status, resp_body);
+    }
+    let parsed: serde_json::Value = serde_json::from_str(&resp_body).unwrap_or_default();
+    if parsed["unchanged"].as_bool() == Some(true) {
         println!("Everything up-to-date on {}/{} ({})", owner, repo, branch);
     } else {
         println!(
-            "Pushed {} updated/new file(s), {} deleted file(s) to {}/{} (branch '{}')",
-            pushed, deleted, owner, repo, branch
+            "Pushed atomic commit to {}/{} (branch '{}': {} file(s), {} delete(s))",
+            owner,
+            repo,
+            branch,
+            upserts.len(),
+            deletes.len()
         );
     }
     Ok(())
@@ -712,10 +745,38 @@ pub async fn cmd_forge_push(
 
 pub async fn cmd_forge_pull(
     worktree_root: &Path,
-    _spine_dir: &Path,
+    spine_dir: &Path,
     remote_url: &str,
     branch: &str,
+    hash_algo: HashAlgorithm,
+    force: bool,
 ) -> Result<()> {
+    if !force && spine_dir.join("index").exists() {
+        let index = Index::load_from_file(spine_dir.join("index"))?;
+        let store = CompositeObjectStore::new(spine_dir, hash_algo, 3)?;
+        let ignore = IgnoreRules::load_from_dir(worktree_root);
+        let state = crate::resolve_head(spine_dir)?;
+        let head_tree_id = match state.head_commit_id {
+            Some(cid) => Some(spine_history::get_commit(&store, &cid)?.root_tree),
+            None => None,
+        };
+        let rep = spine_worktree::compute_status(
+            worktree_root,
+            &index,
+            &store,
+            head_tree_id.as_ref(),
+            &ignore,
+        )?;
+        if !rep.unstaged_modified.is_empty()
+            || !rep.unstaged_deleted.is_empty()
+            || !rep.staged_new.is_empty()
+            || !rep.staged_modified.is_empty()
+            || !rep.staged_deleted.is_empty()
+        {
+            bail!("Local uncommitted changes would be overwritten by pull. Commit them or pass --force.");
+        }
+    }
+
     let (host, owner, repo) = parse_forge_remote(remote_url)?;
     let creds = load_credentials(&host)?;
     let token = creds.as_ref().map(|c| c.token.as_str());
@@ -771,6 +832,7 @@ pub async fn cmd_forge_pull(
         remote_url,
         author,
         &format!("Pull {}/{} ({})", owner, repo, branch),
+        hash_algo,
     )?;
     println!("Pulled {} file(s) from {}/{} ({})", updated, owner, repo, branch);
     Ok(())

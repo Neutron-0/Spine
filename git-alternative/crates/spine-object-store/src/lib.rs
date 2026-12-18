@@ -138,7 +138,6 @@ impl ObjectStore for FileSystemObjectStore {
             let mut file = File::create(&temp_path)?;
             file.write_all(&header_bytes)?;
             file.write_all(&compressed)?;
-            file.sync_all()?;
         }
 
         // On Windows, rename can fail if dest_path was created concurrently
