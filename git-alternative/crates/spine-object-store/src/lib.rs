@@ -84,6 +84,11 @@ pub trait ObjectStore: Send + Sync {
     /// Reads an object by its `ObjectId`, verifying its cryptographic integrity.
     fn read_object(&self, id: &ObjectId) -> Result<(ObjectType, Vec<u8>), ObjectStoreError>;
 
+    /// Reads only the object's `ObjectType` without full payload decompression.
+    fn read_object_type(&self, id: &ObjectId) -> Result<ObjectType, ObjectStoreError> {
+        self.read_object(id).map(|(t, _)| t)
+    }
+
     /// Checks if an object exists in the store.
     fn has_object(&self, id: &ObjectId) -> bool;
 
@@ -225,6 +230,21 @@ impl ObjectStore for FileSystemObjectStore {
         }
 
         Ok((header.object_type, payload))
+    }
+
+    fn read_object_type(&self, id: &ObjectId) -> Result<ObjectType, ObjectStoreError> {
+        let path = self.object_path(id);
+        let mut file = match File::open(&path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                return Err(ObjectStoreError::NotFound(*id));
+            }
+            Err(e) => return Err(ObjectStoreError::Io(e)),
+        };
+        let mut hdr_buf = [0u8; LOOSE_HEADER_SIZE];
+        file.read_exact(&mut hdr_buf)?;
+        let header = LooseHeader::deserialize(&hdr_buf)?;
+        Ok(header.object_type)
     }
 
     fn has_object(&self, id: &ObjectId) -> bool {

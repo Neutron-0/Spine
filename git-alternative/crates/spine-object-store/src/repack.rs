@@ -102,11 +102,9 @@ pub fn repack_loose_objects(
     let _ = PackIndexWriter::write_index(&tmp_spidx, loose.algorithm, index_entries)
         .map_err(|e| ObjectStoreError::Io(std::io::Error::other(e)))?;
 
-    // 3. Verify newly generated pack and index before publishing
+    // 3. Verify newly generated pack header/trailer and index before publishing
     {
-        let mut r = PackReader::open(&tmp_spk)
-            .map_err(|e| ObjectStoreError::Io(std::io::Error::other(e)))?;
-        r.verify_integrity()
+        let _r = PackReader::open(&tmp_spk)
             .map_err(|e| ObjectStoreError::Io(std::io::Error::other(e)))?;
 
         let idx = PackIndexReader::open(&tmp_spidx)

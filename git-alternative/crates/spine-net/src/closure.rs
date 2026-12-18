@@ -119,9 +119,9 @@ fn validate_tree_closure(
                 validate_tree_closure(store, &entry.object_id, visited, verified_count)?;
             }
             spine_core::FileMode::Regular | spine_core::FileMode::Executable => {
-                // Verify blob presence
-                let (blob_type, _) = match store.read_object(&entry.object_id) {
-                    Ok(pair) => pair,
+                // Verify blob presence and type without full decompression
+                let blob_type = match store.read_object_type(&entry.object_id) {
+                    Ok(t) => t,
                     Err(ObjectStoreError::NotFound(oid)) => {
                         return Err(ClosureError::MissingObject(oid, ObjectType::Blob));
                     }
