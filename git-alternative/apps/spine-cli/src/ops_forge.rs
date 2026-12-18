@@ -635,7 +635,7 @@ pub async fn cmd_repo_list(owner: Option<&str>, host: Option<&str>) -> Result<()
 }
 
 pub async fn cmd_forge_push(
-    worktree_root: &Path,
+    _worktree_root: &Path,
     spine_dir: &Path,
     remote_url: &str,
     branch: &str,
@@ -647,34 +647,30 @@ pub async fn cmd_forge_push(
         host, host
     ))?;
 
-    let index = Index::load_from_file(spine_dir.join("index"))?;
-    let local_paths: std::collections::BTreeSet<String> = index
-        .iter()
-        .map(|e| e.path.replace('\\', "/"))
-        .collect();
-    if local_paths.is_empty() {
-        println!("No tracked files to push.");
-        return Ok(());
-    }
-
-    // Read local HEAD commit message if available
-    let mut commit_msg = format!("Push via Nerve CLI ({})", branch);
     let head_ref = spine_dir.join("refs").join("heads").join(branch);
-    if head_ref.exists() {
-        if let Ok(hex) = std::fs::read_to_string(&head_ref) {
-            if let Ok(oid) = ObjectId::from_hex(hex.trim()) {
-                if let Ok(store) = CompositeObjectStore::new(spine_dir, hash_algo, 3) {
-                    if let Ok((ObjectType::Commit, raw)) = store.read_object(&oid) {
-                        if let Ok(c) = spine_format::deserialize_commit(&raw) {
-                            if !c.message.trim().is_empty() {
-                                commit_msg = c.message;
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    if !head_ref.exists() {
+        bail!("No commits on branch '{}' to push. Run `nerve commit` first.", branch);
     }
+    let hex = std::fs::read_to_string(&head_ref)?;
+    let head_oid = ObjectId::from_hex(hex.trim())?;
+    let store = CompositeObjectStore::new(spine_dir, hash_algo, 3)?;
+    let (obj_type, raw_commit) = store.read_object(&head_oid)?;
+    if obj_type != ObjectType::Commit {
+        bail!("Branch '{}' ref does not point to a commit.", branch);
+    }
+    let commit = spine_format::deserialize_commit(&raw_commit)?;
+    let commit_msg = if commit.message.trim().is_empty() {
+        format!("Push via Nerve CLI ({})", branch)
+    } else {
+        commit.message.clone()
+    };
+
+    let mut head_files = std::collections::BTreeMap::new();
+    spine_worktree::flatten_tree(&store, &commit.root_tree, "", &mut head_files)?;
+    let local_paths: std::collections::BTreeSet<String> = head_files
+        .keys()
+        .map(|p| p.replace('\\', "/"))
+        .collect();
 
     // Ensure target branch exists on remote (ignore 409 already exists)
     let branch_url = format!("{}/api/v1/repos/{}/{}/branches", host, owner, repo);
@@ -704,19 +700,16 @@ pub async fn cmd_forge_push(
     }
 
     let mut upserts = Vec::new();
-    for rel_path in &local_paths {
-        let full_path = worktree_root.join(rel_path);
-        if !full_path.is_file() {
-            continue;
-        }
-        let raw_bytes = std::fs::read(&full_path)?;
+    for (rel_path, (_mode, blob_oid)) in &head_files {
+        let norm_path = rel_path.replace('\\', "/");
+        let (_, raw_bytes) = store.read_object(blob_oid)?;
         match String::from_utf8(raw_bytes) {
             Ok(text) => upserts.push(serde_json::json!({
-                "path": rel_path,
+                "path": norm_path,
                 "content": text,
             })),
             Err(err) => upserts.push(serde_json::json!({
-                "path": rel_path,
+                "path": norm_path,
                 "contentBase64": encode_base64(err.as_bytes()),
             })),
         }
@@ -726,6 +719,11 @@ pub async fn cmd_forge_push(
         .into_iter()
         .filter(|rp| !local_paths.contains(rp))
         .collect();
+
+    if upserts.is_empty() && deletes.is_empty() {
+        println!("Everything up-to-date on {}/{} ({})", owner, repo, branch);
+        return Ok(());
+    }
 
     let batch_url = format!("{}/api/v1/repos/{}/{}/commits", host, owner, repo);
     let batch_payload = serde_json::json!({
@@ -740,6 +738,13 @@ pub async fn cmd_forge_push(
     if status != 200 {
         bail!("Batch push failed (HTTP {}): {}", status, resp_body);
     }
+
+    let remote_ref = spine_dir.join("refs").join("remotes").join("origin").join(branch);
+    if let Some(p) = remote_ref.parent() {
+        let _ = std::fs::create_dir_all(p);
+    }
+    let _ = std::fs::write(&remote_ref, format!("{}\n", head_oid.to_hex()));
+
     let parsed: serde_json::Value = serde_json::from_str(&resp_body).unwrap_or_default();
     if parsed["unchanged"].as_bool() == Some(true) {
         println!("Everything up-to-date on {}/{} ({})", owner, repo, branch);

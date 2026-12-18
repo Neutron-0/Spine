@@ -2,7 +2,7 @@
 
 use spine_core::{HashAlgorithm, ObjectId, ObjectType};
 use std::fs::File;
-use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
@@ -191,6 +191,32 @@ pub struct PackReader {
     cumulative_hash: [u8; 28],
 }
 
+/// Cross-platform positional read helper that does not mutate the OS file cursor.
+fn read_exact_at_pos(file: &File, mut buf: &mut [u8], mut offset: u64) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileExt;
+        while !buf.is_empty() {
+            let n = file.seek_read(buf, offset)?;
+            if n == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "failed to fill whole buffer",
+                ));
+            }
+            offset += n as u64;
+            buf = &mut buf[n..];
+        }
+        Ok(())
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::FileExt;
+        file.read_exact_at(buf, offset)
+    }
+}
+
+/// Reads and verifies an object stored at a specific byte offset in the packfile without locking.
 impl PackReader {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, PackError> {
         let path = path.as_ref().to_path_buf();
@@ -262,15 +288,20 @@ impl PackReader {
         &self.path
     }
 
+    /// Reads only the 1-byte ObjectType from a record header at `offset` without decompressing.
+    pub fn read_object_type_at(&self, offset: u64) -> Result<ObjectType, PackError> {
+        let mut type_byte = [0u8; 1];
+        read_exact_at_pos(&self.file, &mut type_byte, offset)?;
+        ObjectType::from_u8(type_byte[0]).map_err(|_| PackError::InvalidRecordType(type_byte[0]))
+    }
+
     /// Reads and verifies an object stored at a specific byte offset in the packfile.
     pub fn read_object_at(
-        &mut self,
+        &self,
         offset: u64,
     ) -> Result<(ObjectId, ObjectType, Vec<u8>), PackError> {
-        self.file.seek(SeekFrom::Start(offset))?;
-
         let mut rec_hdr = [0u8; RECORD_HEADER_SIZE];
-        self.file.read_exact(&mut rec_hdr)?;
+        read_exact_at_pos(&self.file, &mut rec_hdr, offset)?;
 
         let obj_type_byte = rec_hdr[0];
         let object_type = ObjectType::from_u8(obj_type_byte)
@@ -291,7 +322,11 @@ impl PackReader {
         let expected_payload_check = &rec_hdr[52..68];
 
         let mut stored_payload = vec![0u8; stored_len as usize];
-        self.file.read_exact(&mut stored_payload)?;
+        read_exact_at_pos(
+            &self.file,
+            &mut stored_payload,
+            offset + RECORD_HEADER_SIZE as u64,
+        )?;
 
         // Verify payload checksum
         let p_hash = blake3::hash(&stored_payload);
@@ -325,20 +360,20 @@ impl PackReader {
 
     /// Audits the entire packfile for bit-rot in a single sequential pass,
     /// verifying the cumulative hash and every object record payload.
-    pub fn verify_integrity(&mut self) -> Result<u32, PackError> {
+    pub fn verify_integrity(&self) -> Result<u32, PackError> {
         let file_len = self.file.metadata()?.len();
         if file_len < (PACK_HEADER_SIZE + PACK_TRAILER_SIZE) as u64 {
             return Err(PackError::UnexpectedEof);
         }
         let payload_len = file_len - (PACK_TRAILER_SIZE as u64);
 
-        self.file.seek(SeekFrom::Start(0))?;
-        let mut reader = BufReader::with_capacity(256 * 1024, &self.file);
+        let mut pos = 0u64;
         let mut hasher = blake3::Hasher::new();
 
         let mut hdr_buf = [0u8; PACK_HEADER_SIZE];
-        reader.read_exact(&mut hdr_buf)?;
+        read_exact_at_pos(&self.file, &mut hdr_buf, pos)?;
         hasher.update(&hdr_buf);
+        pos += PACK_HEADER_SIZE as u64;
 
         let mut current_offset = PACK_HEADER_SIZE as u64;
         let mut verified_count = 0u32;
@@ -348,7 +383,7 @@ impl PackReader {
                 return Err(PackError::UnexpectedEof);
             }
             let mut rec_hdr = [0u8; RECORD_HEADER_SIZE];
-            reader.read_exact(&mut rec_hdr)?;
+            read_exact_at_pos(&self.file, &mut rec_hdr, current_offset)?;
             hasher.update(&rec_hdr);
 
             let obj_type_byte = rec_hdr[0];
@@ -371,7 +406,11 @@ impl PackReader {
             let expected_payload_check = &rec_hdr[52..68];
 
             let mut stored_payload = vec![0u8; stored_len as usize];
-            reader.read_exact(&mut stored_payload)?;
+            read_exact_at_pos(
+                &self.file,
+                &mut stored_payload,
+                current_offset + RECORD_HEADER_SIZE as u64,
+            )?;
             hasher.update(&stored_payload);
 
             let p_hash = blake3::hash(&stored_payload);
@@ -400,6 +439,7 @@ impl PackReader {
             }
 
             current_offset += (RECORD_HEADER_SIZE as u64) + stored_len;
+            pos = current_offset;
             verified_count += 1;
         }
 
@@ -407,17 +447,15 @@ impl PackReader {
             return Err(PackError::UnexpectedEof);
         }
 
-        if current_offset < payload_len {
-            let mut rem = payload_len - current_offset;
+        if pos < payload_len {
+            let mut rem = payload_len - pos;
             let mut buf = [0u8; 8192];
             while rem > 0 {
                 let to_read = (rem as usize).min(buf.len());
-                let n = reader.read(&mut buf[..to_read])?;
-                if n == 0 {
-                    return Err(PackError::UnexpectedEof);
-                }
-                hasher.update(&buf[..n]);
-                rem -= n as u64;
+                read_exact_at_pos(&self.file, &mut buf[..to_read], pos)?;
+                hasher.update(&buf[..to_read]);
+                pos += to_read as u64;
+                rem -= to_read as u64;
             }
         }
 

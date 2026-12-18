@@ -81,7 +81,7 @@ enum Commands {
     /// Show commit history logs
     Log {
         /// Maximum number of commits to list
-        #[arg(short, long)]
+        #[arg(short = 'l', short_alias = 'n', long)]
         limit: Option<usize>,
     },
     /// Show details of a commit or object
@@ -96,6 +96,7 @@ enum Commands {
         action: Option<BranchAction>,
     },
     /// Switch branches or restore working tree
+    #[command(alias = "checkout")]
     Switch {
         /// Branch name to switch to
         branch: String,
@@ -233,8 +234,7 @@ enum Commands {
         #[arg(long)]
         hard: bool,
         /// Target revision (defaults to HEAD)
-        #[arg(default_value = "HEAD")]
-        revision: String,
+        revision: Option<String>,
         /// Path-specific reset
         paths: Vec<PathBuf>,
     },
@@ -1805,7 +1805,7 @@ pub async fn cli_main() -> Result<()> {
                     let after_snap = capture_snapshot(&spine_dir, &state, &store)?;
                     journal.commit_transaction(&tx.id, after_snap)?;
                 }
-                BranchAction::Delete { name, force: _ } => {
+                BranchAction::Delete { name, force } => {
                     if Some(&name) == state.head_ref_name.as_ref() {
                         bail!(
                             "fatal: Cannot delete the branch '{}' which you are currently on.",
@@ -1816,6 +1816,19 @@ pub async fn cli_main() -> Result<()> {
                     let branch_ref_path = spine_dir.join("refs").join("heads").join(&name);
                     if !branch_ref_path.exists() {
                         bail!("error: branch '{}' not found.", name);
+                    }
+
+                    if !force {
+                        let branch_hex = fs::read_to_string(&branch_ref_path)?;
+                        let branch_oid = ObjectId::from_hex(branch_hex.trim())?;
+                        if let Some(head_oid) = state.head_commit_id {
+                            if !is_ancestor(&store, &branch_oid, &head_oid)? {
+                                bail!(
+                                    "error: The branch '{}' is not fully merged. Use --force (-D) to delete it.",
+                                    name
+                                );
+                            }
+                        }
                     }
 
                     let before_snap = capture_snapshot(&spine_dir, &state, &store)?;
@@ -2526,8 +2539,7 @@ pub async fn cli_main() -> Result<()> {
                 ms.save_to_dir(&spine_dir)?;
                 index.save_to_file(&index_path)?;
 
-                println!("Automatic merge failed; fix conflicts and then commit the result.");
-                return Ok(());
+                bail!("Automatic merge failed; fix conflicts and then commit the result.");
             }
 
             // All clean! Complete merge commit automatically
@@ -3776,12 +3788,60 @@ pub async fn cli_main() -> Result<()> {
             let store = open_store(&ctx.primary_spine_dir, &config)?;
             let mut index = Index::load_from_file(ctx.spine_dir.join("index"))?;
             let ignore = IgnoreRules::load_from_dir(&ctx.worktree_root);
-            let target_oid = resolve_commit_ref_advanced(
-                &ctx.spine_dir,
-                &ctx.primary_spine_dir,
-                &store,
-                &revision,
-            )?;
+
+            let mut effective_paths = paths;
+            let target_oid = match revision {
+                None => resolve_commit_ref_advanced(
+                    &ctx.spine_dir,
+                    &ctx.primary_spine_dir,
+                    &store,
+                    "HEAD",
+                )?,
+                Some(rev_or_path) => {
+                    match resolve_commit_ref_advanced(
+                        &ctx.spine_dir,
+                        &ctx.primary_spine_dir,
+                        &store,
+                        &rev_or_path,
+                    ) {
+                        Ok(oid) => oid,
+                        Err(err) => {
+                            let cwd = env::current_dir().unwrap_or_else(|_| ctx.worktree_root.clone());
+                            let abs_candidate = cwd.join(&rev_or_path);
+                            let rel_from_root = abs_candidate
+                                .strip_prefix(&ctx.worktree_root)
+                                .ok()
+                                .map(|p| p.to_string_lossy().replace('\\', "/"))
+                                .unwrap_or_else(|| rev_or_path.replace('\\', "/"));
+                            let in_head = resolve_head(&ctx.spine_dir)
+                                .ok()
+                                .and_then(|s| s.head_commit_id)
+                                .and_then(|cid| get_commit(&store, &cid).ok())
+                                .map(|c| {
+                                    let mut hf = BTreeMap::new();
+                                    let _ = flatten_tree(&store, &c.root_tree, "", &mut hf);
+                                    hf.contains_key(&rel_from_root)
+                                })
+                                .unwrap_or(false);
+                            if abs_candidate.exists()
+                                || ctx.worktree_root.join(&rev_or_path).exists()
+                                || index.get(&rel_from_root).is_some()
+                                || in_head
+                            {
+                                effective_paths.insert(0, PathBuf::from(rev_or_path));
+                                resolve_commit_ref_advanced(
+                                    &ctx.spine_dir,
+                                    &ctx.primary_spine_dir,
+                                    &store,
+                                    "HEAD",
+                                )?
+                            } else {
+                                return Err(err);
+                            }
+                        }
+                    }
+                }
+            };
 
             ops_history::cmd_reset(
                 &ctx.worktree_root,
@@ -3793,7 +3853,7 @@ pub async fn cli_main() -> Result<()> {
                 soft,
                 mixed,
                 hard,
-                &paths,
+                &effective_paths,
                 &ignore,
             )?;
         }

@@ -713,37 +713,70 @@ pub fn execute_switch<P: AsRef<Path>, S: ObjectStore>(
         }
     }
 
-    // 2. Add or update files from target
-    for (path, (mode, oid)) in &target_files {
+    // 2. Add or update files from target (parallelized blob reads + writes for changed files)
+    let mut to_write: Vec<(&String, &ObjectId)> = Vec::new();
+    for (path, (_mode, oid)) in &target_files {
         let safe_path = normalize_rel_path(path)?;
         let needs_update = match current_files.get(path) {
-            Some((c_mode, c_oid)) => c_mode != mode || c_oid != oid,
+            Some((c_mode, c_oid)) => c_mode != _mode || c_oid != oid,
             None => true,
         };
-
         let file_path = root_path.join(safe_path);
         if needs_update || !file_path.exists() {
             if let Some(parent) = file_path.parent() {
                 fs::create_dir_all(parent)?;
             }
+            to_write.push((path, oid));
+        }
+    }
+
+    let written_entries: Vec<Result<IndexEntry, WorktreeError>> = to_write
+        .into_par_iter()
+        .map(|(path, oid)| {
+            let safe_path = normalize_rel_path(path)?;
+            let file_path = root_path.join(safe_path);
             let (_, content) = store.read_object(oid)?;
             fs::write(&file_path, &content)?;
+            let meta = fs::metadata(&file_path)?;
+            let (file_mode, size, mtime_secs, mtime_nanos) = metadata_to_stat(&meta);
+            Ok(IndexEntry {
+                path: path.clone(),
+                mode: file_mode,
+                file_size: size,
+                mtime_secs,
+                mtime_nanos,
+                inode: 0,
+                object_id: *oid,
+                stage_status: StageStatus::Clean,
+            })
+        })
+        .collect();
+
+    for res in written_entries {
+        index.add_or_update(res?);
+    }
+
+    // Ensure any unchanged file not yet marked Clean in index is synced
+    for (path, (_mode, oid)) in &target_files {
+        let already_clean = index
+            .get(path)
+            .is_some_and(|e| e.object_id == *oid && e.stage_status == StageStatus::Clean);
+        if !already_clean {
+            let safe_path = normalize_rel_path(path)?;
+            let file_path = root_path.join(safe_path);
+            let meta = fs::metadata(&file_path)?;
+            let (file_mode, size, mtime_secs, mtime_nanos) = metadata_to_stat(&meta);
+            index.add_or_update(IndexEntry {
+                path: path.clone(),
+                mode: file_mode,
+                file_size: size,
+                mtime_secs,
+                mtime_nanos,
+                inode: 0,
+                object_id: *oid,
+                stage_status: StageStatus::Clean,
+            });
         }
-
-        // Update index entry
-        let meta = fs::metadata(&file_path)?;
-        let (file_mode, size, mtime_secs, mtime_nanos) = metadata_to_stat(&meta);
-
-        index.add_or_update(IndexEntry {
-            path: path.clone(),
-            mode: file_mode,
-            file_size: size,
-            mtime_secs,
-            mtime_nanos,
-            inode: 0,
-            object_id: *oid,
-            stage_status: StageStatus::Clean,
-        });
     }
 
     Ok(())

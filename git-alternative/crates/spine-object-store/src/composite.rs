@@ -31,7 +31,7 @@ pub struct StorageAuditReport {
 
 pub struct ActivePack {
     pub id: String,
-    pub reader: RwLock<PackReader>,
+    pub reader: PackReader,
     pub index: PackIndexReader,
 }
 
@@ -69,7 +69,7 @@ impl CompositeObjectStore {
                     (Ok(reader), Ok(index)) => {
                         active_packs.push(ActivePack {
                             id: meta.id.clone(),
-                            reader: RwLock::new(reader),
+                            reader,
                             index,
                         });
                     }
@@ -144,7 +144,7 @@ impl CompositeObjectStore {
             let mut packs = self.packs.write().unwrap();
             packs.push(ActivePack {
                 id: meta.id,
-                reader: RwLock::new(reader),
+                reader,
                 index,
             });
             return Ok(());
@@ -168,7 +168,7 @@ impl CompositeObjectStore {
                 ) {
                     new_packs.push(ActivePack {
                         id: meta.id.clone(),
-                        reader: RwLock::new(r),
+                        reader: r,
                         index: idx,
                     });
                 }
@@ -225,8 +225,7 @@ impl CompositeObjectStore {
                 report.corrupted_packs.push(format!("{}.spidx", p.id));
                 continue;
             }
-            let mut reader = p.reader.write().unwrap();
-            match reader.verify_integrity() {
+            match p.reader.verify_integrity() {
                 Ok(verified) => {
                     report.total_verified_objects += verified as usize;
                 }
@@ -269,8 +268,7 @@ impl ObjectStore for CompositeObjectStore {
         let packs = self.packs.read().unwrap();
         for pack in packs.iter().rev() {
             if let Some(entry) = pack.index.lookup(id) {
-                let mut reader = pack.reader.write().unwrap();
-                match reader.read_object_at(entry.offset) {
+                match pack.reader.read_object_at(entry.offset) {
                     Ok((_oid, obj_type, data)) => return Ok((obj_type, data)),
                     Err(PackError::Io(e)) => return Err(ObjectStoreError::Io(e)),
                     Err(e) => {
@@ -286,6 +284,26 @@ impl ObjectStore for CompositeObjectStore {
 
         // 2. Fall back to loose object store
         self.loose.read_object(id)
+    }
+
+    fn read_object_type(&self, id: &ObjectId) -> Result<ObjectType, ObjectStoreError> {
+        let packs = self.packs.read().unwrap();
+        for pack in packs.iter().rev() {
+            if let Some(entry) = pack.index.lookup(id) {
+                match pack.reader.read_object_type_at(entry.offset) {
+                    Ok(obj_type) => return Ok(obj_type),
+                    Err(PackError::Io(e)) => return Err(ObjectStoreError::Io(e)),
+                    Err(e) => {
+                        return Err(ObjectStoreError::Compression(format!(
+                            "Pack read error {}: {}",
+                            pack.id, e
+                        )))
+                    }
+                }
+            }
+        }
+        drop(packs);
+        self.loose.read_object_type(id)
     }
 
     fn has_object(&self, id: &ObjectId) -> bool {
