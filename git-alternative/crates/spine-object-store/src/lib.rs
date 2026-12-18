@@ -5,6 +5,7 @@
 
 use spine_core::{HashAlgorithm, ObjectId, ObjectType};
 use spine_format::{FormatError, LooseHeader, LOOSE_HEADER_SIZE};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -12,6 +13,47 @@ use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 use thiserror::Error;
 use uuid::Uuid;
+
+thread_local! {
+    static ZSTD_COMPRESSOR: RefCell<Option<(i32, zstd::bulk::Compressor<'static>)>> = const { RefCell::new(None) };
+    static ZSTD_DECOMPRESSOR: RefCell<Option<zstd::bulk::Decompressor<'static>>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn zstd_compress(data: &[u8], level: i32) -> Result<Vec<u8>, String> {
+    ZSTD_COMPRESSOR.with(|cell| {
+        let mut opt = cell.borrow_mut();
+        let needs_init = match opt.as_ref() {
+            Some((cached_level, _)) => *cached_level != level,
+            None => true,
+        };
+        if needs_init {
+            let comp = zstd::bulk::Compressor::new(level).map_err(|e| e.to_string())?;
+            *opt = Some((level, comp));
+        }
+        let (_, comp) = opt.as_mut().unwrap();
+        comp.compress(data).map_err(|e| e.to_string())
+    })
+}
+
+pub(crate) fn zstd_decompress(
+    data: &[u8],
+    expected_len: Option<usize>,
+) -> Result<Vec<u8>, String> {
+    if let Some(len) = expected_len {
+        if len <= 16 * 1024 * 1024 {
+            return ZSTD_DECOMPRESSOR.with(|cell| {
+                let mut opt = cell.borrow_mut();
+                if opt.is_none() {
+                    let decomp = zstd::bulk::Decompressor::new().map_err(|e| e.to_string())?;
+                    *opt = Some(decomp);
+                }
+                let decomp = opt.as_mut().unwrap();
+                decomp.decompress(data, len).map_err(|e| e.to_string())
+            });
+        }
+    }
+    zstd::decode_all(data).map_err(|e| e.to_string())
+}
 
 #[derive(Error, Debug)]
 pub enum ObjectStoreError {
@@ -128,8 +170,8 @@ impl ObjectStore for FileSystemObjectStore {
         let header = LooseHeader::new(object_type);
         let header_bytes = header.serialize();
 
-        let compressed = zstd::encode_all(payload, self.compression_level)
-            .map_err(|e| ObjectStoreError::Compression(e.to_string()))?;
+        let compressed = zstd_compress(payload, self.compression_level)
+            .map_err(ObjectStoreError::Compression)?;
 
         let temp_filename = format!("obj-{}", Uuid::new_v4());
         let temp_path = self.tmp_dir.join(temp_filename);
@@ -170,8 +212,8 @@ impl ObjectStore for FileSystemObjectStore {
         }
 
         let header = LooseHeader::deserialize(&raw[..LOOSE_HEADER_SIZE])?;
-        let payload = zstd::decode_all(&raw[LOOSE_HEADER_SIZE..])
-            .map_err(|e| ObjectStoreError::Compression(e.to_string()))?;
+        let payload = zstd_decompress(&raw[LOOSE_HEADER_SIZE..], None)
+            .map_err(ObjectStoreError::Compression)?;
 
         // Cryptographic integrity verification on read
         let computed = ObjectId::compute(self.algorithm, header.object_type, &payload);

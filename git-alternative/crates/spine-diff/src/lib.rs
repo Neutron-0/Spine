@@ -47,39 +47,58 @@ pub fn compare_trees(
     tree_b: &BTreeMap<String, (FileMode, ObjectId)>,
 ) -> Vec<TreeChange> {
     let mut changes = Vec::new();
+    let mut iter_a = tree_a.iter().peekable();
+    let mut iter_b = tree_b.iter().peekable();
 
-    // Check additions and modifications
-    for (path, (_mode_b, oid_b)) in tree_b {
-        match tree_a.get(path) {
-            Some((_mode_a, oid_a)) => {
-                if oid_a != oid_b {
-                    changes.push(TreeChange::Modified {
-                        path: path.clone(),
-                        old_id: *oid_a,
-                        new_id: *oid_b,
-                    });
+    loop {
+        match (iter_a.peek(), iter_b.peek()) {
+            (Some(&(path_a, &(_mode_a, oid_a))), Some(&(path_b, &(_mode_b, oid_b)))) => {
+                match path_a.cmp(path_b) {
+                    std::cmp::Ordering::Less => {
+                        changes.push(TreeChange::Deleted {
+                            path: path_a.clone(),
+                            object_id: oid_a,
+                        });
+                        iter_a.next();
+                    }
+                    std::cmp::Ordering::Greater => {
+                        changes.push(TreeChange::Added {
+                            path: path_b.clone(),
+                            object_id: oid_b,
+                        });
+                        iter_b.next();
+                    }
+                    std::cmp::Ordering::Equal => {
+                        if oid_a != oid_b {
+                            changes.push(TreeChange::Modified {
+                                path: path_a.clone(),
+                                old_id: oid_a,
+                                new_id: oid_b,
+                            });
+                        }
+                        iter_a.next();
+                        iter_b.next();
+                    }
                 }
             }
-            None => {
-                changes.push(TreeChange::Added {
-                    path: path.clone(),
-                    object_id: *oid_b,
+            (Some(&(path_a, &(_mode_a, oid_a))), None) => {
+                changes.push(TreeChange::Deleted {
+                    path: path_a.clone(),
+                    object_id: oid_a,
                 });
+                iter_a.next();
             }
+            (None, Some(&(path_b, &(_mode_b, oid_b)))) => {
+                changes.push(TreeChange::Added {
+                    path: path_b.clone(),
+                    object_id: oid_b,
+                });
+                iter_b.next();
+            }
+            (None, None) => break,
         }
     }
 
-    // Check deletions
-    for (path, (_mode_a, oid_a)) in tree_a {
-        if !tree_b.contains_key(path) {
-            changes.push(TreeChange::Deleted {
-                path: path.clone(),
-                object_id: *oid_a,
-            });
-        }
-    }
-
-    changes.sort_by(|a, b| a.path().cmp(b.path()));
     changes
 }
 
@@ -136,8 +155,26 @@ pub fn format_diff_stat(summary: &DiffSummary) -> String {
     out
 }
 
+struct MyersScratch {
+    vf: Vec<isize>,
+    vr: Vec<isize>,
+}
+
 /// Computes line-by-line diff between two text documents using Myers linear-space algorithm.
 fn myers_diff_slice(a: &[&str], b: &[&str], out: &mut Vec<DiffOp>) {
+    let mut scratch = MyersScratch {
+        vf: Vec::new(),
+        vr: Vec::new(),
+    };
+    myers_diff_slice_inner(a, b, out, &mut scratch);
+}
+
+fn myers_diff_slice_inner(
+    a: &[&str],
+    b: &[&str],
+    out: &mut Vec<DiffOp>,
+    scratch: &mut MyersScratch,
+) {
     let n = a.len();
     let m = b.len();
 
@@ -213,9 +250,9 @@ fn myers_diff_slice(a: &[&str], b: &[&str], out: &mut Vec<DiffOp>) {
         local_ops.reverse();
         out.extend(local_ops);
     } else {
-        let (split_a, split_b) = find_middle_snake(a_mid, b_mid);
-        myers_diff_slice(&a_mid[..split_a], &b_mid[..split_b], out);
-        myers_diff_slice(&a_mid[split_a..], &b_mid[split_b..], out);
+        let (split_a, split_b) = find_middle_snake(a_mid, b_mid, scratch);
+        myers_diff_slice_inner(&a_mid[..split_a], &b_mid[..split_b], out, scratch);
+        myers_diff_slice_inner(&a_mid[split_a..], &b_mid[split_b..], out, scratch);
     }
 
     // Emit suffix
@@ -224,7 +261,7 @@ fn myers_diff_slice(a: &[&str], b: &[&str], out: &mut Vec<DiffOp>) {
     }
 }
 
-fn find_middle_snake(a: &[&str], b: &[&str]) -> (usize, usize) {
+fn find_middle_snake(a: &[&str], b: &[&str], scratch: &mut MyersScratch) -> (usize, usize) {
     let n = a.len() as isize;
     let m = b.len() as isize;
     let max = n + m;
@@ -232,8 +269,12 @@ fn find_middle_snake(a: &[&str], b: &[&str]) -> (usize, usize) {
     let odd = (delta & 1) != 0;
 
     let size = (2 * max + 1) as usize;
-    let mut vf = vec![0isize; size];
-    let mut vr = vec![0isize; size];
+    scratch.vf.clear();
+    scratch.vf.resize(size, 0);
+    scratch.vr.clear();
+    scratch.vr.resize(size, 0);
+    let vf = &mut scratch.vf;
+    let vr = &mut scratch.vr;
 
     let offset = max as usize;
 

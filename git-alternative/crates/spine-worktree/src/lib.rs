@@ -121,14 +121,20 @@ impl IgnoreRules {
         for pattern in &self.patterns {
             if pattern.ends_with('/') {
                 let prefix = pattern.trim_end_matches('/');
-                if rel_path == prefix || rel_path.starts_with(&format!("{}/", prefix)) {
+                if rel_path == prefix
+                    || (rel_path.starts_with(prefix)
+                        && rel_path.as_bytes().get(prefix.len()) == Some(&b'/'))
+                {
                     return true;
                 }
             } else if let Some(suffix) = pattern.strip_prefix('*') {
                 if rel_path.ends_with(suffix) {
                     return true;
                 }
-            } else if rel_path == pattern || rel_path.starts_with(&format!("{}/", pattern)) {
+            } else if rel_path == pattern
+                || (rel_path.starts_with(pattern)
+                    && rel_path.as_bytes().get(pattern.len()) == Some(&b'/'))
+            {
                 return true;
             }
         }
@@ -564,38 +570,44 @@ pub fn write_index_to_tree<S: ObjectStore>(
     let mut dirs: Vec<String> = tree_map.keys().cloned().collect();
     dirs.sort_by_key(|b| std::cmp::Reverse(b.len()));
 
-    let mut written_subtrees: BTreeMap<String, ObjectId> = BTreeMap::new();
+    let mut children_by_parent: std::collections::HashMap<String, Vec<TreeEntry>> =
+        std::collections::HashMap::new();
+    let mut root_oid: Option<ObjectId> = None;
 
     for dir in dirs {
         let mut entries = tree_map.remove(&dir).unwrap_or_default();
-
-        // Check if any child subtrees belong to this dir
-        for (subtree_path, subtree_oid) in &written_subtrees {
-            let (parent_path, child_name) = match subtree_path.rfind('/') {
-                Some(idx) => (&subtree_path[..idx], &subtree_path[idx + 1..]),
-                None => ("", subtree_path.as_str()),
-            };
-            if parent_path == dir {
-                entries.push(TreeEntry {
-                    mode: FileMode::Directory,
-                    name: child_name.to_string(),
-                    object_id: *subtree_oid,
-                });
-            }
+        if let Some(sub_entries) = children_by_parent.remove(&dir) {
+            entries.extend(sub_entries);
         }
 
         let serialized = spine_format::serialize_tree(&entries);
         let tree_oid = store.write_object(ObjectType::Tree, &serialized)?;
-        written_subtrees.insert(dir, tree_oid);
+
+        if dir.is_empty() {
+            root_oid = Some(tree_oid);
+        } else {
+            let (parent_path, child_name) = match dir.rfind('/') {
+                Some(idx) => (dir[..idx].to_string(), dir[idx + 1..].to_string()),
+                None => (String::new(), dir.clone()),
+            };
+            children_by_parent
+                .entry(parent_path)
+                .or_default()
+                .push(TreeEntry {
+                    mode: FileMode::Directory,
+                    name: child_name,
+                    object_id: tree_oid,
+                });
+        }
     }
 
-    let root_oid = written_subtrees.get("").copied().unwrap_or_else(|| {
-        // Empty tree
-        let empty_serialized = spine_format::serialize_tree(&[]);
-        store
-            .write_object(ObjectType::Tree, &empty_serialized)
-            .unwrap()
-    });
+    let root_oid = match root_oid {
+        Some(oid) => oid,
+        None => {
+            let empty_serialized = spine_format::serialize_tree(&[]);
+            store.write_object(ObjectType::Tree, &empty_serialized)?
+        }
+    };
 
     Ok(root_oid)
 }

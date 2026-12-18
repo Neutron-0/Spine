@@ -7,11 +7,11 @@ license.workspace = true
 
 [[bin]]
 name = "nerve"
-path = "src/main.rs"
+path = "src/bin/nerve.rs"
 
 [[bin]]
 name = "spine"
-path = "src/main.rs"
+path = "src/bin/spine.rs"
 
 [[bin]]
 name = "benchmark_runner"
@@ -54,7 +54,7 @@ rustls.workspace = true
 rustls-pki-types.workspace = true
 webpki-roots.workspace = true
 zip.workspace = true
-reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots"] }
 rpassword = "7"
 
 [dev-dependencies]
