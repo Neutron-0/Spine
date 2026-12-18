@@ -107,7 +107,7 @@ impl Index {
 
     /// Serializes index entries into canonical binary format with a trailing BLAKE3 checksum.
     pub fn serialize(&self) -> Vec<u8> {
-        let mut buf = Vec::new();
+        let mut buf = Vec::with_capacity(14 + self.entries.len() * 88 + 32);
         buf.extend_from_slice(INDEX_MAGIC);
         buf.extend_from_slice(&INDEX_VERSION.to_le_bytes());
         buf.extend_from_slice(&(self.entries.len() as u32).to_le_bytes());
@@ -247,11 +247,10 @@ impl Index {
             f.sync_all()?;
         }
 
-        if let Err(e) = fs::rename(&temp_path, dest) {
-            // Windows fallback if destination is locked or collision occurs
-            let _ = fs::remove_file(dest);
-            fs::rename(&temp_path, dest).map_err(|_| IndexError::Io(e))?;
-        }
+        spine_core::atomic_replace_file(&temp_path, dest).map_err(|e| {
+            let _ = fs::remove_file(&temp_path);
+            IndexError::Io(e)
+        })?;
 
         Ok(())
     }

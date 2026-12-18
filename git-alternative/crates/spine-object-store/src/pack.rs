@@ -2,7 +2,7 @@
 
 use spine_core::{HashAlgorithm, ObjectId, ObjectType};
 use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
@@ -51,7 +51,7 @@ pub enum PackError {
 
 pub struct PackWriter {
     path: PathBuf,
-    file: File,
+    file: BufWriter<File>,
     hasher: blake3::Hasher,
     algorithm: HashAlgorithm,
     compression_level: i32,
@@ -70,7 +70,8 @@ impl PackWriter {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let mut file = File::create(&path)?;
+        let file = File::create(&path)?;
+        let mut file = BufWriter::with_capacity(256 * 1024, file);
 
         let mut h_buf = [0u8; 12];
         h_buf[0..4].copy_from_slice(PACK_MAGIC);
@@ -118,8 +119,8 @@ impl PackWriter {
         let (compression_mode, stored_payload) = if orig_len < 64 {
             (0u8, uncompressed.to_vec())
         } else {
-            let compressed = zstd::encode_all(uncompressed, self.compression_level)
-                .map_err(|e| PackError::Compression(e.to_string()))?;
+            let compressed = crate::zstd_compress(uncompressed, self.compression_level)
+                .map_err(PackError::Compression)?;
             if compressed.len() >= uncompressed.len() {
                 (0u8, uncompressed.to_vec())
             } else {
@@ -174,7 +175,7 @@ impl PackWriter {
 
         self.file.write_all(&trailer)?;
         self.file.flush()?;
-        self.file.sync_all()?;
+        self.file.get_ref().sync_all()?;
 
         let mut out = [0u8; 28];
         out.copy_from_slice(&cum_hash.as_bytes()[0..28]);
@@ -300,8 +301,8 @@ impl PackReader {
 
         let uncompressed = match compression_mode {
             0 => stored_payload,
-            1 => zstd::decode_all(&stored_payload[..])
-                .map_err(|e| PackError::Decompression(e.to_string()))?,
+            1 => crate::zstd_decompress(&stored_payload, Some(orig_len as usize))
+                .map_err(PackError::Decompression)?,
             other => {
                 return Err(PackError::Decompression(format!(
                     "Unknown compression mode: {}",
@@ -322,46 +323,107 @@ impl PackReader {
         Ok((expected_oid, object_type, uncompressed))
     }
 
-    /// Audits the entire packfile for bit-rot, verifying the cumulative hash
-    /// and every object record payload.
+    /// Audits the entire packfile for bit-rot in a single sequential pass,
+    /// verifying the cumulative hash and every object record payload.
     pub fn verify_integrity(&mut self) -> Result<u32, PackError> {
         let file_len = self.file.metadata()?.len();
+        if file_len < (PACK_HEADER_SIZE + PACK_TRAILER_SIZE) as u64 {
+            return Err(PackError::UnexpectedEof);
+        }
         let payload_len = file_len - (PACK_TRAILER_SIZE as u64);
 
         self.file.seek(SeekFrom::Start(0))?;
+        let mut reader = BufReader::with_capacity(256 * 1024, &self.file);
         let mut hasher = blake3::Hasher::new();
 
-        let mut buffer = [0u8; 65536];
-        let mut remaining = payload_len;
+        let mut hdr_buf = [0u8; PACK_HEADER_SIZE];
+        reader.read_exact(&mut hdr_buf)?;
+        hasher.update(&hdr_buf);
 
-        while remaining > 0 {
-            let to_read = (remaining as usize).min(buffer.len());
-            let n = self.file.read(&mut buffer[..to_read])?;
-            if n == 0 {
+        let mut current_offset = PACK_HEADER_SIZE as u64;
+        let mut verified_count = 0u32;
+
+        while current_offset < payload_len && verified_count < self.object_count {
+            if current_offset + (RECORD_HEADER_SIZE as u64) > payload_len {
                 return Err(PackError::UnexpectedEof);
             }
-            hasher.update(&buffer[..n]);
-            remaining -= n as u64;
+            let mut rec_hdr = [0u8; RECORD_HEADER_SIZE];
+            reader.read_exact(&mut rec_hdr)?;
+            hasher.update(&rec_hdr);
+
+            let obj_type_byte = rec_hdr[0];
+            let object_type = ObjectType::from_u8(obj_type_byte)
+                .map_err(|_| PackError::InvalidRecordType(obj_type_byte))?;
+
+            let compression_mode = rec_hdr[1];
+            let orig_len = u64::from_le_bytes(rec_hdr[4..12].try_into().unwrap());
+            if orig_len > MAX_OBJECT_SIZE {
+                return Err(PackError::ObjectTooLarge(orig_len));
+            }
+            let stored_len = u64::from_le_bytes(rec_hdr[12..20].try_into().unwrap());
+            if stored_len > MAX_OBJECT_SIZE {
+                return Err(PackError::ObjectTooLarge(stored_len));
+            }
+            if current_offset + (RECORD_HEADER_SIZE as u64) + stored_len > payload_len {
+                return Err(PackError::UnexpectedEof);
+            }
+            let expected_oid = ObjectId::from_bytes(rec_hdr[20..52].try_into().unwrap());
+            let expected_payload_check = &rec_hdr[52..68];
+
+            let mut stored_payload = vec![0u8; stored_len as usize];
+            reader.read_exact(&mut stored_payload)?;
+            hasher.update(&stored_payload);
+
+            let p_hash = blake3::hash(&stored_payload);
+            if &p_hash.as_bytes()[0..16] != expected_payload_check {
+                return Err(PackError::PayloadChecksumMismatch(expected_oid));
+            }
+
+            let uncompressed = match compression_mode {
+                0 => stored_payload,
+                1 => crate::zstd_decompress(&stored_payload, Some(orig_len as usize))
+                    .map_err(PackError::Decompression)?,
+                other => {
+                    return Err(PackError::Decompression(format!(
+                        "Unknown compression mode: {}",
+                        other
+                    )))
+                }
+            };
+
+            let computed = ObjectId::compute(self.algorithm, object_type, &uncompressed);
+            if computed != expected_oid {
+                return Err(PackError::HashMismatch {
+                    expected: expected_oid,
+                    computed,
+                });
+            }
+
+            current_offset += (RECORD_HEADER_SIZE as u64) + stored_len;
+            verified_count += 1;
+        }
+
+        if verified_count != self.object_count {
+            return Err(PackError::UnexpectedEof);
+        }
+
+        if current_offset < payload_len {
+            let mut rem = payload_len - current_offset;
+            let mut buf = [0u8; 8192];
+            while rem > 0 {
+                let to_read = (rem as usize).min(buf.len());
+                let n = reader.read(&mut buf[..to_read])?;
+                if n == 0 {
+                    return Err(PackError::UnexpectedEof);
+                }
+                hasher.update(&buf[..n]);
+                rem -= n as u64;
+            }
         }
 
         let cum_hash = hasher.finalize();
         if cum_hash.as_bytes()[0..28] != self.cumulative_hash {
             return Err(PackError::CumulativeChecksumMismatch);
-        }
-
-        // Now walk sequential records to verify each one
-        let mut current_offset = PACK_HEADER_SIZE as u64;
-        let mut verified_count = 0;
-
-        while current_offset < payload_len && verified_count < self.object_count {
-            let (_, _, _) = self.read_object_at(current_offset)?;
-            // Compute next record offset
-            self.file.seek(SeekFrom::Start(current_offset + 12))?;
-            let mut len_buf = [0u8; 8];
-            self.file.read_exact(&mut len_buf)?;
-            let stored_len = u64::from_le_bytes(len_buf);
-            current_offset += (RECORD_HEADER_SIZE as u64) + stored_len;
-            verified_count += 1;
         }
 
         Ok(verified_count)

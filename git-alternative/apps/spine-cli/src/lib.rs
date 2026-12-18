@@ -984,12 +984,12 @@ pub fn resolve_commit_ref_advanced(
         }
     }
 
-    // Unique prefix matching (at least 4 chars)
+    // Unique prefix matching (at least 4 chars) across packed + loose objects
     if rev.len() >= 4 && rev.chars().all(|c| c.is_ascii_hexdigit()) {
         let prefix = rev.to_ascii_lowercase();
-        let loose = store.loose_store().list_objects()?;
+        let all_objects = store.list_objects()?;
         let mut matches = Vec::new();
-        for oid in loose {
+        for oid in all_objects {
             if oid.to_hex().starts_with(&prefix) {
                 matches.push(oid);
             }
@@ -1274,8 +1274,7 @@ pub fn summarize_diff<S: ObjectStore>(
     summary
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+pub async fn cli_main() -> Result<()> {
     let cli = Cli::parse();
 
     match cli.command {
@@ -1968,10 +1967,10 @@ async fn main() -> Result<()> {
             let ignore = IgnoreRules::load_from_dir(&worktree_root);
             let state = resolve_head(&spine_dir)?;
 
-            if let (Some(a), Some(b)) = (rev_a, rev_b) {
+            if let (Some(a), Some(b)) = (&rev_a, &rev_b) {
                 // Two revisions comparison
-                let cid_a = resolve_commit_ref(&spine_dir, &store, &a)?;
-                let cid_b = resolve_commit_ref(&spine_dir, &store, &b)?;
+                let cid_a = resolve_commit_ref(&spine_dir, &store, a)?;
+                let cid_b = resolve_commit_ref(&spine_dir, &store, b)?;
                 let c_a = get_commit(&store, &cid_a)?;
                 let c_b = get_commit(&store, &cid_b)?;
 
@@ -2006,6 +2005,112 @@ async fn main() -> Result<()> {
                             }
                         };
                         print!("{}", format_unified_diff(path, &old_content, &new_content));
+                    }
+                }
+            } else if let Some(a) = &rev_a {
+                // Single revision vs staged index or working tree
+                let cid_a = resolve_commit_ref(&spine_dir, &store, a)?;
+                let c_a = get_commit(&store, &cid_a)?;
+                let mut files_a = BTreeMap::new();
+                flatten_tree(&store, &c_a.root_tree, "", &mut files_a)?;
+
+                if staged {
+                    let mut staged_files = BTreeMap::new();
+                    for e in index.iter() {
+                        staged_files.insert(e.path.clone(), (e.mode, e.object_id));
+                    }
+                    let changes = compare_trees(&files_a, &staged_files);
+                    if stat {
+                        let s = summarize_diff(&changes, &store);
+                        print!("{}", format_diff_stat(&s));
+                    } else {
+                        for ch in &changes {
+                            let path = ch.path();
+                            let (old_bytes, new_bytes) = match ch {
+                                spine_diff::TreeChange::Added { object_id, .. } => {
+                                    let (_, b) = store.read_object(object_id)?;
+                                    (Vec::new(), b)
+                                }
+                                spine_diff::TreeChange::Deleted { object_id, .. } => {
+                                    let (_, b) = store.read_object(object_id)?;
+                                    (b, Vec::new())
+                                }
+                                spine_diff::TreeChange::Modified { old_id, new_id, .. } => {
+                                    let (_, b1) = store.read_object(old_id)?;
+                                    let (_, b2) = store.read_object(new_id)?;
+                                    (b1, b2)
+                                }
+                            };
+                            if spine_diff::is_binary(&old_bytes) || spine_diff::is_binary(&new_bytes)
+                            {
+                                println!("Binary files a/{} and b/{} differ", path, path);
+                                continue;
+                            }
+                            let old_c = String::from_utf8_lossy(&old_bytes);
+                            let new_c = String::from_utf8_lossy(&new_bytes);
+                            print!("{}", format_unified_diff(path, &old_c, &new_c));
+                        }
+                    }
+                } else {
+                    let disk_files = spine_worktree::scan_worktree(&worktree_root, &ignore)?;
+                    let mut tracked_paths: std::collections::BTreeSet<String> =
+                        files_a.keys().cloned().collect();
+                    for e in index.iter() {
+                        tracked_paths.insert(e.path.clone());
+                    }
+
+                    let mut summary = spine_diff::DiffSummary::default();
+                    for path in tracked_paths {
+                        let old_bytes = match files_a.get(&path) {
+                            Some((_, oid)) => store.read_object(oid)?.1,
+                            None => Vec::new(),
+                        };
+                        let new_bytes = match disk_files.get(&path) {
+                            Some(disk_path) => fs::read(disk_path).unwrap_or_default(),
+                            None => {
+                                let fallback = worktree_root.join(&path);
+                                if fallback.is_file() {
+                                    fs::read(&fallback).unwrap_or_default()
+                                } else {
+                                    Vec::new()
+                                }
+                            }
+                        };
+                        if old_bytes == new_bytes {
+                            continue;
+                        }
+                        if spine_diff::is_binary(&old_bytes) || spine_diff::is_binary(&new_bytes) {
+                            if stat {
+                                summary.files_changed += 1;
+                                summary.file_stats.push((path, 0, 0, true));
+                            } else {
+                                println!("Binary files a/{} and b/{} differ", path, path);
+                            }
+                            continue;
+                        }
+                        let old_c = String::from_utf8_lossy(&old_bytes);
+                        let new_c = String::from_utf8_lossy(&new_bytes);
+                        if stat {
+                            let ops = compute_line_diff(&old_c, &new_c);
+                            let mut adds = 0usize;
+                            let mut dels = 0usize;
+                            for op in ops {
+                                match op {
+                                    spine_diff::DiffOp::Addition(_) => adds += 1,
+                                    spine_diff::DiffOp::Deletion(_) => dels += 1,
+                                    spine_diff::DiffOp::Context(_) => {}
+                                }
+                            }
+                            summary.files_changed += 1;
+                            summary.insertions += adds;
+                            summary.deletions += dels;
+                            summary.file_stats.push((path, adds, dels, false));
+                        } else {
+                            print!("{}", format_unified_diff(&path, &old_c, &new_c));
+                        }
+                    }
+                    if stat {
+                        print!("{}", format_diff_stat(&summary));
                     }
                 }
             } else if staged {
@@ -2075,6 +2180,19 @@ async fn main() -> Result<()> {
                     let idx_str = String::from_utf8_lossy(&blob_content);
 
                     print!("{}", format_unified_diff(path, &idx_str, &disk_content));
+                }
+
+                for path in &rep.unstaged_deleted {
+                    let Some(idx_entry) = index.get(path) else {
+                        continue;
+                    };
+                    let (_, blob_content) = store.read_object(&idx_entry.object_id)?;
+                    if spine_diff::is_binary(&blob_content) {
+                        println!("Binary files a/{} and /dev/null differ", path);
+                        continue;
+                    }
+                    let idx_str = String::from_utf8_lossy(&blob_content);
+                    print!("{}", format_unified_diff(path, &idx_str, ""));
                 }
             }
         }

@@ -130,9 +130,24 @@ impl CompositeObjectStore {
 
         {
             let mut cat = self.catalog.write().unwrap();
-            cat.add_pack(meta);
+            cat.add_pack(meta.clone());
             cat.save_atomic(&self.pack_dir)
                 .map_err(|e| ObjectStoreError::Io(std::io::Error::other(e)))?;
+        }
+        let spk_path = self.pack_dir.join(format!("{}.spk", meta.id));
+        let spidx_path = self.pack_dir.join(format!("{}.spidx", meta.id));
+        if spk_path.exists() && spidx_path.exists() {
+            let reader = PackReader::open(&spk_path)
+                .map_err(|e| ObjectStoreError::Io(std::io::Error::other(e)))?;
+            let index = PackIndexReader::open(&spidx_path)
+                .map_err(|e| ObjectStoreError::Io(std::io::Error::other(e)))?;
+            let mut packs = self.packs.write().unwrap();
+            packs.push(ActivePack {
+                id: meta.id,
+                reader: RwLock::new(reader),
+                index,
+            });
+            return Ok(());
         }
         self.reload()
     }

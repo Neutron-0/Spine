@@ -76,9 +76,10 @@ fn build_http_client() -> Result<&'static reqwest::Client> {
         return Ok(c);
     }
     let client = reqwest::Client::builder()
-        .use_native_tls()
+        .use_rustls_tls()
         .user_agent("nerve-cli/0.2.0")
-        .timeout(std::time::Duration::from_secs(60))
+        .connect_timeout(std::time::Duration::from_secs(15))
+        .timeout(std::time::Duration::from_secs(300))
         .build()
         .context("Failed to initialize HTTP/TLS client")?;
     let _ = HTTP_CLIENT.set(client);
@@ -418,6 +419,7 @@ fn init_spine_repo_and_commit(
     author_name: &str,
     message: &str,
     hash_algo: HashAlgorithm,
+    branch: &str,
 ) -> Result<()> {
     let spine_dir = worktree_root.join(".spine");
     if !spine_dir.exists() {
@@ -453,7 +455,11 @@ fn init_spine_repo_and_commit(
     index.save_to_file(&index_path)?;
 
     let root_tree_id = write_index_to_tree(&index, &store)?;
-    let head_ref = spine_dir.join("refs").join("heads").join("main");
+    let heads_dir = spine_dir.join("refs").join("heads");
+    let head_ref = heads_dir.join(branch);
+    if let Some(p) = head_ref.parent() {
+        std::fs::create_dir_all(p)?;
+    }
     let mut parents = Vec::new();
     if head_ref.exists() {
         if let Ok(hex) = std::fs::read_to_string(&head_ref) {
@@ -474,7 +480,13 @@ fn init_spine_repo_and_commit(
     );
     let commit_bytes = spine_format::serialize_commit(&commit);
     let commit_oid = store.write_object(ObjectType::Commit, &commit_bytes)?;
-    std::fs::write(head_ref, format!("{}\n", commit_oid.to_hex()))?;
+    let hex_nl = format!("{}\n", commit_oid.to_hex());
+    std::fs::write(&head_ref, &hex_nl)?;
+    let remote_ref = spine_dir.join("refs").join("remotes").join("origin").join(branch);
+    if let Some(p) = remote_ref.parent() {
+        std::fs::create_dir_all(p)?;
+    }
+    std::fs::write(&remote_ref, &hex_nl)?;
     Ok(())
 }
 
@@ -549,6 +561,7 @@ pub async fn cmd_repo_clone(
         author,
         &format!("Clone {}/{} from {}", owner, repo, target_host),
         HashAlgorithm::Blake3,
+        "main",
     )?;
 
     println!(
@@ -798,6 +811,7 @@ pub async fn cmd_forge_pull(
     let cursor = std::io::Cursor::new(zip_bytes);
     let mut archive = zip::ZipArchive::new(cursor).context("Invalid ZIP archive from server")?;
     let mut updated = 0usize;
+    let mut remote_files = std::collections::HashSet::new();
     for i in 0..archive.len() {
         let mut file = archive.by_index(i)?;
         let Some(enclosed) = file.enclosed_name().map(|p| p.to_path_buf()) else {
@@ -818,6 +832,8 @@ pub async fn cmd_forge_pull(
         if file.is_dir() {
             std::fs::create_dir_all(&out_path)?;
         } else {
+            let norm = rel_path.to_string_lossy().replace('\\', "/");
+            remote_files.insert(norm);
             if let Some(parent) = out_path.parent() {
                 std::fs::create_dir_all(parent)?;
             }
@@ -827,12 +843,33 @@ pub async fn cmd_forge_pull(
         }
     }
 
+    // Remove tracked files that were deleted on the remote
+    let index_path = spine_dir.join("index");
+    if index_path.exists() {
+        let mut index = Index::load_from_file(&index_path)?;
+        let to_remove: Vec<String> = index
+            .iter()
+            .filter(|e| !remote_files.contains(&e.path))
+            .map(|e| e.path.clone())
+            .collect();
+        for p in to_remove {
+            let disk_p = worktree_root.join(&p);
+            if disk_p.exists() {
+                let _ = std::fs::remove_file(&disk_p);
+                let _ = spine_core::clean_empty_parent_dirs(worktree_root, &p);
+            }
+            index.remove(&p);
+        }
+        index.save_to_file(&index_path)?;
+    }
+
     init_spine_repo_and_commit(
         worktree_root,
         remote_url,
         author,
         &format!("Pull {}/{} ({})", owner, repo, branch),
         hash_algo,
+        branch,
     )?;
     println!("Pulled {} file(s) from {}/{} ({})", updated, owner, repo, branch);
     Ok(())

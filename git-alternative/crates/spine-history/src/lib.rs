@@ -153,40 +153,36 @@ pub fn find_merge_bases<S: ObjectStore>(
         return Ok(vec![*commit_a]);
     }
 
-    if is_ancestor(store, commit_a, commit_b)? {
-        return Ok(vec![*commit_a]);
-    }
-
-    if is_ancestor(store, commit_b, commit_a)? {
+    let ancestors_a = get_all_ancestors(store, commit_a)?;
+    if ancestors_a.contains(commit_b) {
         return Ok(vec![*commit_b]);
     }
 
-    let ancestors_a = get_all_ancestors(store, commit_a)?;
     let ancestors_b = get_all_ancestors(store, commit_b)?;
+    if ancestors_b.contains(commit_a) {
+        return Ok(vec![*commit_a]);
+    }
 
-    // Common ancestors = intersection
-    let common_ancestors: Vec<ObjectId> = ancestors_a.intersection(&ancestors_b).copied().collect();
-
-    if common_ancestors.is_empty() {
+    let common_set: HashSet<ObjectId> = ancestors_a.intersection(&ancestors_b).copied().collect();
+    if common_set.is_empty() {
         return Ok(vec![]);
     }
 
-    // Filter to retain only maximal/lowest elements (not an ancestor of any other common ancestor)
-    let mut lowest = Vec::new();
-    for (i, cand) in common_ancestors.iter().enumerate() {
-        let mut is_strictly_dominated = false;
-
-        for (j, other) in common_ancestors.iter().enumerate() {
-            if i != j && is_ancestor(store, cand, other)? {
-                is_strictly_dominated = true;
-                break;
+    // Any node that is a parent of another node in `common_set` is strictly dominated.
+    let mut dominated = HashSet::new();
+    for cid in &common_set {
+        let commit = get_commit(store, cid)?;
+        for p in &commit.parents {
+            if common_set.contains(p) {
+                dominated.insert(*p);
             }
         }
-
-        if !is_strictly_dominated && !lowest.contains(cand) {
-            lowest.push(*cand);
-        }
     }
+
+    let lowest: Vec<ObjectId> = common_set
+        .into_iter()
+        .filter(|cid| !dominated.contains(cid))
+        .collect();
 
     Ok(lowest)
 }
@@ -327,11 +323,12 @@ pub fn find_bisect_midpoint<S: ObjectStore>(
         return Ok(None);
     }
 
-    let eligible: Vec<ObjectId> = candidates
+    let mut eligible: Vec<ObjectId> = candidates
         .iter()
         .copied()
         .filter(|id| !skipped.contains(id) && id != bad_commit)
         .collect();
+    eligible.sort();
 
     if eligible.is_empty() {
         if !skipped.contains(bad_commit) {
@@ -343,12 +340,60 @@ pub fn find_bisect_midpoint<S: ObjectStore>(
     let total_candidates = candidates.len();
     let target = total_candidates / 2;
 
+    // Build candidate subgraph once and topologically order it (ancestors before descendants)
+    let mut cand_list: Vec<ObjectId> = candidates.iter().copied().collect();
+    cand_list.sort();
+    let mut idx_map: std::collections::HashMap<ObjectId, usize> =
+        std::collections::HashMap::with_capacity(cand_list.len());
+    for (i, id) in cand_list.iter().enumerate() {
+        idx_map.insert(*id, i);
+    }
+
+    let mut children_in_cand: Vec<Vec<usize>> = vec![Vec::new(); cand_list.len()];
+    let mut in_degree: Vec<usize> = vec![0; cand_list.len()];
+
+    for (i, cid) in cand_list.iter().enumerate() {
+        let commit = get_commit(store, cid)?;
+        for p in &commit.parents {
+            if let Some(&p_idx) = idx_map.get(p) {
+                children_in_cand[p_idx].push(i);
+                in_degree[i] += 1;
+            }
+        }
+    }
+
+    // Kahn's topological sort + bitset DP over candidate indices for exact ancestor counts
+    let words = (cand_list.len() + 63) / 64;
+    let mut reach_bits: Vec<Vec<u64>> = vec![vec![0u64; words]; cand_list.len()];
+    let mut queue = VecDeque::new();
+    for (i, &deg) in in_degree.iter().enumerate() {
+        if deg == 0 {
+            queue.push_back(i);
+        }
+    }
+
+    while let Some(u) = queue.pop_front() {
+        reach_bits[u][u / 64] |= 1u64 << (u % 64);
+        for &v in &children_in_cand[u] {
+            for w in 0..words {
+                reach_bits[v][w] |= reach_bits[u][w];
+            }
+            in_degree[v] -= 1;
+            if in_degree[v] == 0 {
+                queue.push_back(v);
+            }
+        }
+    }
+
     let mut best_commit = eligible[0];
     let mut best_diff = usize::MAX;
 
     for &cand in &eligible {
-        let cand_ancestors = get_all_ancestors(store, &cand)?;
-        let count_in_candidates = cand_ancestors.intersection(&candidates).count();
+        let u = idx_map[&cand];
+        let count_in_candidates: usize = reach_bits[u]
+            .iter()
+            .map(|w| w.count_ones() as usize)
+            .sum();
         let diff = count_in_candidates.abs_diff(target);
 
         if diff < best_diff {
