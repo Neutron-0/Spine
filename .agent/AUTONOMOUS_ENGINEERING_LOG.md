@@ -121,9 +121,20 @@
 - **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 20 — Code Review Hardening (Iterations 17–19)
-- **Commits:** `Spine` (local commit), `spine-web` (local commit)
+- **Commits:** `Spine` (`e45149c`), `spine-web` (`e3a8f26`)
 - Separated `head_spine_dir` vs `primary_spine_dir` in `restore_snapshot`, `Commands::Undo`, `Commands::Redo`, `Commands::Add` (`MergeState`), `Commands::Status` (`MergeState`), and `Commands::Commit` (`capture_snapshot`) in `apps/spine-cli/src/lib.rs`.
 - Fixed whitespace-only `workflowName` fallback in `POST /api/v1/repos/[owner]/[name]/actions`.
+- **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 21 — `Commands::Merge` `capture_snapshot` `head_spine_dir` Alignment
+- **Commit:** `Spine` (`f2440b1`)
+- Updated all 8 `capture_snapshot` calls inside `Commands::Merge` (`apps/spine-cli/src/lib.rs`) to pass `&head_spine_dir` (`ctx.spine_dir`) so linked-worktree merge transactions record the active worktree's index checksum.
+- **Verified:** `cargo test --workspace` (exit 0, 0 warnings).
+
+### Iteration 22 — Final Linked-Worktree `Lfs` Fix & `files` `DELETE` Cap
+- **Commits:** `Spine` (local commit), `spine-web` (local commit)
+- Switched `Commands::Lfs` (`apps/spine-cli/src/lib.rs`) to `get_repo_context()`, removing the last remaining `find_repo_root()` call in `Commands::*`.
+- Added 1024-char cap and whitespace fallback for `commitMessage` in `DELETE /api/v1/repos/[owner]/[name]/files`.
 - **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)

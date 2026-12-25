@@ -4678,7 +4678,8 @@ pub async fn cli_main() -> Result<()> {
         },
 
         Commands::Lfs { action } => {
-            let (worktree_root, _spine_dir) = find_repo_root()?;
+            let ctx = get_repo_context()?;
+            let worktree_root = ctx.worktree_root;
             match action {
                 LfsAction::Track { pattern } => ops_lfs::track(&worktree_root, &pattern)?,
                 LfsAction::Untrack { pattern } => ops_lfs::untrack(&worktree_root, &pattern)?,
