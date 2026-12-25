@@ -77,6 +77,9 @@ enum Commands {
         /// Commit message
         #[arg(short, long)]
         message: String,
+        /// Allow creating a commit with an empty index/tree
+        #[arg(long)]
+        allow_empty: bool,
     },
     /// Show commit history logs
     Log {
@@ -97,6 +100,12 @@ enum Commands {
     },
     /// Manage repository branches
     Branch {
+        /// List both remote-tracking and local branches
+        #[arg(short, long)]
+        all: bool,
+        /// List remote-tracking branches
+        #[arg(short, long)]
+        remotes: bool,
         #[command(subcommand)]
         action: Option<BranchAction>,
     },
@@ -782,6 +791,20 @@ pub fn get_repo_context() -> Result<RepoContext> {
         primary_spine_dir,
         is_linked,
     })
+}
+
+fn collect_rel_ref_names(base: &Path, dir: &Path, out: &mut Vec<String>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_rel_ref_names(base, &path, out);
+        } else if let Ok(rel) = path.strip_prefix(base) {
+            out.push(rel.to_string_lossy().replace('\\', "/"));
+        }
+    }
 }
 
 pub fn collect_ref_oids_recursive(dir: &Path, out: &mut Vec<ObjectId>) {
@@ -1579,7 +1602,10 @@ pub async fn cli_main() -> Result<()> {
             }
         }
 
-        Commands::Commit { message } => {
+        Commands::Commit {
+            message,
+            allow_empty,
+        } => {
             let (_worktree_root, spine_dir) = find_repo_root()?;
             let config = load_repo_config(&spine_dir)?;
             let store = open_store(&spine_dir, &config)?;
@@ -1587,7 +1613,7 @@ pub async fn cli_main() -> Result<()> {
             let index = Index::load_from_file(&index_path)?;
             let state = resolve_head(&spine_dir)?;
 
-            if index.is_empty() {
+            if index.is_empty() && !allow_empty {
                 bail!("nothing to commit (create/copy files and use \"spine add\" to track)");
             }
 
@@ -1814,7 +1840,11 @@ pub async fn cli_main() -> Result<()> {
             }
         }
 
-        Commands::Branch { action } => {
+        Commands::Branch {
+            all,
+            remotes,
+            action,
+        } => {
             let ctx = get_repo_context()?;
             let config = load_repo_config(&ctx.primary_spine_dir)?;
             let store = open_store(&ctx.primary_spine_dir, &config)?;
@@ -1826,13 +1856,28 @@ pub async fn cli_main() -> Result<()> {
 
             match action {
                 BranchAction::List => {
-                    let branches = list_branches(&spine_dir)?;
-                    let current_branch = state.head_ref_name.as_deref().unwrap_or("");
-                    for (b_name, _oid) in branches {
-                        if b_name == current_branch {
-                            println!("* {}", b_name);
-                        } else {
-                            println!("  {}", b_name);
+                    if !remotes {
+                        let branches = list_branches(&spine_dir)?;
+                        let current_branch = state.head_ref_name.as_deref().unwrap_or("");
+                        for (b_name, _oid) in branches {
+                            if b_name == current_branch {
+                                println!("* {}", b_name);
+                            } else {
+                                println!("  {}", b_name);
+                            }
+                        }
+                    }
+                    if all || remotes {
+                        let remotes_dir = spine_dir.join("refs").join("remotes");
+                        let mut remote_refs = Vec::new();
+                        collect_rel_ref_names(&remotes_dir, &remotes_dir, &mut remote_refs);
+                        remote_refs.sort();
+                        for r_ref in remote_refs {
+                            if all {
+                                println!("  remotes/{}", r_ref);
+                            } else {
+                                println!("  {}", r_ref);
+                            }
                         }
                     }
                 }
