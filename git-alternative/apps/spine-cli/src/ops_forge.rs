@@ -554,6 +554,18 @@ pub async fn cmd_repo_clone(
         }
     }
 
+    let repo_meta_url = format!("{}/api/v1/repos/{}/{}", target_host, owner, repo);
+    let mut default_branch = "main".to_string();
+    if let Ok((200, meta_body)) = http_request("GET", &repo_meta_url, None, token).await {
+        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&meta_body) {
+            if let Some(db) = parsed["repository"]["defaultBranch"].as_str() {
+                if !db.trim().is_empty() {
+                    default_branch = db.trim().to_string();
+                }
+            }
+        }
+    }
+
     let remote_url = format!("{}/repo/{}/{}", target_host, owner, repo);
     init_spine_repo_and_commit(
         &dest_dir,
@@ -561,8 +573,14 @@ pub async fn cmd_repo_clone(
         author,
         &format!("Clone {}/{} from {}", owner, repo, target_host),
         HashAlgorithm::Blake3,
-        "main",
+        &default_branch,
     )?;
+    if default_branch != "main" {
+        let _ = std::fs::write(
+            dest_dir.join(".spine").join("HEAD"),
+            format!("ref: refs/heads/{}\n", default_branch),
+        );
+    }
 
     println!(
         "Cloned {}/{} into {} (initialized .spine repository)",
@@ -595,13 +613,14 @@ fn parse_forge_remote(remote_url: &str) -> Result<(String, String, String)> {
         .path_segments()
         .map(|s| s.filter(|p| !p.is_empty()).collect())
         .unwrap_or_default();
-    let (owner, repo) = if segs.len() >= 3 && segs[0] == "repo" {
+    let (owner, raw_repo) = if segs.len() >= 3 && segs[0] == "repo" {
         (segs[1], segs[2])
     } else if segs.len() >= 2 {
         (segs[0], segs[1])
     } else {
         bail!("Remote URL '{}' must end with /repo/<owner>/<name>", remote_url);
     };
+    let repo = raw_repo.strip_suffix(".git").unwrap_or(raw_repo);
     Ok((host, owner.to_string(), repo.to_string()))
 }
 
@@ -672,10 +691,19 @@ pub async fn cmd_forge_push(
         .map(|p| p.replace('\\', "/"))
         .collect();
 
-    // Ensure target branch exists on remote (ignore 409 already exists)
+    // Ensure target branch exists on remote (allow 409 already exists)
     let branch_url = format!("{}/api/v1/repos/{}/{}/branches", host, owner, repo);
     let branch_payload = serde_json::json!({ "name": branch }).to_string();
-    let _ = http_request("POST", &branch_url, Some(&branch_payload), Some(&creds.token)).await;
+    let (b_status, b_body) =
+        http_request("POST", &branch_url, Some(&branch_payload), Some(&creds.token)).await?;
+    if b_status != 200 && b_status != 201 && b_status != 409 {
+        bail!(
+            "Failed to create/verify remote branch '{}' (HTTP {}): {}",
+            branch,
+            b_status,
+            b_body
+        );
+    }
 
     // Fetch current remote file list so we detect deletions
     let files_list_url = format!(
@@ -877,6 +905,48 @@ pub async fn cmd_forge_pull(
         branch,
     )?;
     println!("Pulled {} file(s) from {}/{} ({})", updated, owner, repo, branch);
+    Ok(())
+}
+
+pub async fn cmd_forge_fetch(
+    spine_dir: &Path,
+    remote_name: &str,
+    remote_url: &str,
+) -> Result<()> {
+    let (host, owner, repo) = parse_forge_remote(remote_url)?;
+    let creds = load_credentials(&host)?;
+    let token = creds.as_ref().map(|c| c.token.as_str());
+
+    let url = format!("{}/api/v1/repos/{}/{}", host, owner, repo);
+    let (status, body) = http_request("GET", &url, None, token).await?;
+    if status != 200 {
+        bail!("Failed to fetch {}/{} (HTTP {}): {}", owner, repo, status, body);
+    }
+
+    let parsed: serde_json::Value = serde_json::from_str(&body)?;
+    let mut synced = 0usize;
+    if let Some(branches) = parsed["repository"]["branches"].as_object() {
+        for (b_name, b_val) in branches {
+            let head_sha = b_val["headCommitId"].as_str().unwrap_or("").trim();
+            if head_sha.is_empty() {
+                continue;
+            }
+            let ref_path = spine_dir
+                .join("refs")
+                .join("remotes")
+                .join(remote_name)
+                .join(b_name);
+            if let Some(p) = ref_path.parent() {
+                std::fs::create_dir_all(p)?;
+            }
+            std::fs::write(&ref_path, format!("{}\n", head_sha))?;
+            synced += 1;
+        }
+    }
+    println!(
+        "Fetched {} remote branch ref(s) from {}/{} ({})",
+        synced, owner, repo, remote_name
+    );
     Ok(())
 }
 

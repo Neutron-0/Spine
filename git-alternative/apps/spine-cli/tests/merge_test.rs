@@ -122,10 +122,10 @@ fn test_conflicted_merge_abort_and_continue() {
     run_spine(root, &["commit", "-m", "Modify line 2 on MAIN"]);
 
     // Merge branch-a: conflict expected!
-    let (ok, out, _) = run_spine(root, &["merge", "branch-a"]);
-    assert!(ok);
+    let (ok, out, err) = run_spine(root, &["merge", "branch-a"]);
+    assert!(!ok, "expected merge conflict to exit non-zero");
     assert!(out.contains("CONFLICT"));
-    assert!(out.contains("Automatic merge failed; fix conflicts"));
+    assert!(err.contains("Automatic merge failed; fix conflicts"));
 
     let content = fs::read_to_string(root.join("file.txt")).unwrap();
     assert!(content.contains("<<<<<<< OURS"));
@@ -225,10 +225,11 @@ fn test_conflict_resolution_with_legitimate_conflict_marker_content() {
     // Merge feature -> conflict
     let (ok, out, err) = run_spine(root, &["merge", "feature"]);
     assert!(
-        ok,
-        "merge feature failed: stdout='{}', stderr='{}'",
+        !ok,
+        "expected merge conflict to exit non-zero: stdout='{}', stderr='{}'",
         out, err
     );
+    assert!(out.contains("CONFLICT"));
     assert!(root.join(".spine").join("MERGE_STATE").exists());
 
     // Resolve conflict by intentionally including marker string as a legitimate code comment

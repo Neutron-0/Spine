@@ -2244,6 +2244,21 @@ pub async fn cli_main() -> Result<()> {
                 let mut ours_files = BTreeMap::new();
                 flatten_tree(&store, &ours_commit.root_tree, "", &mut ours_files)?;
 
+                // Remove any files added to the index by the conflicted merge (not in ours)
+                let to_remove: Vec<String> = index
+                    .iter()
+                    .filter(|e| !ours_files.contains_key(&e.path))
+                    .map(|e| e.path.clone())
+                    .collect();
+                for path in to_remove {
+                    let full = worktree_root.join(&path);
+                    if full.exists() {
+                        let _ = fs::remove_file(&full);
+                        let _ = spine_core::clean_empty_parent_dirs(&worktree_root, &path);
+                    }
+                    index.remove(&path);
+                }
+
                 for (path, (mode, oid)) in &ours_files {
                     let full = worktree_root.join(path);
                     if let Some(p) = full.parent() {
@@ -2336,6 +2351,9 @@ pub async fn cli_main() -> Result<()> {
                         &cid.to_hex()[..7],
                         commit_msg
                     );
+                } else {
+                    fs::write(spine_dir.join("HEAD"), format!("{}\n", cid.to_hex()))?;
+                    println!("[detached HEAD {}] {}", &cid.to_hex()[..7], commit_msg);
                 }
 
                 MergeState::clear(&spine_dir)?;
@@ -2391,6 +2409,8 @@ pub async fn cli_main() -> Result<()> {
 
                     if let Some(ref b) = state.head_ref_name {
                         update_ref(&spine_dir, &format!("refs/heads/{}", b), &theirs_cid)?;
+                    } else {
+                        fs::write(spine_dir.join("HEAD"), format!("{}\n", theirs_cid.to_hex()))?;
                     }
 
                     let after_snap =
@@ -2589,6 +2609,10 @@ pub async fn cli_main() -> Result<()> {
                     &cid.to_hex()[..7],
                     commit_msg
                 );
+            } else {
+                fs::write(spine_dir.join("HEAD"), format!("{}\n", cid.to_hex()))?;
+                println!("Merge made by the 'three-way' strategy.");
+                println!("[detached HEAD {}] {}", &cid.to_hex()[..7], commit_msg);
             }
 
             let after_snap = capture_snapshot(&spine_dir, &resolve_head(&spine_dir)?, &store)?;
@@ -3357,6 +3381,10 @@ pub async fn cli_main() -> Result<()> {
 
             for (r_name, r_url) in remotes_to_fetch {
                 println!("Fetching from {} ({})", r_name, r_url);
+                if r_url.starts_with("http://") || r_url.starts_with("https://") {
+                    ops_forge::cmd_forge_fetch(&spine_dir, r_name, r_url).await?;
+                    continue;
+                }
                 let auth_override = ops_forge::resolve_remote_auth(r_url, "read").await;
                 let mut client = SpineClient::connect(r_url, auth_override.as_deref(), None)
                     .await
