@@ -2547,7 +2547,7 @@ pub async fn cli_main() -> Result<()> {
 
                 let ours_commit = get_commit(&store, &ms.ours_commit)?;
 
-                let before_snap = capture_snapshot(&spine_dir, &state, &store)?;
+                let before_snap = capture_snapshot(&head_spine_dir, &state, &store)?;
                 let tx = journal.prepare_transaction(
                     OperationKind::MergeAbort,
                     "Abort merge".to_string(),
@@ -2597,7 +2597,7 @@ pub async fn cli_main() -> Result<()> {
                 index.save_to_file(&index_path)?;
                 MergeState::clear(&head_spine_dir)?;
 
-                let after_snap = capture_snapshot(&spine_dir, &state, &store)?;
+                let after_snap = capture_snapshot(&head_spine_dir, &state, &store)?;
                 journal.commit_transaction(&tx.id, after_snap)?;
                 println!("Merge aborted: restored working tree to previous state.");
                 return Ok(());
@@ -2635,7 +2635,7 @@ pub async fn cli_main() -> Result<()> {
                 let default_msg = format!("Merge branch '{}'", ms.source_branch);
                 let commit_msg = message.unwrap_or(default_msg);
 
-                let before_snap = capture_snapshot(&spine_dir, &state, &store)?;
+                let before_snap = capture_snapshot(&head_spine_dir, &state, &store)?;
                 let tx = journal.prepare_transaction(
                     OperationKind::Commit,
                     format!("Merge commit: {}", commit_msg),
@@ -2672,7 +2672,7 @@ pub async fn cli_main() -> Result<()> {
                 }
 
                 MergeState::clear(&head_spine_dir)?;
-                let after_snap = capture_snapshot(&spine_dir, &resolve_head(&head_spine_dir)?, &store)?;
+                let after_snap = capture_snapshot(&head_spine_dir, &resolve_head(&head_spine_dir)?, &store)?;
                 journal.commit_transaction(&tx.id, after_snap)?;
                 return Ok(());
             }
@@ -2706,7 +2706,7 @@ pub async fn cli_main() -> Result<()> {
                         &ignore,
                     )?;
 
-                    let before_snap = capture_snapshot(&spine_dir, &state, &store)?;
+                    let before_snap = capture_snapshot(&head_spine_dir, &state, &store)?;
                     let tx = journal.prepare_transaction(
                         OperationKind::Merge,
                         format!("Fast-forward merge to {}", branch_name),
@@ -2730,7 +2730,7 @@ pub async fn cli_main() -> Result<()> {
                     }
 
                     let after_snap =
-                        capture_snapshot(&spine_dir, &resolve_head(&head_spine_dir)?, &store)?;
+                        capture_snapshot(&head_spine_dir, &resolve_head(&head_spine_dir)?, &store)?;
                     journal.commit_transaction(&tx.id, after_snap)?;
 
                     println!(
@@ -2893,7 +2893,7 @@ pub async fn cli_main() -> Result<()> {
             let default_msg = format!("Merge branch '{}'", branch_name);
             let commit_msg = message.unwrap_or(default_msg);
 
-            let before_snap = capture_snapshot(&spine_dir, &state, &store)?;
+            let before_snap = capture_snapshot(&head_spine_dir, &state, &store)?;
             let tx = journal.prepare_transaction(
                 OperationKind::Merge,
                 format!("Merge branch {}", branch_name),
@@ -2931,7 +2931,7 @@ pub async fn cli_main() -> Result<()> {
                 println!("[detached HEAD {}] {}", &cid.to_hex()[..7], commit_msg);
             }
 
-            let after_snap = capture_snapshot(&spine_dir, &resolve_head(&head_spine_dir)?, &store)?;
+            let after_snap = capture_snapshot(&head_spine_dir, &resolve_head(&head_spine_dir)?, &store)?;
             journal.commit_transaction(&tx.id, after_snap)?;
         }
 
