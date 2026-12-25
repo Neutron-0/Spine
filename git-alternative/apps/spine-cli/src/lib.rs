@@ -250,7 +250,20 @@ enum Commands {
         force: bool,
     },
     /// Create, list, or delete tags
+    #[command(args_conflicts_with_subcommands = true)]
     Tag {
+        /// Delete a tag
+        #[arg(short = 'd', long = "delete")]
+        delete: bool,
+        /// Create an annotated tag object
+        #[arg(short = 'a', long = "annotate")]
+        annotate: bool,
+        /// Tag message (implies -a when creating a tag)
+        #[arg(short = 'm', long = "message")]
+        message: Option<String>,
+        /// Positional tag arguments: <name> [rev]
+        #[arg(value_name = "ARG")]
+        args: Vec<String>,
         #[command(subcommand)]
         action: Option<TagAction>,
     },
@@ -4020,12 +4033,50 @@ pub async fn cli_main() -> Result<()> {
             }
         }
 
-        Commands::Tag { action } => {
+        Commands::Tag {
+            delete,
+            annotate,
+            message,
+            args,
+            action,
+        } => {
             let ctx = get_repo_context()?;
             let config = SpineConfig::load_from_file(ctx.primary_spine_dir.join("spine.toml"))?;
             let store = open_store(&ctx.primary_spine_dir, &config)?;
 
-            match action.unwrap_or(TagAction::List) {
+            if delete && (annotate || message.is_some()) {
+                bail!("fatal: Conflicting tag flags: cannot combine -d with -a/-m.");
+            }
+
+            let action = if let Some(act) = action {
+                if delete || annotate || message.is_some() || !args.is_empty() {
+                    bail!("fatal: Cannot combine tag subcommand with -d/-a/-m or positional arguments.");
+                }
+                act
+            } else if delete {
+                if args.len() != 1 {
+                    bail!("fatal: tag deletion (-d) requires exactly one tag name.");
+                }
+                TagAction::Delete {
+                    name: args[0].clone(),
+                }
+            } else if !args.is_empty() {
+                if args.len() > 2 {
+                    bail!("fatal: too many arguments for tag creation: expected <name> [<rev>].");
+                }
+                TagAction::Create {
+                    name: args[0].clone(),
+                    rev: args.get(1).cloned().unwrap_or_else(|| "HEAD".to_string()),
+                    annotate: annotate || message.is_some(),
+                    message,
+                }
+            } else if annotate || message.is_some() {
+                bail!("fatal: tag name required with -a/-m.");
+            } else {
+                TagAction::List
+            };
+
+            match action {
                 TagAction::List => {
                     ops_tag::cmd_tag_list(&ctx.primary_spine_dir)?;
                 }

@@ -171,3 +171,39 @@ fn test_branch_git_style_flags_and_positionals() {
     assert!(ok, "branch -D failed: {}", err);
     assert!(out.contains("Deleted branch topic-v3."));
 }
+
+#[test]
+fn test_tag_git_style_flags_and_positionals() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+
+    let (ok, _, _) = run_spine(root, &["init"]);
+    assert!(ok);
+    fs::write(root.join("base.txt"), "base\n").unwrap();
+    let (ok, _, _) = run_spine(root, &["add", "."]);
+    assert!(ok);
+    let (ok, _, _) = run_spine(root, &["commit", "-m", "base commit"]);
+    assert!(ok);
+
+    // Lightweight tag via positional arg
+    let (ok, _, err) = run_spine(root, &["tag", "v0.1.0"]);
+    assert!(ok, "positional tag failed: {}", err);
+
+    // Annotated tag via `-a <name> -m <msg>`
+    let (ok, _, err) = run_spine(root, &["tag", "-a", "v0.2.0", "-m", "release v0.2.0"]);
+    assert!(ok, "annotated tag failed: {}", err);
+
+    // List tags
+    let (ok, out, _) = run_spine(root, &["tag"]);
+    assert!(ok);
+    assert!(out.contains("v0.1.0"));
+    assert!(out.contains("v0.2.0"));
+
+    // Delete tag via `-d`
+    let (ok, _, err) = run_spine(root, &["tag", "-d", "v0.1.0"]);
+    assert!(ok, "tag -d failed: {}", err);
+
+    // Conflicting flags `-d` and `-a` must fail
+    let (ok, _, _) = run_spine(root, &["tag", "-d", "-a", "v0.2.0"]);
+    assert!(!ok);
+}
