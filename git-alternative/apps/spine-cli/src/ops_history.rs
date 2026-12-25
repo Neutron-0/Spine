@@ -19,13 +19,62 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+fn lexical_normalize_path(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
+                    out.pop();
+                } else if !path.is_absolute() {
+                    out.push(comp);
+                }
+            }
+            _ => out.push(comp),
+        }
+    }
+    out
+}
+
 pub fn strip_worktree_prefix(abs_path: &Path, worktree_root: &Path) -> Option<PathBuf> {
-    if let Ok(rel) = abs_path.strip_prefix(worktree_root) {
+    let norm_abs = lexical_normalize_path(abs_path);
+    let norm_root = lexical_normalize_path(worktree_root);
+    if let Ok(rel) = norm_abs.strip_prefix(&norm_root) {
         return Some(rel.to_path_buf());
     }
-    let canon_root = std::fs::canonicalize(worktree_root).ok()?;
-    let canon_abs = std::fs::canonicalize(abs_path).ok()?;
-    canon_abs.strip_prefix(&canon_root).ok().map(|p| p.to_path_buf())
+
+    let canon_root = std::fs::canonicalize(&norm_root).ok()?;
+    if let Ok(canon_abs) = std::fs::canonicalize(&norm_abs) {
+        return canon_abs
+            .strip_prefix(&canon_root)
+            .ok()
+            .map(|p| p.to_path_buf());
+    }
+
+    // Walk up ancestors for deleted files that no longer exist on disk
+    let mut cur = norm_abs.as_path();
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    while let Some(name) = cur.file_name() {
+        tail.push(name.to_os_string());
+        if let Some(parent) = cur.parent() {
+            if let Ok(canon_parent) = std::fs::canonicalize(parent) {
+                let mut reconstructed = canon_parent;
+                for seg in tail.iter().rev() {
+                    reconstructed.push(seg);
+                }
+                return reconstructed
+                    .strip_prefix(&canon_root)
+                    .ok()
+                    .map(|p| p.to_path_buf());
+            }
+            cur = parent;
+        } else {
+            break;
+        }
+    }
+    None
 }
 
 #[allow(clippy::too_many_arguments)]

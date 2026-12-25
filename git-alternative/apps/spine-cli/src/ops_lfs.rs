@@ -190,7 +190,9 @@ pub fn ls_files(repo_root: &Path) -> Result<()> {
 /// Verifies integrity of all manifests and chunks in local store
 pub fn verify(repo_root: &Path) -> Result<()> {
     let store = get_artifact_store(repo_root)?;
-    let manifests_dir = get_artifacts_dir(repo_root).join("manifests");
+    let manifests_dir = resolve_primary_spine_dir(repo_root)?
+        .join("artifacts")
+        .join("manifests");
 
     if !manifests_dir.exists() {
         println!("No manifests found in local store.");

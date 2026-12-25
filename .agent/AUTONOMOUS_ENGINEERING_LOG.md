@@ -177,10 +177,22 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 30 — Code Review Hardening (`Diff --staged` & `ops_lfs::status`)
-- **Commit:** `Spine` (local commit)
+- **Commit:** `Spine` (`8502c46`)
 - Deduplicated the `else if staged` branch in `Commands::Diff` (`apps/spine-cli/src/lib.rs`) using `print_tree_change_diff`.
 - Updated `ops_lfs::status` (and `verify`/`prune`/`push` in `apps/spine-cli/src/ops_lfs.rs`) to use `resolve_primary_spine_dir(repo_root)?` so worktree resolution errors propagate instead of falling back.
 - **Verified:** `cargo test --workspace` (exit 0, 0 warnings).
+
+### Iteration 31 — Windows `Reset` Path Prefix & User Profile Validation
+- **Commits:** `Spine` (`b99f0cd`), `spine-web` (`b1c8882`)
+- Exposed `ops_history::strip_worktree_prefix` and used it in `Commands::Reset` (`apps/spine-cli/src/lib.rs`) for Windows case-insensitive path disambiguation.
+- Added field length caps and `http://`/`https://` website URL validation in `PATCH /api/v1/users/[username]`.
+- **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 32 — Code Review Hardening (`strip_worktree_prefix`, `ops_lfs::verify`, & Profile URLs)
+- **Commits:** `Spine` (local commit), `spine-web` (local commit)
+- Added `lexical_normalize_path` (for `.`/`..`) and ancestor-walk canonicalization (for deleted files) to `strip_worktree_prefix` (`apps/spine-cli/src/ops_history.rs`), and propagated `resolve_primary_spine_dir` errors in `ops_lfs::verify`.
+- Aligned `bio`/`displayName`/`twitter` caps in `PATCH /api/v1/users/[username]` with `updateUserProfileServer`, rejected `>200`-char website URLs with `400`, and normalized schemeless domains while rejecting non-`http(s)` schemes.
+- **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
