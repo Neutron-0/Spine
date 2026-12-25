@@ -2138,6 +2138,7 @@ dependencies = [
  "spine-core",
  "spine-format",
  "spine-index",
+ "spine-merge",
  "spine-object-store",
  "tempfile",
  "thiserror 1.0.69",

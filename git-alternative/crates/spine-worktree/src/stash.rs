@@ -321,16 +321,14 @@ pub fn stash_apply<P: AsRef<Path>, Q: AsRef<Path>, S: ObjectStore>(
     }
 
     // Preflight dirty/staged/divergence check on files touched by the stash delta
+    let mut merged_contents: BTreeMap<String, (spine_core::FileMode, ObjectId, Vec<u8>)> =
+        BTreeMap::new();
+
     for rel_path in to_write.keys().chain(to_delete.iter()) {
         let abs_path = root_path.join(rel_path);
         let base_oid = base_files.get(rel_path).map(|(_, oid)| *oid);
         if abs_path.exists() {
             if let Some(idx_entry) = index.get(rel_path) {
-                if base_oid != Some(idx_entry.object_id) {
-                    return Err(WorktreeError::LocalChangesWouldBeOverwritten(
-                        rel_path.clone(),
-                    ));
-                }
                 if let Ok(meta) = fs::metadata(&abs_path) {
                     let (_, size, mtime_secs, mtime_nanos) = crate::metadata_to_stat(&meta);
                     if size != idx_entry.file_size
@@ -341,6 +339,34 @@ pub fn stash_apply<P: AsRef<Path>, Q: AsRef<Path>, S: ObjectStore>(
                             rel_path.clone(),
                         ));
                     }
+                }
+                if base_oid != Some(idx_entry.object_id) {
+                    // Attempt clean 3-way text merge for files modified on both stash and target
+                    if let (Some(b_oid), Some((mode, t_oid))) = (base_oid, to_write.get(rel_path))
+                    {
+                        let (_, b_bytes) = store.read_object(&b_oid)?;
+                        let (_, o_bytes) = store.read_object(&idx_entry.object_id)?;
+                        let (_, t_bytes) = store.read_object(t_oid)?;
+                        if let (Ok(b_str), Ok(o_str), Ok(t_str)) = (
+                            std::str::from_utf8(&b_bytes),
+                            std::str::from_utf8(&o_bytes),
+                            std::str::from_utf8(&t_bytes),
+                        ) {
+                            if let spine_merge::TextMergeResult::Clean(merged) =
+                                spine_merge::merge_3way_text(b_str, o_str, t_str)
+                            {
+                                let merged_bytes = merged.into_bytes();
+                                let merged_oid =
+                                    store.write_object(ObjectType::Blob, &merged_bytes)?;
+                                merged_contents
+                                    .insert(rel_path.clone(), (*mode, merged_oid, merged_bytes));
+                                continue;
+                            }
+                        }
+                    }
+                    return Err(WorktreeError::LocalChangesWouldBeOverwritten(
+                        rel_path.clone(),
+                    ));
                 }
             } else {
                 return Err(WorktreeError::UntrackedWouldBeOverwritten(
@@ -373,7 +399,12 @@ pub fn stash_apply<P: AsRef<Path>, Q: AsRef<Path>, S: ObjectStore>(
         if let Some(parent) = abs_path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let (_, content) = store.read_object(&oid)?;
+        let (final_oid, content) = if let Some((_m, m_oid, m_bytes)) = merged_contents.remove(&rel_path) {
+            (m_oid, m_bytes)
+        } else {
+            let (_, bytes) = store.read_object(&oid)?;
+            (oid, bytes)
+        };
         fs::write(&abs_path, &content)?;
 
         let meta = fs::metadata(&abs_path)?;
@@ -386,7 +417,7 @@ pub fn stash_apply<P: AsRef<Path>, Q: AsRef<Path>, S: ObjectStore>(
             mtime_secs,
             mtime_nanos,
             inode: 0,
-            object_id: oid,
+            object_id: final_oid,
             stage_status: StageStatus::Staged,
         });
     }

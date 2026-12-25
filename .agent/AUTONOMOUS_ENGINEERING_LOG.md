@@ -189,10 +189,16 @@
 - **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 32 — Code Review Hardening (`strip_worktree_prefix`, `ops_lfs::verify`, & Profile URLs)
-- **Commits:** `Spine` (local commit), `spine-web` (local commit)
+- **Commits:** `Spine` (`7ca4f00`), `spine-web` (`051dd0c`)
 - Added `lexical_normalize_path` (for `.`/`..`) and ancestor-walk canonicalization (for deleted files) to `strip_worktree_prefix` (`apps/spine-cli/src/ops_history.rs`), and propagated `resolve_primary_spine_dir` errors in `ops_lfs::verify`.
 - Aligned `bio`/`displayName`/`twitter` caps in `PATCH /api/v1/users/[username]` with `updateUserProfileServer`, rejected `>200`-char website URLs with `400`, and normalized schemeless domains while rejecting non-`http(s)` schemes.
 - **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 33 — Zero-Warning Clippy Cleanup & `Reset` Path Regression Test
+- **Commit:** `Spine` (`c712f7e`)
+- Resolved the 2 remaining `clippy` warnings in `crates/spine-history/src/lib.rs` (`div_ceil(64)` and `#[allow(clippy::needless_range_loop)]`).
+- Added `test_reset_deleted_and_dotdot_paths_from_subdir` in `apps/spine-cli/tests/branch_switch_test.rs` verifying `strip_worktree_prefix` on deleted files and `../` paths from a subdirectory.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
