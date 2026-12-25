@@ -321,12 +321,12 @@ pub fn stash_apply<P: AsRef<Path>, Q: AsRef<Path>, S: ObjectStore>(
     }
 
     // Preflight dirty/staged/divergence check on files touched by the stash delta
-    let mut merged_contents: BTreeMap<String, (spine_core::FileMode, ObjectId, Vec<u8>)> =
-        BTreeMap::new();
+    let mut merged_contents: BTreeMap<String, (spine_core::FileMode, Vec<u8>)> = BTreeMap::new();
 
     for rel_path in to_write.keys().chain(to_delete.iter()) {
         let abs_path = root_path.join(rel_path);
-        let base_oid = base_files.get(rel_path).map(|(_, oid)| *oid);
+        let base_entry = base_files.get(rel_path).copied();
+        let base_oid = base_entry.map(|(_, oid)| oid);
         if abs_path.exists() {
             if let Some(idx_entry) = index.get(rel_path) {
                 if let Ok(meta) = fs::metadata(&abs_path) {
@@ -341,26 +341,34 @@ pub fn stash_apply<P: AsRef<Path>, Q: AsRef<Path>, S: ObjectStore>(
                     }
                 }
                 if base_oid != Some(idx_entry.object_id) {
-                    // Attempt clean 3-way text merge for files modified on both stash and target
-                    if let (Some(b_oid), Some((mode, t_oid))) = (base_oid, to_write.get(rel_path))
+                    // Attempt clean 3-way text merge for regular files with matching mode and non-binary UTF-8 content
+                    if let (Some((b_mode, b_oid)), Some((t_mode, t_oid))) =
+                        (base_entry, to_write.get(rel_path))
                     {
-                        let (_, b_bytes) = store.read_object(&b_oid)?;
-                        let (_, o_bytes) = store.read_object(&idx_entry.object_id)?;
-                        let (_, t_bytes) = store.read_object(t_oid)?;
-                        if let (Ok(b_str), Ok(o_str), Ok(t_str)) = (
-                            std::str::from_utf8(&b_bytes),
-                            std::str::from_utf8(&o_bytes),
-                            std::str::from_utf8(&t_bytes),
-                        ) {
-                            if let spine_merge::TextMergeResult::Clean(merged) =
-                                spine_merge::merge_3way_text(b_str, o_str, t_str)
-                            {
-                                let merged_bytes = merged.into_bytes();
-                                let merged_oid =
-                                    store.write_object(ObjectType::Blob, &merged_bytes)?;
-                                merged_contents
-                                    .insert(rel_path.clone(), (*mode, merged_oid, merged_bytes));
-                                continue;
+                        if b_mode == idx_entry.mode
+                            && idx_entry.mode == *t_mode
+                            && *t_mode != spine_core::FileMode::Symlink
+                        {
+                            let (_, b_bytes) = store.read_object(&b_oid)?;
+                            let (_, o_bytes) = store.read_object(&idx_entry.object_id)?;
+                            let (_, t_bytes) = store.read_object(t_oid)?;
+                            let is_text = !b_bytes.contains(&0)
+                                && !o_bytes.contains(&0)
+                                && !t_bytes.contains(&0);
+                            if is_text {
+                                if let (Ok(b_str), Ok(o_str), Ok(t_str)) = (
+                                    std::str::from_utf8(&b_bytes),
+                                    std::str::from_utf8(&o_bytes),
+                                    std::str::from_utf8(&t_bytes),
+                                ) {
+                                    if let spine_merge::TextMergeResult::Clean(merged) =
+                                        spine_merge::merge_3way_text(b_str, o_str, t_str)
+                                    {
+                                        merged_contents
+                                            .insert(rel_path.clone(), (*t_mode, merged.into_bytes()));
+                                        continue;
+                                    }
+                                }
                             }
                         }
                     }
@@ -394,12 +402,16 @@ pub fn stash_apply<P: AsRef<Path>, Q: AsRef<Path>, S: ObjectStore>(
         }
     }
 
+    let mut merged_entries: BTreeMap<String, (spine_core::FileMode, ObjectId)> = BTreeMap::new();
+
     for (rel_path, (mode, oid)) in to_write {
         let abs_path = root_path.join(&rel_path);
         if let Some(parent) = abs_path.parent() {
             fs::create_dir_all(parent)?;
         }
-        let (final_oid, content) = if let Some((_m, m_oid, m_bytes)) = merged_contents.remove(&rel_path) {
+        let (final_oid, content) = if let Some((_m, m_bytes)) = merged_contents.remove(&rel_path) {
+            let m_oid = store.write_object(ObjectType::Blob, &m_bytes)?;
+            merged_entries.insert(rel_path.clone(), (mode, m_oid));
             (m_oid, m_bytes)
         } else {
             let (_, bytes) = store.read_object(&oid)?;
@@ -447,6 +459,23 @@ pub fn stash_apply<P: AsRef<Path>, Q: AsRef<Path>, S: ObjectStore>(
         flatten_tree(store, &entry.index_tree, "", &mut index_files)?;
         index.clear();
         for (rel_path, (mode, oid)) in index_files {
+            if let Some((merged_mode, merged_oid)) = merged_entries.get(&rel_path) {
+                let abs_path = root_path.join(&rel_path);
+                if let Ok(meta) = fs::metadata(&abs_path) {
+                    let (_, size, mtime_secs, mtime_nanos) = crate::metadata_to_stat(&meta);
+                    index.add_or_update(IndexEntry {
+                        path: rel_path,
+                        mode: *merged_mode,
+                        file_size: size,
+                        mtime_secs,
+                        mtime_nanos,
+                        inode: 0,
+                        object_id: *merged_oid,
+                        stage_status: StageStatus::Staged,
+                    });
+                }
+                continue;
+            }
             let abs_path = root_path.join(&rel_path);
             if let Ok(meta) = fs::metadata(&abs_path) {
                 let (_, size, mtime_secs, mtime_nanos) = crate::metadata_to_stat(&meta);
