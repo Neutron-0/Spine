@@ -250,3 +250,37 @@ fn test_linked_worktree_cli_workflow() {
     assert!(ok, "merge feature-wt failed: {}", err);
     assert!(root.join("wt_file.txt").exists());
 }
+
+#[test]
+fn test_reset_deleted_and_dotdot_paths_from_subdir() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+
+    let (ok, _, _) = run_spine(root, &["init"]);
+    assert!(ok);
+    fs::create_dir_all(root.join("sub")).unwrap();
+    fs::write(root.join("gone.txt"), "hello\n").unwrap();
+    fs::write(root.join("sub/keep.txt"), "keep\n").unwrap();
+    let (ok, _, _) = run_spine(root, &["add", "."]);
+    assert!(ok);
+    let (ok, _, _) = run_spine(root, &["commit", "-m", "initial"]);
+    assert!(ok);
+
+    // Stage deletion of gone.txt
+    fs::remove_file(root.join("gone.txt")).unwrap();
+    let (ok, _, err) = run_spine(root, &["add", "gone.txt"]);
+    assert!(ok, "add deleted file failed: {}", err);
+
+    // Unstage deleted file from subdirectory using `../gone.txt`
+    let (ok, _, err) = run_spine(&root.join("sub"), &["reset", "../gone.txt"]);
+    assert!(ok, "reset ../gone.txt from subdir failed: {}", err);
+
+    // Status should now show gone.txt as unstaged deleted, not staged
+    let (ok, out, err) = run_spine(root, &["status", "--short"]);
+    assert!(ok, "status failed: {}", err);
+    assert!(
+        !out.contains("D  gone.txt"),
+        "gone.txt should be unstaged, got:\n{}",
+        out
+    );
+}

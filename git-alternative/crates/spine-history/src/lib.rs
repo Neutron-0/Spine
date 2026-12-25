@@ -363,7 +363,7 @@ pub fn find_bisect_midpoint<S: ObjectStore>(
     }
 
     // Kahn's topological sort + bitset DP over candidate indices for exact ancestor counts
-    let words = (cand_list.len() + 63) / 64;
+    let words = cand_list.len().div_ceil(64);
     let mut reach_bits: Vec<Vec<u64>> = vec![vec![0u64; words]; cand_list.len()];
     let mut queue = VecDeque::new();
     for (i, &deg) in in_degree.iter().enumerate() {
@@ -375,6 +375,7 @@ pub fn find_bisect_midpoint<S: ObjectStore>(
     while let Some(u) = queue.pop_front() {
         reach_bits[u][u / 64] |= 1u64 << (u % 64);
         for &v in &children_in_cand[u] {
+            #[allow(clippy::needless_range_loop)]
             for w in 0..words {
                 reach_bits[v][w] |= reach_bits[u][w];
             }
