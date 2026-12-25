@@ -4054,12 +4054,13 @@ pub async fn cli_main() -> Result<()> {
                 }
                 act
             } else if delete {
-                if args.len() != 1 {
-                    bail!("fatal: tag deletion (-d) requires exactly one tag name.");
+                if args.is_empty() {
+                    bail!("fatal: tag deletion (-d) requires at least one tag name.");
                 }
-                TagAction::Delete {
-                    name: args[0].clone(),
+                for tag_name in &args {
+                    ops_tag::cmd_tag_delete(&ctx.primary_spine_dir, tag_name)?;
                 }
+                return Ok(());
             } else if !args.is_empty() {
                 if args.len() > 2 {
                     bail!("fatal: too many arguments for tag creation: expected <name> [<rev>].");

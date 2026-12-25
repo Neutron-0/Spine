@@ -80,11 +80,28 @@
 - **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 13 — Delta-Based `stash_apply` & Deletion Restoration
-- **Commit:** `Spine` (local commit)
+- **Commit:** `Spine` (`1c714f8`)
 - Updated `stash_apply` (`crates/spine-worktree/src/stash.rs`) to compute the delta between `base_commit.root_tree` and `entry.worktree_tree`, so preflight dirty checks only inspect files touched by the stash, unrelated dirty files are preserved, and stashed file deletions are applied cleanly.
 - Added `test_stash_apply_delta_preserves_unrelated_dirty_and_applies_deletes` in `crates/spine-worktree/src/lib.rs`.
 - **Verified:** `cargo test --workspace` (exit 0, 0 warnings).
 
+### Iteration 14 — Git-Style `tag` CLI & Branch Ref Validation
+- **Commits:** `Spine` (`6b63bbc`), `spine-web` (`8df1366`)
+- Added `args_conflicts_with_subcommands` positional `<name> [rev]` creation and `-d`/`-a`/`-m` flags to `Commands::Tag` (`apps/spine-cli/src/lib.rs`) + `test_tag_git_style_flags_and_positionals` in `tests/branch_switch_test.rs`.
+- Added strict Git/Spine ref-name validation and `repo.updatedAt` update in `POST /api/v1/repos/[owner]/[name]/branches`.
+- **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 15 — Hunk-Aware Rollback Reverse Patching
+- **Commit:** `spine-web` (`34e4eaa`)
+- Rewrote `reversePatchLines` in `POST /api/v1/repos/[owner]/[name]/rollback` (`src/app/api/v1/repos/[owner]/[name]/rollback/route.ts`) to parse `@@ -a,b +c,d @@` hunk headers and preserve unchanged lines before/between/after hunks, guarded deleted-file restoration against `---` headers, and added `hasOwn` branch lookup.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 16 — Code Review Hardening (Iterations 13–15)
+- **Commits:** `Spine` (local commit), `spine-web` (local commit)
+- Hardened `stash_apply` (`crates/spine-worktree/src/stash.rs`) with structural orphan-stash detection (`second_commit.parents.first() == Some(base_cid)`), error propagation, and staged/diverged/unstaged-deletion preflight checks on touched paths; added multi-tag `tag -d` support (`apps/spine-cli/src/lib.rs`).
+- Fixed deleted-file rollback in `rollback/route.ts` to only collect `-` lines after `@@` (preserving `--`-prefixed lines), fixed `newCount === 0` hunk offset, and added component-level Git ref validation in `branches/route.ts`.
+- **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
-- **P1:** `stash apply`/`pop` delta-only & 3-way merge (instead of full-tree overwrite) + `spine-web` transactional DB (`better-sqlite3`/Postgres) & blob deduplication.
+- **P1:** `stash apply`/`pop` 3-way content merge on colliding files + `spine-web` transactional DB (`better-sqlite3`/Postgres) & blob deduplication.
