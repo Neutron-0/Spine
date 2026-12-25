@@ -61,10 +61,16 @@
 - **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 10 — Git-Style `branch` CLI, Ownership Transfer UI, & Dead Tab Cleanup
-- **Commits:** `Spine` (local commit), `spine-web` (local commit)
+- **Commits:** `Spine` (`39e74de`), `spine-web` (`66253c1`)
 - Added `args_conflicts_with_subcommands` positional `<name> [start_point]` creation and `-d`/`-D`/`-m` (1-arg and 2-arg) flags to `Commands::Branch` (`apps/spine-cli/src/lib.rs`) + `test_branch_git_style_flags_and_positionals` in `tests/branch_switch_test.rs`.
 - Added **Transfer ownership** row & confirmation modal in `repo-view.tsx` Settings Danger Zone wired to `PATCH /api/v1/repos/[owner]/[name]` (`transferTo`).
 - Removed unreachable `"projects"` and `"packages"` placeholder tabs from `repo-grid.tsx` and `user/[username]/page.tsx`.
+- **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 11 — Atomic File Rename/Move UI & Linked-Worktree `remote`/`pull`
+- **Commits:** `Spine` (local commit), `spine-web` (local commit)
+- Added `renameOrMoveFileWithResultAsync` (`repo-store.ts`), editable `Path:` field in `CodeViewer` (`code-viewer.tsx`), and atomic batch rename/move handling in `repo-view.tsx` via `POST /api/v1/repos/[owner]/[name]/commits`.
+- Switched `Commands::Remote` and `Commands::Pull` in `apps/spine-cli/src/lib.rs` to `get_repo_context()` so linked worktrees resolve `primary_spine_dir` for config/refs.
 - **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)

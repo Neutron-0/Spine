@@ -1874,12 +1874,18 @@ pub async fn cli_main() -> Result<()> {
             let spine_dir = ctx.primary_spine_dir;
             let mut journal = Journal::new(spine_dir.join("journal"))?;
 
+            let is_delete = delete || delete_force;
+            let op_count = (is_delete as u8) + (rename as u8) + ((all || remotes) as u8);
+            if op_count > 1 || ((all || remotes) && (!args.is_empty() || action.is_some())) {
+                bail!("fatal: Conflicting branch flags specified.");
+            }
+
             let action = if let Some(act) = action {
-                if delete || delete_force || rename || !args.is_empty() {
+                if is_delete || rename || !args.is_empty() {
                     bail!("fatal: Cannot combine branch subcommand with -d/-D/-m or positional arguments.");
                 }
                 act
-            } else if delete || delete_force {
+            } else if is_delete {
                 if args.len() != 1 {
                     bail!("fatal: branch deletion requires exactly one branch name.");
                 }
@@ -1951,7 +1957,9 @@ pub async fn cli_main() -> Result<()> {
                     }
 
                     let target_cid = match from {
-                        Some(ref rev) => resolve_commit_ref(&spine_dir, &store, rev)?,
+                        Some(ref rev) => {
+                            resolve_commit_ref_advanced(&ctx.spine_dir, &spine_dir, &store, rev)?
+                        }
                         None => state.head_commit_id.ok_or_else(|| {
                             anyhow::anyhow!("fatal: Not a valid object name: 'HEAD'.")
                         })?,
@@ -2033,12 +2041,12 @@ pub async fn cli_main() -> Result<()> {
 
                     if Some(&old_name) == state.head_ref_name.as_ref() {
                         fs::write(
-                            spine_dir.join("HEAD"),
+                            ctx.spine_dir.join("HEAD"),
                             format!("ref: refs/heads/{}\n", new_name),
                         )?;
                     }
 
-                    let new_state = resolve_head(&spine_dir)?;
+                    let new_state = resolve_head(&ctx.spine_dir)?;
                     let after_snap = capture_snapshot(&spine_dir, &new_state, &store)?;
                     journal.commit_transaction(&tx.id, after_snap)?;
                 }
@@ -3917,6 +3925,7 @@ pub async fn cli_main() -> Result<()> {
                 };
                 ops_forge::cmd_forge_pull(
                     &worktree_root,
+                    &head_spine_dir,
                     &spine_dir,
                     &r.url,
                     &target_branch,
@@ -3978,8 +3987,8 @@ pub async fn cli_main() -> Result<()> {
                 fs::write(&local_ref_file, format!("{}\n", remote_oid.to_hex()))?;
 
                 let commit_record = get_commit(&store, &remote_oid)?;
-                let mut index =
-                    Index::load_from_file(spine_dir.join("index")).unwrap_or_else(|_| Index::new());
+                let mut index = Index::load_from_file(head_spine_dir.join("index"))
+                    .unwrap_or_else(|_| Index::new());
 
                 execute_switch(
                     &worktree_root,
@@ -3988,7 +3997,7 @@ pub async fn cli_main() -> Result<()> {
                     Some(&get_commit(&store, &local_oid)?.root_tree),
                     &commit_record.root_tree,
                 )?;
-                index.save_to_file(spine_dir.join("index"))?;
+                index.save_to_file(head_spine_dir.join("index"))?;
 
                 println!(
                     "Updating {}..{}",

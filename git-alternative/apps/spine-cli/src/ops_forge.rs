@@ -714,14 +714,14 @@ pub async fn cmd_forge_push(
         std::collections::HashMap::new();
     match http_request("GET", &files_list_url, None, Some(&creds.token)).await {
         Ok((200, list_body)) => {
-            if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&list_body) {
-                if let Some(obj) = parsed["hashes"].as_object() {
-                    for (k, v) in obj {
-                        if let Some(h) = v.as_str() {
-                            remote_hashes
-                                .insert(k.trim_start_matches('/').to_string(), h.to_string());
-                        }
-                    }
+            let parsed = serde_json::from_str::<serde_json::Value>(&list_body)
+                .context("Invalid JSON in remote file manifest response")?;
+            let obj = parsed["hashes"]
+                .as_object()
+                .ok_or_else(|| anyhow::anyhow!("Remote file manifest missing 'hashes' object"))?;
+            for (k, v) in obj {
+                if let Some(h) = v.as_str() {
+                    remote_hashes.insert(k.trim_start_matches('/').to_string(), h.to_string());
                 }
             }
         }
@@ -859,17 +859,18 @@ pub async fn cmd_forge_push(
 
 pub async fn cmd_forge_pull(
     worktree_root: &Path,
-    spine_dir: &Path,
+    head_spine_dir: &Path,
+    primary_spine_dir: &Path,
     remote_url: &str,
     branch: &str,
     hash_algo: HashAlgorithm,
     force: bool,
 ) -> Result<()> {
-    if !force && spine_dir.join("index").exists() {
-        let index = Index::load_from_file(spine_dir.join("index"))?;
-        let store = CompositeObjectStore::new(spine_dir, hash_algo, 3)?;
+    if !force && head_spine_dir.join("index").exists() {
+        let index = Index::load_from_file(head_spine_dir.join("index"))?;
+        let store = CompositeObjectStore::new(primary_spine_dir, hash_algo, 3)?;
         let ignore = IgnoreRules::load_from_dir(worktree_root);
-        let state = crate::resolve_head(spine_dir)?;
+        let state = crate::resolve_head(head_spine_dir)?;
         let head_tree_id = match state.head_commit_id {
             Some(cid) => Some(spine_history::get_commit(&store, &cid)?.root_tree),
             None => None,
@@ -945,7 +946,7 @@ pub async fn cmd_forge_pull(
     }
 
     // Remove tracked files that were deleted on the remote
-    let index_path = spine_dir.join("index");
+    let index_path = head_spine_dir.join("index");
     if index_path.exists() {
         let mut index = Index::load_from_file(&index_path)?;
         let to_remove: Vec<String> = index
