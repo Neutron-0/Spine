@@ -97,10 +97,21 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 16 — Code Review Hardening (Iterations 13–15)
-- **Commits:** `Spine` (local commit), `spine-web` (local commit)
+- **Commits:** `Spine` (`88632e3`), `spine-web` (`386f2ac`)
 - Hardened `stash_apply` (`crates/spine-worktree/src/stash.rs`) with structural orphan-stash detection (`second_commit.parents.first() == Some(base_cid)`), error propagation, and staged/diverged/unstaged-deletion preflight checks on touched paths; added multi-tag `tag -d` support (`apps/spine-cli/src/lib.rs`).
 - Fixed deleted-file rollback in `rollback/route.ts` to only collect `-` lines after `@@` (preserving `--`-prefixed lines), fixed `newCount === 0` hunk offset, and added component-level Git ref validation in `branches/route.ts`.
 - **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 17 — Linked-Worktree `Merge` & `actions` Route Hardening
+- **Commits:** `Spine` (`07c22bd`), `spine-web` (`a1c7f14`)
+- Updated `Commands::Merge` (`apps/spine-cli/src/lib.rs`) to use `get_repo_context()`, separating per-worktree `head_spine_dir` (`HEAD`, `index`, `MergeState`) from `primary_spine_dir` (`spine.toml`, `objects/`, `refs/`, `journal/`) and using `resolve_commit_ref_advanced`.
+- Added `hasOwn` branch lookup and `workflowName` 120-char cap in `POST /api/v1/repos/[owner]/[name]/actions`.
+- **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 18 — Linked-Worktree `Config`, `Add`, `Status`, `Commit`, & `Diff`
+- **Commit:** `Spine` (local commit)
+- Switched `Commands::Config`, `Commands::Add`, `Commands::Status`, `Commands::Commit`, and `Commands::Diff` in `apps/spine-cli/src/lib.rs` from `find_repo_root()` to `get_repo_context()`, resolving per-worktree `HEAD`/`index`/`MergeState` via `ctx.spine_dir` and shared repo state via `ctx.primary_spine_dir`.
+- **Verified:** `cargo test --workspace` (exit 0, 0 warnings).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).

@@ -1393,7 +1393,8 @@ pub async fn cli_main() -> Result<()> {
         }
 
         Commands::Config { action } => {
-            let (_, spine_dir) = find_repo_root()?;
+            let ctx = get_repo_context()?;
+            let spine_dir = ctx.primary_spine_dir;
             let config_path = spine_dir.join("spine.toml");
             let mut config = SpineConfig::load_from_file(&config_path)?;
 
@@ -1416,10 +1417,12 @@ pub async fn cli_main() -> Result<()> {
         }
 
         Commands::Add { paths } => {
-            let (worktree_root, spine_dir) = find_repo_root()?;
+            let ctx = get_repo_context()?;
+            let worktree_root = ctx.worktree_root;
+            let spine_dir = ctx.primary_spine_dir;
             let config = load_repo_config(&spine_dir)?;
             let store = open_store(&spine_dir, &config)?;
-            let index_path = spine_dir.join("index");
+            let index_path = ctx.spine_dir.join("index");
             let mut index = Index::load_from_file(&index_path)?;
             let ignore = IgnoreRules::load_from_dir(&worktree_root);
 
@@ -1504,13 +1507,15 @@ pub async fn cli_main() -> Result<()> {
         }
 
         Commands::Status { short } => {
-            let (worktree_root, spine_dir) = find_repo_root()?;
+            let ctx = get_repo_context()?;
+            let worktree_root = ctx.worktree_root;
+            let spine_dir = ctx.primary_spine_dir;
             let config = load_repo_config(&spine_dir)?;
             let store = open_store(&spine_dir, &config)?;
-            let index_path = spine_dir.join("index");
+            let index_path = ctx.spine_dir.join("index");
             let index = Index::load_from_file(&index_path)?;
             let ignore = IgnoreRules::load_from_dir(&worktree_root);
-            let state = resolve_head(&spine_dir)?;
+            let state = resolve_head(&ctx.spine_dir)?;
 
             if short {
                 let mut head_tree_id = None;
@@ -1634,12 +1639,14 @@ pub async fn cli_main() -> Result<()> {
             message,
             allow_empty,
         } => {
-            let (_worktree_root, spine_dir) = find_repo_root()?;
+            let ctx = get_repo_context()?;
+            let head_spine_dir = ctx.spine_dir;
+            let spine_dir = ctx.primary_spine_dir;
             let config = load_repo_config(&spine_dir)?;
             let store = open_store(&spine_dir, &config)?;
-            let index_path = spine_dir.join("index");
+            let index_path = head_spine_dir.join("index");
             let index = Index::load_from_file(&index_path)?;
-            let state = resolve_head(&spine_dir)?;
+            let state = resolve_head(&head_spine_dir)?;
 
             if index.is_empty() && !allow_empty {
                 bail!("nothing to commit (create/copy files and use \"spine add\" to track)");
@@ -1670,7 +1677,7 @@ pub async fn cli_main() -> Result<()> {
             if let Some(parent_cid) = state.head_commit_id {
                 let parent_commit = get_commit(&store, &parent_cid)?;
                 // Only skip if not completing a merge
-                let merge_state_opt = MergeState::load_from_dir(&spine_dir)?;
+                let merge_state_opt = MergeState::load_from_dir(&head_spine_dir)?;
                 if !allow_empty
                     && merge_state_opt.is_none()
                     && parent_commit.root_tree == root_tree_id
@@ -1682,7 +1689,7 @@ pub async fn cli_main() -> Result<()> {
             }
 
             // Check if completing a merge
-            let pending_merge = MergeState::load_from_dir(&spine_dir)?;
+            let pending_merge = MergeState::load_from_dir(&head_spine_dir)?;
             if let Some(ref ms) = pending_merge {
                 if !ms.is_fully_resolved() {
                     let unresolved = ms.unresolved_conflicts();
@@ -1740,17 +1747,17 @@ pub async fn cli_main() -> Result<()> {
                 };
                 println!("[{} {}{}] {}", branch, desc, short_id, commit.message);
             } else {
-                fs::write(spine_dir.join("HEAD"), format!("{}\n", commit_id.to_hex()))?;
+                fs::write(head_spine_dir.join("HEAD"), format!("{}\n", commit_id.to_hex()))?;
                 let short_id = &commit_id.to_hex()[..7];
                 println!("[detached HEAD {}] {}", short_id, commit.message);
             }
 
             // Clear merge state if it was a merge
             if pending_merge.is_some() {
-                MergeState::clear(&spine_dir)?;
+                MergeState::clear(&head_spine_dir)?;
             }
 
-            let new_state = resolve_head(&spine_dir)?;
+            let new_state = resolve_head(&head_spine_dir)?;
             let after_snapshot = capture_snapshot(&spine_dir, &new_state, &store)?;
             journal.commit_transaction(&tx.id, after_snapshot)?;
         }
@@ -2229,18 +2236,21 @@ pub async fn cli_main() -> Result<()> {
             rev_a,
             rev_b,
         } => {
-            let (worktree_root, spine_dir) = find_repo_root()?;
+            let ctx = get_repo_context()?;
+            let worktree_root = ctx.worktree_root;
+            let head_spine_dir = ctx.spine_dir;
+            let spine_dir = ctx.primary_spine_dir;
             let config = load_repo_config(&spine_dir)?;
             let store = open_store(&spine_dir, &config)?;
-            let index_path = spine_dir.join("index");
+            let index_path = head_spine_dir.join("index");
             let index = Index::load_from_file(&index_path)?;
             let ignore = IgnoreRules::load_from_dir(&worktree_root);
-            let state = resolve_head(&spine_dir)?;
+            let state = resolve_head(&head_spine_dir)?;
 
             if let (Some(a), Some(b)) = (&rev_a, &rev_b) {
                 // Two revisions comparison
-                let cid_a = resolve_commit_ref(&spine_dir, &store, a)?;
-                let cid_b = resolve_commit_ref(&spine_dir, &store, b)?;
+                let cid_a = resolve_commit_ref_advanced(&head_spine_dir, &spine_dir, &store, a)?;
+                let cid_b = resolve_commit_ref_advanced(&head_spine_dir, &spine_dir, &store, b)?;
                 let c_a = get_commit(&store, &cid_a)?;
                 let c_b = get_commit(&store, &cid_b)?;
 
@@ -2282,7 +2292,7 @@ pub async fn cli_main() -> Result<()> {
                 }
             } else if let Some(a) = &rev_a {
                 // Single revision vs staged index or working tree
-                let cid_a = resolve_commit_ref(&spine_dir, &store, a)?;
+                let cid_a = resolve_commit_ref_advanced(&head_spine_dir, &spine_dir, &store, a)?;
                 let c_a = get_commit(&store, &cid_a)?;
                 let mut files_a = BTreeMap::new();
                 flatten_tree(&store, &c_a.root_tree, "", &mut files_a)?;
