@@ -60,6 +60,13 @@
 - Fixed `commit --allow-empty` on non-unborn `HEAD`, deduplicated `sha2` dev-dependency, added `TempDirGuard` in `blame.rs`, guarded `path.is_file()` in `collect_rel_ref_names`, bailed on non-404/non-200 manifest fetch in `cmd_forge_push`, reset stale issue/PR edit state on navigation, locked merged PR edits, handled empty-branch `?hashes=1`, and made `notif.href` updates case-insensitive + cleaned transferred owner from `collaborators`.
 - **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
 
+### Iteration 10 — Git-Style `branch` CLI, Ownership Transfer UI, & Dead Tab Cleanup
+- **Commits:** `Spine` (local commit), `spine-web` (local commit)
+- Added `args_conflicts_with_subcommands` positional `<name> [start_point]` creation and `-d`/`-D`/`-m` (1-arg and 2-arg) flags to `Commands::Branch` (`apps/spine-cli/src/lib.rs`) + `test_branch_git_style_flags_and_positionals` in `tests/branch_switch_test.rs`.
+- Added **Transfer ownership** row & confirmation modal in `repo-view.tsx` Settings Danger Zone wired to `PATCH /api/v1/repos/[owner]/[name]` (`transferTo`).
+- Removed unreachable `"projects"` and `"packages"` placeholder tabs from `repo-grid.tsx` and `user/[username]/page.tsx`.
+- **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
 - **P1:** `nerve branch <name>` / `-d` / `-a` / `-m` flags and `stash apply`/`pop` 3-way merge.

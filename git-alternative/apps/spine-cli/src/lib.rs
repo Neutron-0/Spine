@@ -3433,7 +3433,8 @@ pub async fn cli_main() -> Result<()> {
         }
 
         Commands::Remote { action } => {
-            let (_worktree_root, spine_dir) = find_repo_root()?;
+            let ctx = get_repo_context()?;
+            let spine_dir = ctx.primary_spine_dir;
             let config_path = spine_dir.join("spine.toml");
             let mut config = SpineConfig::load_from_file(&config_path)?;
 
@@ -3883,14 +3884,17 @@ pub async fn cli_main() -> Result<()> {
         }
 
         Commands::Pull { remote, branch, force } => {
-            let (worktree_root, spine_dir) = find_repo_root()?;
+            let ctx = get_repo_context()?;
+            let worktree_root = ctx.worktree_root;
+            let spine_dir = ctx.primary_spine_dir;
+            let head_spine_dir = ctx.spine_dir;
             let config_path = spine_dir.join("spine.toml");
             let config = SpineConfig::load_from_file(&config_path)?;
 
             let target_branch = match branch {
                 Some(b) => b,
                 None => {
-                    let head_content = fs::read_to_string(spine_dir.join("HEAD"))?;
+                    let head_content = fs::read_to_string(head_spine_dir.join("HEAD"))?;
                     if let Some(rest) = head_content.strip_prefix("ref: refs/heads/") {
                         rest.trim().to_string()
                     } else {
