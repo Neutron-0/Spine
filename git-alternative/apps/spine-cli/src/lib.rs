@@ -83,6 +83,11 @@ enum Commands {
         /// Maximum number of commits to list
         #[arg(short = 'l', short_alias = 'n', long)]
         limit: Option<usize>,
+        /// Condense each commit to a single line
+        #[arg(long)]
+        oneline: bool,
+        /// Starting revision (defaults to HEAD)
+        rev: Option<String>,
     },
     /// Show details of a commit or object
     Show {
@@ -774,6 +779,22 @@ pub fn get_repo_context() -> Result<RepoContext> {
     })
 }
 
+pub fn collect_ref_oids_recursive(dir: &Path, out: &mut Vec<ObjectId>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_ref_oids_recursive(&path, out);
+        } else if let Ok(c) = fs::read_to_string(&path) {
+            if let Ok(oid) = ObjectId::from_hex(c.trim()) {
+                out.push(oid);
+            }
+        }
+    }
+}
+
 pub fn find_repo_root() -> Result<(PathBuf, PathBuf)> {
     let ctx = get_repo_context()?;
     Ok((ctx.worktree_root, ctx.spine_dir))
@@ -1358,6 +1379,13 @@ pub async fn cli_main() -> Result<()> {
                 let rel_for_stage = abs_p
                     .strip_prefix(&worktree_root)
                     .map(|r| r.to_path_buf())
+                    .or_else(|_| {
+                        let cw = fs::canonicalize(&worktree_root)?;
+                        let ca = fs::canonicalize(&abs_p)?;
+                        ca.strip_prefix(&cw)
+                            .map(|r| r.to_path_buf())
+                            .map_err(std::io::Error::other)
+                    })
                     .unwrap_or_else(|_| p.clone());
                 let rel_norm = rel_for_stage.to_string_lossy().replace('\\', "/");
                 normalized_targets.push(rel_norm.clone());
@@ -1665,26 +1693,34 @@ pub async fn cli_main() -> Result<()> {
             journal.commit_transaction(&tx.id, after_snapshot)?;
         }
 
-        Commands::Log { limit } => {
-            let (_, spine_dir) = find_repo_root()?;
-            let config = load_repo_config(&spine_dir)?;
-            let store = open_store(&spine_dir, &config)?;
-            let state = resolve_head(&spine_dir)?;
+        Commands::Log {
+            limit,
+            oneline,
+            rev,
+        } => {
+            let ctx = get_repo_context()?;
+            let config = load_repo_config(&ctx.primary_spine_dir)?;
+            let store = open_store(&ctx.primary_spine_dir, &config)?;
+            let state = resolve_head(&ctx.spine_dir)?;
 
-            let head_cid = match state.head_commit_id {
-                Some(cid) => cid,
-                None => {
-                    println!(
-                        "No commits yet on branch {}",
-                        state.head_ref_name.unwrap_or_else(|| "HEAD".into())
-                    );
-                    return Ok(());
+            let head_cid = if let Some(ref r) = rev {
+                resolve_commit_ref_advanced(&ctx.spine_dir, &ctx.primary_spine_dir, &store, r)?
+            } else {
+                match state.head_commit_id {
+                    Some(cid) => cid,
+                    None => {
+                        println!(
+                            "No commits yet on branch {}",
+                            state.head_ref_name.unwrap_or_else(|| "HEAD".into())
+                        );
+                        return Ok(());
+                    }
                 }
             };
 
             let records = walk_history(&store, &head_cid, limit)?;
             for (idx, record) in records.iter().enumerate() {
-                let ref_indicator = if idx == 0 {
+                let ref_indicator = if idx == 0 && rev.is_none() {
                     if let Some(ref b) = state.head_ref_name {
                         format!(" (HEAD -> {})", b)
                     } else {
@@ -1693,6 +1729,17 @@ pub async fn cli_main() -> Result<()> {
                 } else {
                     String::new()
                 };
+
+                if oneline {
+                    let first_line = record.commit.message.lines().next().unwrap_or("");
+                    println!(
+                        "{}{} {}",
+                        &record.id.to_hex()[..7],
+                        ref_indicator,
+                        first_line
+                    );
+                    continue;
+                }
 
                 println!("commit {}{}", record.id, ref_indicator);
                 if record.commit.is_merge() {
@@ -1719,11 +1766,16 @@ pub async fn cli_main() -> Result<()> {
         }
 
         Commands::Show { object } => {
-            let (_, spine_dir) = find_repo_root()?;
-            let config = load_repo_config(&spine_dir)?;
-            let store = open_store(&spine_dir, &config)?;
+            let ctx = get_repo_context()?;
+            let config = load_repo_config(&ctx.primary_spine_dir)?;
+            let store = open_store(&ctx.primary_spine_dir, &config)?;
 
-            let target_cid = resolve_commit_ref(&spine_dir, &store, &object)?;
+            let target_cid = resolve_commit_ref_advanced(
+                &ctx.spine_dir,
+                &ctx.primary_spine_dir,
+                &store,
+                &object,
+            )?;
             let commit = get_commit(&store, &target_cid)?;
             println!("commit {}", target_cid);
             if commit.is_merge() {
@@ -1758,10 +1810,11 @@ pub async fn cli_main() -> Result<()> {
         }
 
         Commands::Branch { action } => {
-            let (_, spine_dir) = find_repo_root()?;
-            let config = load_repo_config(&spine_dir)?;
-            let store = open_store(&spine_dir, &config)?;
-            let state = resolve_head(&spine_dir)?;
+            let ctx = get_repo_context()?;
+            let config = load_repo_config(&ctx.primary_spine_dir)?;
+            let store = open_store(&ctx.primary_spine_dir, &config)?;
+            let state = resolve_head(&ctx.spine_dir)?;
+            let spine_dir = ctx.primary_spine_dir;
             let mut journal = Journal::new(spine_dir.join("journal"))?;
 
             let action = action.unwrap_or(BranchAction::List);
@@ -1999,24 +2052,27 @@ pub async fn cli_main() -> Result<()> {
                 } else {
                     for ch in &changes {
                         let path = ch.path();
-                        let (old_content, new_content) = match ch {
+                        let (old_bytes, new_bytes) = match ch {
                             spine_diff::TreeChange::Added { object_id, .. } => {
                                 let (_, b) = store.read_object(object_id)?;
-                                (String::new(), String::from_utf8_lossy(&b).to_string())
+                                (Vec::new(), b)
                             }
                             spine_diff::TreeChange::Deleted { object_id, .. } => {
                                 let (_, b) = store.read_object(object_id)?;
-                                (String::from_utf8_lossy(&b).to_string(), String::new())
+                                (b, Vec::new())
                             }
                             spine_diff::TreeChange::Modified { old_id, new_id, .. } => {
                                 let (_, b1) = store.read_object(old_id)?;
                                 let (_, b2) = store.read_object(new_id)?;
-                                (
-                                    String::from_utf8_lossy(&b1).to_string(),
-                                    String::from_utf8_lossy(&b2).to_string(),
-                                )
+                                (b1, b2)
                             }
                         };
+                        if spine_diff::is_binary(&old_bytes) || spine_diff::is_binary(&new_bytes) {
+                            println!("Binary files a/{} and b/{} differ", path, path);
+                            continue;
+                        }
+                        let old_content = String::from_utf8_lossy(&old_bytes);
+                        let new_content = String::from_utf8_lossy(&new_bytes);
                         print!("{}", format_unified_diff(path, &old_content, &new_content));
                     }
                 }
@@ -2177,6 +2233,7 @@ pub async fn cli_main() -> Result<()> {
             } else {
                 // Unstaged changes (Disk vs Index)
                 let rep = compute_status(&worktree_root, &index, &store, None, &ignore)?;
+                let mut summary = spine_diff::DiffSummary::default();
 
                 for path in &rep.unstaged_modified {
                     let disk_path = worktree_root.join(path);
@@ -2186,13 +2243,35 @@ pub async fn cli_main() -> Result<()> {
                     };
                     let (_, blob_content) = store.read_object(&idx_entry.object_id)?;
                     if spine_diff::is_binary(&disk_bytes) || spine_diff::is_binary(&blob_content) {
-                        println!("Binary files a/{} and b/{} differ", path, path);
+                        if stat {
+                            summary.files_changed += 1;
+                            summary.file_stats.push((path.clone(), 0, 0, true));
+                        } else {
+                            println!("Binary files a/{} and b/{} differ", path, path);
+                        }
                         continue;
                     }
                     let disk_content = String::from_utf8_lossy(&disk_bytes);
                     let idx_str = String::from_utf8_lossy(&blob_content);
 
-                    print!("{}", format_unified_diff(path, &idx_str, &disk_content));
+                    if stat {
+                        let ops = compute_line_diff(&idx_str, &disk_content);
+                        let mut adds = 0usize;
+                        let mut dels = 0usize;
+                        for op in ops {
+                            match op {
+                                spine_diff::DiffOp::Addition(_) => adds += 1,
+                                spine_diff::DiffOp::Deletion(_) => dels += 1,
+                                spine_diff::DiffOp::Context(_) => {}
+                            }
+                        }
+                        summary.files_changed += 1;
+                        summary.insertions += adds;
+                        summary.deletions += dels;
+                        summary.file_stats.push((path.clone(), adds, dels, false));
+                    } else {
+                        print!("{}", format_unified_diff(path, &idx_str, &disk_content));
+                    }
                 }
 
                 for path in &rep.unstaged_deleted {
@@ -2201,11 +2280,27 @@ pub async fn cli_main() -> Result<()> {
                     };
                     let (_, blob_content) = store.read_object(&idx_entry.object_id)?;
                     if spine_diff::is_binary(&blob_content) {
-                        println!("Binary files a/{} and /dev/null differ", path);
+                        if stat {
+                            summary.files_changed += 1;
+                            summary.file_stats.push((path.clone(), 0, 0, true));
+                        } else {
+                            println!("Binary files a/{} and /dev/null differ", path);
+                        }
                         continue;
                     }
                     let idx_str = String::from_utf8_lossy(&blob_content);
-                    print!("{}", format_unified_diff(path, &idx_str, ""));
+                    if stat {
+                        let dels = idx_str.lines().count();
+                        summary.files_changed += 1;
+                        summary.deletions += dels;
+                        summary.file_stats.push((path.clone(), 0, dels, false));
+                    } else {
+                        print!("{}", format_unified_diff(path, &idx_str, ""));
+                    }
+                }
+
+                if stat {
+                    print!("{}", format_diff_stat(&summary));
                 }
             }
         }
@@ -2846,7 +2941,7 @@ pub async fn cli_main() -> Result<()> {
                     if !spk_path.exists() {
                         bail!("Packfile not found: {}", spk_path.display());
                     }
-                    let mut reader = PackReader::open(&spk_path)?;
+                    let reader = PackReader::open(&spk_path)?;
                     let idx_reader = PackIndexReader::open(&spidx_path)?;
                     let mut blobs = 0;
                     let mut trees = 0;
@@ -2962,37 +3057,13 @@ pub async fn cli_main() -> Result<()> {
                 }
             }
 
-            // 2. All tags (annotated and lightweight)
+            // 2. All tags (annotated and lightweight, including slash-named)
             let tags_dir = ctx.primary_spine_dir.join("refs").join("tags");
-            if tags_dir.exists() {
-                for entry in fs::read_dir(tags_dir)?.flatten() {
-                    if let Ok(c) = fs::read_to_string(entry.path()) {
-                        if let Ok(oid) = ObjectId::from_hex(c.trim()) {
-                            roots.push(oid);
-                        }
-                    }
-                }
-            }
+            collect_ref_oids_recursive(&tags_dir, &mut roots);
 
-            // 3. Remote tracking refs
+            // 3. Remote tracking refs (including slash-named branches)
             let remotes_dir = ctx.primary_spine_dir.join("refs").join("remotes");
-            if remotes_dir.exists() {
-                for entry in fs::read_dir(remotes_dir)?.flatten() {
-                    if entry.path().is_dir() {
-                        for sub in fs::read_dir(entry.path())?.flatten() {
-                            if let Ok(c) = fs::read_to_string(sub.path()) {
-                                if let Ok(oid) = ObjectId::from_hex(c.trim()) {
-                                    roots.push(oid);
-                                }
-                            }
-                        }
-                    } else if let Ok(c) = fs::read_to_string(entry.path()) {
-                        if let Ok(oid) = ObjectId::from_hex(c.trim()) {
-                            roots.push(oid);
-                        }
-                    }
-                }
-            }
+            collect_ref_oids_recursive(&remotes_dir, &mut roots);
 
             // 4. Primary HEAD and current worktree HEAD
             for s_dir in &[&ctx.primary_spine_dir, &ctx.spine_dir] {
@@ -3394,15 +3465,7 @@ pub async fn cli_main() -> Result<()> {
 
                 let mut have = Vec::new();
                 let heads_dir = spine_dir.join("refs").join("heads");
-                if heads_dir.exists() {
-                    for entry in fs::read_dir(&heads_dir)?.flatten() {
-                        if let Ok(c) = fs::read_to_string(entry.path()) {
-                            if let Ok(oid) = ObjectId::from_hex(c.trim()) {
-                                have.push(oid);
-                            }
-                        }
-                    }
-                }
+                collect_ref_oids_recursive(&heads_dir, &mut have);
 
                 let mut want = Vec::new();
                 let mut updates = Vec::new();

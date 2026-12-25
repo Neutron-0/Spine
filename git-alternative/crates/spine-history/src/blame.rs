@@ -10,6 +10,8 @@ use thiserror::Error;
 pub enum BlameError {
     #[error("File not found in revision: {0}")]
     FileNotFound(String),
+    #[error("Cannot run blame on binary file: {0}")]
+    BinaryFile(String),
     #[error("History error: {0}")]
     History(#[from] HistoryError),
     #[error("Object store error: {0}")]
@@ -84,6 +86,9 @@ pub fn compute_blame<S: ObjectStore>(
         .ok_or_else(|| BlameError::FileNotFound(path.to_string()))?;
 
     let (_, start_blob_bytes) = store.read_object(&start_blob_id)?;
+    if start_blob_bytes.iter().take(8000).any(|&b| b == 0) {
+        return Err(BlameError::BinaryFile(path.to_string()));
+    }
     let file_text = String::from_utf8_lossy(&start_blob_bytes).to_string();
     let lines: Vec<String> = file_text.lines().map(String::from).collect();
 

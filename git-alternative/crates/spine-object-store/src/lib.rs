@@ -404,7 +404,7 @@ mod tests {
         assert_ne!(idx_hash, [0u8; 28]);
 
         // Open reader and verify integrity
-        let mut reader = PackReader::open(&spk_path).unwrap();
+        let reader = PackReader::open(&spk_path).unwrap();
         assert_eq!(reader.object_count(), count);
         assert_eq!(reader.verify_integrity().unwrap(), count);
 

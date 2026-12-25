@@ -19,6 +19,15 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+fn strip_worktree_prefix(abs_path: &Path, worktree_root: &Path) -> Option<PathBuf> {
+    if let Ok(rel) = abs_path.strip_prefix(worktree_root) {
+        return Some(rel.to_path_buf());
+    }
+    let canon_root = std::fs::canonicalize(worktree_root).ok()?;
+    let canon_abs = std::fs::canonicalize(abs_path).ok()?;
+    canon_abs.strip_prefix(&canon_root).ok().map(|p| p.to_path_buf())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn cmd_reset(
     worktree_root: &Path,
@@ -52,11 +61,11 @@ pub fn cmd_reset(
                 cwd.join(path_arg)
             };
 
-            let rel = match abs_path.strip_prefix(worktree_root) {
-                Ok(r) => r,
-                Err(_) => bail!("fatal: path '{}' outside repository", path_arg.display()),
+            let rel = match strip_worktree_prefix(&abs_path, worktree_root) {
+                Some(r) => r,
+                None => bail!("fatal: path '{}' outside repository", path_arg.display()),
             };
-            let norm = normalize_rel_path(rel)?;
+            let norm = normalize_rel_path(&rel)?;
 
             if norm.is_empty() || norm == "." {
                 // Reset entire index to target commit
@@ -266,11 +275,11 @@ pub fn cmd_restore(
             cwd.join(target)
         };
 
-        let rel = match abs_target.strip_prefix(worktree_root) {
-            Ok(r) => r,
-            Err(_) => bail!("fatal: path '{}' outside repository", target.display()),
+        let rel = match strip_worktree_prefix(&abs_target, worktree_root) {
+            Some(r) => r,
+            None => bail!("fatal: path '{}' outside repository", target.display()),
         };
-        let norm = normalize_rel_path(rel)?;
+        let norm = normalize_rel_path(&rel)?;
 
         // Find candidate files (handle "." -> norm == "" by matching all paths)
         let candidate_paths: Vec<String> = if let Some(ref sfiles) = source_files {
