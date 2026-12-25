@@ -919,11 +919,12 @@ pub fn cmd_rebase(
 
         let _ = MergeState::clear(spine_dir);
         if let Ok(onto_commit) = get_commit(store, &state.onto) {
+            let cur_tree = write_index_to_tree(index, store).ok();
             let _ = crate::execute_switch(
                 worktree_root,
                 index,
                 store,
-                None,
+                cur_tree.as_ref(),
                 &onto_commit.root_tree,
             );
             let _ = index.save_to_file(spine_dir.join("index"));

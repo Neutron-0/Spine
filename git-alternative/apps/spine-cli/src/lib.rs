@@ -103,11 +103,16 @@ enum Commands {
     /// Switch branches or restore working tree
     #[command(alias = "checkout")]
     Switch {
-        /// Branch name to switch to
+        /// Branch name or revision to switch to
         branch: String,
         /// Create a new branch and switch to it
         #[arg(short, long)]
         create: bool,
+        /// Starting point commit/branch when creating a new branch
+        start_point: Option<String>,
+        /// Switch to a commit for inspection and discardable experiments (detached HEAD)
+        #[arg(short, long)]
+        detach: bool,
     },
     /// Show changes between commits, commit and working tree, etc
     Diff {
@@ -1933,29 +1938,100 @@ pub async fn cli_main() -> Result<()> {
             }
         }
 
-        Commands::Switch { branch, create } => {
-            let (worktree_root, spine_dir) = find_repo_root()?;
-            let config = load_repo_config(&spine_dir)?;
-            let store = open_store(&spine_dir, &config)?;
+        Commands::Switch {
+            branch,
+            create,
+            start_point,
+            detach,
+        } => {
+            let ctx = get_repo_context()?;
+            let worktree_root = ctx.worktree_root;
+            let spine_dir = ctx.spine_dir;
+            let primary_spine_dir = ctx.primary_spine_dir;
+            let config = load_repo_config(&primary_spine_dir)?;
+            let store = open_store(&primary_spine_dir, &config)?;
             let index_path = spine_dir.join("index");
             let mut index = Index::load_from_file(&index_path)?;
             let ignore = IgnoreRules::load_from_dir(&worktree_root);
             let state = resolve_head(&spine_dir)?;
             let mut journal = Journal::new(spine_dir.join("journal"))?;
 
+            if detach {
+                let target_cid = resolve_commit_ref_advanced(
+                    &spine_dir,
+                    &primary_spine_dir,
+                    &store,
+                    &branch,
+                )?;
+                let target_commit = get_commit(&store, &target_cid)?;
+                let cur_tree_id = match state.head_commit_id {
+                    Some(cid) => Some(get_commit(&store, &cid)?.root_tree),
+                    None => None,
+                };
+                check_switch_safety(
+                    &worktree_root,
+                    &index,
+                    &store,
+                    cur_tree_id.as_ref(),
+                    &target_commit.root_tree,
+                    &ignore,
+                )?;
+                let before_snap = capture_snapshot(&spine_dir, &state, &store)?;
+                let tx = journal.prepare_transaction(
+                    OperationKind::Switch,
+                    format!("Detach HEAD at {}", &target_cid.to_hex()[..7]),
+                    before_snap,
+                    None,
+                )?;
+                execute_switch(
+                    &worktree_root,
+                    &mut index,
+                    &store,
+                    cur_tree_id.as_ref(),
+                    &target_commit.root_tree,
+                )?;
+                index.save_to_file(&index_path)?;
+                fs::write(spine_dir.join("HEAD"), format!("{}\n", target_cid.to_hex()))?;
+                let new_state = resolve_head(&spine_dir)?;
+                let after_snap = capture_snapshot(&spine_dir, &new_state, &store)?;
+                journal.commit_transaction(&tx.id, after_snap)?;
+                println!("HEAD is now at {}", &target_cid.to_hex()[..7]);
+                return Ok(());
+            }
+
             let mut created_new = false;
-            let target_ref_path = spine_dir.join("refs").join("heads").join(&branch);
+            let target_ref_path = primary_spine_dir.join("refs").join("heads").join(&branch);
 
             if create {
                 validate_branch_name(&branch)?;
                 if target_ref_path.exists() {
                     bail!("fatal: A branch named '{}' already exists.", branch);
                 }
-                let head_cid = state.head_commit_id.ok_or_else(|| {
-                    anyhow::anyhow!("fatal: Cannot create branch '{}' from unborn HEAD", branch)
-                })?;
-                update_ref(&spine_dir, &format!("refs/heads/{}", branch), &head_cid)?;
-                created_new = true;
+                let start_cid = if let Some(ref sp) = start_point {
+                    Some(resolve_commit_ref_advanced(
+                        &spine_dir,
+                        &primary_spine_dir,
+                        &store,
+                        sp,
+                    )?)
+                } else {
+                    state.head_commit_id
+                };
+                match start_cid {
+                    Some(cid) => {
+                        update_ref(&primary_spine_dir, &format!("refs/heads/{}", branch), &cid)?;
+                        created_new = true;
+                    }
+                    None => {
+                        // Unborn HEAD: simply point symbolic HEAD to the new branch
+                        fs::write(
+                            spine_dir.join("HEAD"),
+                            format!("ref: refs/heads/{}\n", branch),
+                        )?;
+                        println!("Switched to a new branch '{}'", branch);
+                        return Ok(());
+                    }
+                }
             } else if !target_ref_path.exists() {
                 bail!("fatal: invalid reference: {}", branch);
             }

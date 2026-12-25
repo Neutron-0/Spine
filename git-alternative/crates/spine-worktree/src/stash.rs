@@ -287,9 +287,45 @@ pub fn stash_apply<P: AsRef<Path>, Q: AsRef<Path>, S: ObjectStore>(
         .cloned()
         .ok_or_else(|| WorktreeError::FileNotFound(format!("stash@{{{}}}", stash_idx)))?;
 
-    // Restore worktree files from worktree_tree
+    // Restore worktree files from worktree_tree (preflight dirty check first)
     let mut worktree_files = BTreeMap::new();
     flatten_tree(store, &entry.worktree_tree, "", &mut worktree_files)?;
+
+    for rel_path in worktree_files.keys() {
+        let abs_path = root_path.join(rel_path);
+        if abs_path.exists() {
+            if let Some(idx_entry) = index.get(rel_path) {
+                if let Ok(meta) = fs::metadata(&abs_path) {
+                    let (_, size, mtime_secs, mtime_nanos) = crate::metadata_to_stat(&meta);
+                    if size != idx_entry.file_size
+                        || mtime_secs != idx_entry.mtime_secs
+                        || mtime_nanos != idx_entry.mtime_nanos
+                    {
+                        return Err(WorktreeError::LocalChangesWouldBeOverwritten(
+                            rel_path.clone(),
+                        ));
+                    }
+                }
+            } else {
+                return Err(WorktreeError::UntrackedWouldBeOverwritten(
+                    rel_path.clone(),
+                ));
+            }
+        }
+    }
+
+    let mut untracked_files = BTreeMap::new();
+    if let Some(utree_id) = entry.untracked_tree {
+        flatten_tree(store, &utree_id, "", &mut untracked_files)?;
+        for rel_path in untracked_files.keys() {
+            let abs_path = root_path.join(rel_path);
+            if abs_path.exists() {
+                return Err(WorktreeError::UntrackedWouldBeOverwritten(
+                    rel_path.clone(),
+                ));
+            }
+        }
+    }
 
     for (rel_path, (mode, oid)) in worktree_files {
         let abs_path = root_path.join(&rel_path);
@@ -310,22 +346,18 @@ pub fn stash_apply<P: AsRef<Path>, Q: AsRef<Path>, S: ObjectStore>(
             mtime_nanos,
             inode: 0,
             object_id: oid,
-            stage_status: StageStatus::Clean,
+            stage_status: StageStatus::Staged,
         });
     }
 
     // Restore untracked files if present
-    if let Some(utree_id) = entry.untracked_tree {
-        let mut untracked_files = BTreeMap::new();
-        flatten_tree(store, &utree_id, "", &mut untracked_files)?;
-        for (rel_path, (_, oid)) in untracked_files {
-            let abs_path = root_path.join(&rel_path);
-            if let Some(parent) = abs_path.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            let (_, content) = store.read_object(&oid)?;
-            fs::write(&abs_path, &content)?;
+    for (rel_path, (_, oid)) in untracked_files {
+        let abs_path = root_path.join(&rel_path);
+        if let Some(parent) = abs_path.parent() {
+            fs::create_dir_all(parent)?;
         }
+        let (_, content) = store.read_object(&oid)?;
+        fs::write(&abs_path, &content)?;
     }
 
     // If reinstate_index: restore staging index to match entry.index_tree
