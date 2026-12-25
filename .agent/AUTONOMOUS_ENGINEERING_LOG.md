@@ -132,9 +132,20 @@
 - **Verified:** `cargo test --workspace` (exit 0, 0 warnings).
 
 ### Iteration 22 — Final Linked-Worktree `Lfs` Fix & `files` `DELETE` Cap
-- **Commits:** `Spine` (local commit), `spine-web` (local commit)
+- **Commits:** `Spine` (`735218a`), `spine-web` (`ea27d69`)
 - Switched `Commands::Lfs` (`apps/spine-cli/src/lib.rs`) to `get_repo_context()`, removing the last remaining `find_repo_root()` call in `Commands::*`.
 - Added 1024-char cap and whitespace fallback for `commitMessage` in `DELETE /api/v1/repos/[owner]/[name]/files`.
+- **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 23 — Batch Commit File/Directory Collision Protection
+- **Commit:** `spine-web` (`115368b`)
+- Updated `POST /api/v1/repos/[owner]/[name]/commits` (`src/app/api/v1/repos/[owner]/[name]/commits/route.ts`) to stage mutations in `nextContents`, apply deletes before upserts, enforce file/directory collision checks (`409 Conflict`), and guard whitespace-only commit messages.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 24 — Code Review Hardening (Iterations 21–23)
+- **Commits:** `Spine` (local commit), `spine-web` (local commit)
+- Added `resolve_primary_spine_dir` in `apps/spine-cli/src/ops_lfs.rs` (via `spine_worktree::resolve_worktree_context`) so `get_artifacts_dir` and `resolve_remote_store` resolve `primary_spine_dir` in linked worktrees.
+- Updated `POST /api/v1/repos/[owner]/[name]/commits` to build an `O(1)` `dirPrefixes` index and compute diffs from `branch.fileContents` vs `nextContents` (eliminating duplicate delete+add diffs for same-path operations), and aligned `PUT /files` `commitMessage` whitespace fallback.
 - **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
