@@ -207,10 +207,15 @@
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 35 — Code Review Hardening (`stash_apply` & `verifyToken` PAT)
-- **Commits:** `Spine` (local commit), `spine-web` (local commit)
+- **Commits:** `Spine` (`f075bbc`), `spine-web` (`6032e8f`)
 - Deferred `store.write_object` for 3-way merged stash blobs until after all preflight checks pass, added NUL-byte/Symlink/FileMode-match guards, and preserved merged `IndexEntry` OIDs when `reinstate_index == true` (`crates/spine-worktree/src/stash.rs`).
 - Wrapped `readDb(true)` in `try/catch` in `verifyToken`'s PAT path (`src/lib/server-auth.ts`).
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 36 — `stash_apply` Reinstate-Index & Binary NUL-Byte Regression Tests
+- **Commit:** `Spine` (`8dbcbf5`)
+- Added `test_stash_apply_reinstate_index_preserves_3way_merged_oid` and `test_stash_apply_rejects_binary_nul_byte_3way_merge` in `crates/spine-worktree/src/lib.rs`.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
