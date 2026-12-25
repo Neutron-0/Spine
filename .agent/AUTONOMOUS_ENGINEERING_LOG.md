@@ -109,9 +109,22 @@
 - **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 18 — Linked-Worktree `Config`, `Add`, `Status`, `Commit`, & `Diff`
-- **Commit:** `Spine` (local commit)
+- **Commit:** `Spine` (`00cb355`)
 - Switched `Commands::Config`, `Commands::Add`, `Commands::Status`, `Commands::Commit`, and `Commands::Diff` in `apps/spine-cli/src/lib.rs` from `find_repo_root()` to `get_repo_context()`, resolving per-worktree `HEAD`/`index`/`MergeState` via `ctx.spine_dir` and shared repo state via `ctx.primary_spine_dir`.
 - **Verified:** `cargo test --workspace` (exit 0, 0 warnings).
+
+### Iteration 19 — Full Linked-Worktree CLI Coverage & Fork Route Hardening
+- **Commits:** `Spine` (`494a1ca`), `spine-web` (`8af02bb`)
+- Switched `Commands::Undo`, `Commands::Redo`, `Commands::Fsck`, `Commands::CountObjects`, `Commands::Pack`, `Commands::Fetch`, and `Commands::Push` in `apps/spine-cli/src/lib.rs` to `get_repo_context()`.
+- Added `test_linked_worktree_cli_workflow` in `apps/spine-cli/tests/branch_switch_test.rs`.
+- Capped fork `description` to 500 chars and preserved `website` in `POST /api/v1/repos/[owner]/[name]/fork`.
+- **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 20 — Code Review Hardening (Iterations 17–19)
+- **Commits:** `Spine` (local commit), `spine-web` (local commit)
+- Separated `head_spine_dir` vs `primary_spine_dir` in `restore_snapshot`, `Commands::Undo`, `Commands::Redo`, `Commands::Add` (`MergeState`), `Commands::Status` (`MergeState`), and `Commands::Commit` (`capture_snapshot`) in `apps/spine-cli/src/lib.rs`.
+- Fixed whitespace-only `workflowName` fallback in `POST /api/v1/repos/[owner]/[name]/actions`.
+- **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).

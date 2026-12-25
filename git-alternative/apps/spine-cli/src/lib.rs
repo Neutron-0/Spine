@@ -1169,17 +1169,18 @@ pub fn capture_snapshot(
 
 fn restore_snapshot(
     worktree_root: &Path,
+    head_spine_dir: &Path,
     spine_dir: &Path,
     store: &CompositeObjectStore,
     snapshot: &RepoStateSnapshot,
 ) -> Result<()> {
     // 1. Determine current tree BEFORE changing refs
-    let current_state = resolve_head(spine_dir)?;
+    let current_state = resolve_head(head_spine_dir)?;
     let cur_tree = current_state
         .head_commit_id
         .and_then(|cid| get_commit(store, &cid).ok().map(|c| c.root_tree));
 
-    let index_path = spine_dir.join("index");
+    let index_path = head_spine_dir.join("index");
     let mut index = Index::load_from_file(&index_path).unwrap_or_default();
 
     // 2. Restore tree if available
@@ -1204,7 +1205,7 @@ fn restore_snapshot(
     // 3. Restore HEAD & branch ref
     if let Some(ref branch) = snapshot.branch_name {
         fs::write(
-            spine_dir.join("HEAD"),
+            head_spine_dir.join("HEAD"),
             format!("ref: refs/heads/{}\n", branch),
         )?;
         if let Some(tip) = snapshot.branch_tip {
@@ -1218,7 +1219,7 @@ fn restore_snapshot(
             let _ = fs::remove_file(ref_path);
         }
     } else if let Some(tip) = snapshot.branch_tip {
-        fs::write(spine_dir.join("HEAD"), format!("{}\n", tip.to_hex()))?;
+        fs::write(head_spine_dir.join("HEAD"), format!("{}\n", tip.to_hex()))?;
     }
 
     Ok(())
@@ -1419,10 +1420,11 @@ pub async fn cli_main() -> Result<()> {
         Commands::Add { paths } => {
             let ctx = get_repo_context()?;
             let worktree_root = ctx.worktree_root;
+            let head_spine_dir = ctx.spine_dir;
             let spine_dir = ctx.primary_spine_dir;
             let config = load_repo_config(&spine_dir)?;
             let store = open_store(&spine_dir, &config)?;
-            let index_path = ctx.spine_dir.join("index");
+            let index_path = head_spine_dir.join("index");
             let mut index = Index::load_from_file(&index_path)?;
             let ignore = IgnoreRules::load_from_dir(&worktree_root);
 
@@ -1475,7 +1477,7 @@ pub async fn cli_main() -> Result<()> {
             }
 
             // If a merge is in progress, mark resolved conflicts
-            if let Ok(Some(mut ms)) = MergeState::load_from_dir(&spine_dir) {
+            if let Ok(Some(mut ms)) = MergeState::load_from_dir(&head_spine_dir) {
                 let mut to_resolve = Vec::new();
                 for p_norm in &normalized_targets {
                     for c in &ms.conflicts {
@@ -1496,7 +1498,7 @@ pub async fn cli_main() -> Result<()> {
                     }
                 }
                 if updated {
-                    ms.save_to_dir(&spine_dir)?;
+                    ms.save_to_dir(&head_spine_dir)?;
                 }
             }
 
@@ -1509,13 +1511,14 @@ pub async fn cli_main() -> Result<()> {
         Commands::Status { short } => {
             let ctx = get_repo_context()?;
             let worktree_root = ctx.worktree_root;
+            let head_spine_dir = ctx.spine_dir;
             let spine_dir = ctx.primary_spine_dir;
             let config = load_repo_config(&spine_dir)?;
             let store = open_store(&spine_dir, &config)?;
-            let index_path = ctx.spine_dir.join("index");
+            let index_path = head_spine_dir.join("index");
             let index = Index::load_from_file(&index_path)?;
             let ignore = IgnoreRules::load_from_dir(&worktree_root);
-            let state = resolve_head(&ctx.spine_dir)?;
+            let state = resolve_head(&head_spine_dir)?;
 
             if short {
                 let mut head_tree_id = None;
@@ -1549,7 +1552,7 @@ pub async fn cli_main() -> Result<()> {
             }
 
             // Check merge state
-            if let Ok(Some(ms)) = MergeState::load_from_dir(&spine_dir) {
+            if let Ok(Some(ms)) = MergeState::load_from_dir(&head_spine_dir) {
                 println!("*** You have unmerged paths. ***");
                 println!(
                     "  (fix conflicts and run \"nerve commit\" or \"nerve merge --continue\")"
@@ -1630,7 +1633,7 @@ pub async fn cli_main() -> Result<()> {
                 println!();
             }
 
-            if report.is_clean() && !spine_dir.join("MERGE_STATE").exists() {
+            if report.is_clean() && !head_spine_dir.join("MERGE_STATE").exists() {
                 println!("nothing to commit, working tree clean");
             }
         }
@@ -1654,7 +1657,7 @@ pub async fn cli_main() -> Result<()> {
 
             let mut journal = Journal::new(spine_dir.join("journal"))?;
             let _ = journal.check_and_recover()?;
-            let before_snapshot = capture_snapshot(&spine_dir, &state, &store)?;
+            let before_snapshot = capture_snapshot(&head_spine_dir, &state, &store)?;
 
             let author_name = config
                 .user
@@ -1758,7 +1761,7 @@ pub async fn cli_main() -> Result<()> {
             }
 
             let new_state = resolve_head(&head_spine_dir)?;
-            let after_snapshot = capture_snapshot(&spine_dir, &new_state, &store)?;
+            let after_snapshot = capture_snapshot(&head_spine_dir, &new_state, &store)?;
             journal.commit_transaction(&tx.id, after_snapshot)?;
         }
 
@@ -2961,7 +2964,7 @@ pub async fn cli_main() -> Result<()> {
 
             let to_undo = journal.plan_undo()?;
             let before_snap =
-                capture_snapshot(&spine_dir, &resolve_head(&head_spine_dir)?, &store)?;
+                capture_snapshot(&head_spine_dir, &resolve_head(&head_spine_dir)?, &store)?;
 
             let tx = journal.prepare_transaction(
                 OperationKind::Undo,
@@ -2970,10 +2973,16 @@ pub async fn cli_main() -> Result<()> {
                 Some(to_undo.id.clone()),
             )?;
 
-            restore_snapshot(&worktree_root, &spine_dir, &store, &to_undo.before_state)?;
+            restore_snapshot(
+                &worktree_root,
+                &head_spine_dir,
+                &spine_dir,
+                &store,
+                &to_undo.before_state,
+            )?;
 
             let after_snap =
-                capture_snapshot(&spine_dir, &resolve_head(&head_spine_dir)?, &store)?;
+                capture_snapshot(&head_spine_dir, &resolve_head(&head_spine_dir)?, &store)?;
             journal.commit_transaction(&tx.id, after_snap)?;
 
             println!(
@@ -2986,6 +2995,7 @@ pub async fn cli_main() -> Result<()> {
         Commands::Redo => {
             let ctx = get_repo_context()?;
             let worktree_root = ctx.worktree_root;
+            let head_spine_dir = ctx.spine_dir;
             let spine_dir = ctx.primary_spine_dir;
             let config = load_repo_config(&spine_dir)?;
             let store = open_store(&spine_dir, &config)?;
@@ -2997,7 +3007,8 @@ pub async fn cli_main() -> Result<()> {
                 .as_ref()
                 .ok_or_else(|| anyhow::anyhow!("Operation to redo has no recorded after-state"))?;
 
-            let before_snap = capture_snapshot(&spine_dir, &resolve_head(&spine_dir)?, &store)?;
+            let before_snap =
+                capture_snapshot(&head_spine_dir, &resolve_head(&head_spine_dir)?, &store)?;
             let tx = journal.prepare_transaction(
                 OperationKind::Redo,
                 format!("Redo operation {}", to_redo.id),
@@ -3005,9 +3016,16 @@ pub async fn cli_main() -> Result<()> {
                 Some(to_redo.id.clone()),
             )?;
 
-            restore_snapshot(&worktree_root, &spine_dir, &store, after_state)?;
+            restore_snapshot(
+                &worktree_root,
+                &head_spine_dir,
+                &spine_dir,
+                &store,
+                after_state,
+            )?;
 
-            let after_snap = capture_snapshot(&spine_dir, &resolve_head(&spine_dir)?, &store)?;
+            let after_snap =
+                capture_snapshot(&head_spine_dir, &resolve_head(&head_spine_dir)?, &store)?;
             journal.commit_transaction(&tx.id, after_snap)?;
 
             println!(
