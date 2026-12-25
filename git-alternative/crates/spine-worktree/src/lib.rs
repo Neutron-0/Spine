@@ -991,4 +991,121 @@ mod tests {
         let res = flatten_tree(&store, &tree_oid, "", &mut out);
         assert!(matches!(res, Err(WorktreeError::UnsafePath(_))));
     }
+
+    #[test]
+    fn test_stash_apply_delta_preserves_unrelated_dirty_and_applies_deletes() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path().join("repo");
+        let spine_dir = root.join(".spine");
+        fs::create_dir_all(&spine_dir).unwrap();
+
+        let store = MemoryObjectStore::new(HashAlgorithm::Blake3);
+        let mut index = Index::new();
+        let ignore = IgnoreRules::default();
+
+        // Base commit has keep.txt and drop.txt
+        let b_keep = store.write_object(ObjectType::Blob, b"keep-v1").unwrap();
+        let b_drop = store.write_object(ObjectType::Blob, b"drop-v1").unwrap();
+        let t0 = store
+            .write_object(
+                ObjectType::Tree,
+                &spine_format::serialize_tree(&[
+                    TreeEntry {
+                        mode: FileMode::Regular,
+                        name: "drop.txt".into(),
+                        object_id: b_drop,
+                    },
+                    TreeEntry {
+                        mode: FileMode::Regular,
+                        name: "keep.txt".into(),
+                        object_id: b_keep,
+                    },
+                ]),
+            )
+            .unwrap();
+        let c0 = Commit::new_simple(
+            t0,
+            vec![],
+            "Author".into(),
+            "a@b.com".into(),
+            100,
+            "Base".into(),
+        );
+        let c0_id = store
+            .write_object(ObjectType::Commit, &serialize_commit(&c0))
+            .unwrap();
+
+        // Write clean files to disk and index
+        fs::write(root.join("keep.txt"), "keep-v1").unwrap();
+        fs::write(root.join("drop.txt"), "drop-v1").unwrap();
+        let m_keep = fs::metadata(root.join("keep.txt")).unwrap();
+        let (_, s_k, ms_k, mn_k) = metadata_to_stat(&m_keep);
+        index.add_or_update(IndexEntry {
+            path: "keep.txt".into(),
+            mode: FileMode::Regular,
+            file_size: s_k,
+            mtime_secs: ms_k,
+            mtime_nanos: mn_k,
+            inode: 0,
+            object_id: b_keep,
+            stage_status: StageStatus::Clean,
+        });
+        let m_drop = fs::metadata(root.join("drop.txt")).unwrap();
+        let (_, s_d, ms_d, mn_d) = metadata_to_stat(&m_drop);
+        index.add_or_update(IndexEntry {
+            path: "drop.txt".into(),
+            mode: FileMode::Regular,
+            file_size: s_d,
+            mtime_secs: ms_d,
+            mtime_nanos: mn_d,
+            inode: 0,
+            object_id: b_drop,
+            stage_status: StageStatus::Clean,
+        });
+
+        // Stash deletes drop.txt and adds new.txt
+        fs::remove_file(root.join("drop.txt")).unwrap();
+        fs::write(root.join("new.txt"), "stashed-new").unwrap();
+        let b_new = store.write_object(ObjectType::Blob, b"stashed-new").unwrap();
+        index.add_or_update(IndexEntry {
+            path: "new.txt".into(),
+            mode: FileMode::Regular,
+            file_size: 11,
+            mtime_secs: 0,
+            mtime_nanos: 0,
+            inode: 0,
+            object_id: b_new,
+            stage_status: StageStatus::Staged,
+        });
+        let stashed = stash_push(
+            &root,
+            &spine_dir,
+            &mut index,
+            &store,
+            Some(&c0_id),
+            "main",
+            Some("delete drop and add new"),
+            false,
+            &ignore,
+        )
+        .unwrap();
+        assert!(stashed.is_some());
+        assert!(root.join("drop.txt").exists());
+        assert!(!root.join("new.txt").exists());
+
+        // Now dirty keep.txt (unrelated to the stash delta!)
+        fs::write(root.join("keep.txt"), "dirty-unrelated-keep").unwrap();
+
+        // Applying stash should succeed, preserve keep.txt's dirty content, delete drop.txt, and create new.txt
+        stash_apply(&root, &spine_dir, &mut index, &store, 0, false).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("keep.txt")).unwrap(),
+            "dirty-unrelated-keep"
+        );
+        assert!(!root.join("drop.txt").exists());
+        assert_eq!(
+            fs::read_to_string(root.join("new.txt")).unwrap(),
+            "stashed-new"
+        );
+    }
 }

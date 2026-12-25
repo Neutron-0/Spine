@@ -68,12 +68,23 @@
 - **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 11 — Atomic File Rename/Move UI & Linked-Worktree `remote`/`pull`
-- **Commits:** `Spine` (local commit), `spine-web` (local commit)
+- **Commits:** `Spine` (`55fc94b`), `spine-web` (`6a0792f`)
 - Added `renameOrMoveFileWithResultAsync` (`repo-store.ts`), editable `Path:` field in `CodeViewer` (`code-viewer.tsx`), and atomic batch rename/move handling in `repo-view.tsx` via `POST /api/v1/repos/[owner]/[name]/commits`.
 - Switched `Commands::Remote` and `Commands::Pull` in `apps/spine-cli/src/lib.rs` to `get_repo_context()` so linked worktrees resolve `primary_spine_dir` for config/refs.
 - **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
 
+### Iteration 12 — Code Review Hardening (Iterations 9–11)
+- **Commits:** `Spine` (`917d174`), `spine-web` (`7649b63`)
+- Fixed linked-worktree `HEAD`/`index` paths in `Commands::Pull`, `cmd_forge_pull`, and `Commands::Branch` (`-m` and `<start_point>` via `resolve_commit_ref_advanced`), added branch flag mutual-exclusion checks, and rejected malformed `200` manifest JSON in `cmd_forge_push`.
+- Blocked silent destination overwrite on file rename/move in `repo-view.tsx`, guarded slash-only `draftPath` in `code-viewer.tsx`, and removed unused `Layers`/`Package` imports in `user/[username]/page.tsx`.
+- **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 13 — Delta-Based `stash_apply` & Deletion Restoration
+- **Commit:** `Spine` (local commit)
+- Updated `stash_apply` (`crates/spine-worktree/src/stash.rs`) to compute the delta between `base_commit.root_tree` and `entry.worktree_tree`, so preflight dirty checks only inspect files touched by the stash, unrelated dirty files are preserved, and stashed file deletions are applied cleanly.
+- Added `test_stash_apply_delta_preserves_unrelated_dirty_and_applies_deletes` in `crates/spine-worktree/src/lib.rs`.
+- **Verified:** `cargo test --workspace` (exit 0, 0 warnings).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
-- **P1:** `nerve branch <name>` / `-d` / `-a` / `-m` flags and `stash apply`/`pop` 3-way merge.
-- **P2:** File rename/move & ownership transfer in `repo-view.tsx`, and transactional DB (`better-sqlite3`/Postgres) + content-addressed blob deduplication in `spine-web`.
+- **P1:** `stash apply`/`pop` delta-only & 3-way merge (instead of full-tree overwrite) + `spine-web` transactional DB (`better-sqlite3`/Postgres) & blob deduplication.

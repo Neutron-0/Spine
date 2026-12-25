@@ -287,11 +287,40 @@ pub fn stash_apply<P: AsRef<Path>, Q: AsRef<Path>, S: ObjectStore>(
         .cloned()
         .ok_or_else(|| WorktreeError::FileNotFound(format!("stash@{{{}}}", stash_idx)))?;
 
-    // Restore worktree files from worktree_tree (preflight dirty check first)
+    // Compute delta between base commit tree (parents[0] if not index-on-stash) and worktree_tree
     let mut worktree_files = BTreeMap::new();
     flatten_tree(store, &entry.worktree_tree, "", &mut worktree_files)?;
 
-    for rel_path in worktree_files.keys() {
+    let mut base_files = BTreeMap::new();
+    if let Ok((_, sc_bytes)) = store.read_object(&entry.commit_id) {
+        if let Ok(stash_commit) = deserialize_commit(&sc_bytes) {
+            if let Some(base_cid) = stash_commit.parents.first() {
+                if let Ok((_, bc_bytes)) = store.read_object(base_cid) {
+                    if let Ok(base_commit) = deserialize_commit(&bc_bytes) {
+                        if base_commit.message != "index on stash" {
+                            flatten_tree(store, &base_commit.root_tree, "", &mut base_files)?;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut to_write: BTreeMap<String, (spine_core::FileMode, ObjectId)> = BTreeMap::new();
+    for (rel_path, val) in &worktree_files {
+        if base_files.get(rel_path) != Some(val) {
+            to_write.insert(rel_path.clone(), *val);
+        }
+    }
+    let mut to_delete: Vec<String> = Vec::new();
+    for rel_path in base_files.keys() {
+        if !worktree_files.contains_key(rel_path) {
+            to_delete.push(rel_path.clone());
+        }
+    }
+
+    // Preflight dirty check ONLY on files touched by the stash delta
+    for rel_path in to_write.keys().chain(to_delete.iter()) {
         let abs_path = root_path.join(rel_path);
         if abs_path.exists() {
             if let Some(idx_entry) = index.get(rel_path) {
@@ -327,7 +356,7 @@ pub fn stash_apply<P: AsRef<Path>, Q: AsRef<Path>, S: ObjectStore>(
         }
     }
 
-    for (rel_path, (mode, oid)) in worktree_files {
+    for (rel_path, (mode, oid)) in to_write {
         let abs_path = root_path.join(&rel_path);
         if let Some(parent) = abs_path.parent() {
             fs::create_dir_all(parent)?;
@@ -348,6 +377,15 @@ pub fn stash_apply<P: AsRef<Path>, Q: AsRef<Path>, S: ObjectStore>(
             object_id: oid,
             stage_status: StageStatus::Staged,
         });
+    }
+
+    for rel_path in to_delete {
+        let abs_path = root_path.join(&rel_path);
+        if abs_path.exists() {
+            fs::remove_file(&abs_path)?;
+            let _ = spine_core::clean_empty_parent_dirs(root_path, &rel_path);
+        }
+        index.remove(&rel_path);
     }
 
     // Restore untracked files if present
