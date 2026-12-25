@@ -155,10 +155,21 @@
 - **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 26 — Code Review Hardening (Iterations 24–25)
-- **Commits:** `Spine` (local commit), `spine-web` (local commit)
+- **Commits:** `Spine` (`dc70d38`), `spine-web` (`1566167`)
 - Propagated parent-commit read errors in `Commands::Show` (`apps/spine-cli/src/lib.rs`) and worktree-context resolution errors in `ops_lfs::get_artifact_store` / `resolve_remote_store` (`apps/spine-cli/src/ops_lfs.rs`).
 - Capped fallback `commitMessage` at 1024 chars in `files/route.ts` `PUT` and `DELETE`.
 - **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 27 — Empty-File Diff Helper & Atomic PAT Limit
+- **Commits:** `Spine` (`a9a67d4`), `spine-web` (`622c181`)
+- Extracted `print_tree_change_diff` in `apps/spine-cli/src/lib.rs` handling binary files and 0-byte empty added/deleted files, wired into `Commands::Show`.
+- Moved the 25-token limit check and credential lookup inside `updateDb` in `POST /api/v1/tokens` (`src/app/api/v1/tokens/route.ts`) to prevent concurrent-request races.
+- **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 28 — `Commands::Diff` Deduplication with `print_tree_change_diff`
+- **Commit:** `Spine` (local commit)
+- Replaced duplicated 2-revision and `--staged` diff loops in `Commands::Diff` (`apps/spine-cli/src/lib.rs`) with `print_tree_change_diff`.
+- **Verified:** `cargo test --workspace` (exit 0, 0 warnings).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).

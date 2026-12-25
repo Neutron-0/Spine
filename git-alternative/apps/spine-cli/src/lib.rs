@@ -2327,29 +2327,7 @@ pub async fn cli_main() -> Result<()> {
                     print!("{}", format_diff_stat(&s));
                 } else {
                     for ch in &changes {
-                        let path = ch.path();
-                        let (old_bytes, new_bytes) = match ch {
-                            spine_diff::TreeChange::Added { object_id, .. } => {
-                                let (_, b) = store.read_object(object_id)?;
-                                (Vec::new(), b)
-                            }
-                            spine_diff::TreeChange::Deleted { object_id, .. } => {
-                                let (_, b) = store.read_object(object_id)?;
-                                (b, Vec::new())
-                            }
-                            spine_diff::TreeChange::Modified { old_id, new_id, .. } => {
-                                let (_, b1) = store.read_object(old_id)?;
-                                let (_, b2) = store.read_object(new_id)?;
-                                (b1, b2)
-                            }
-                        };
-                        if spine_diff::is_binary(&old_bytes) || spine_diff::is_binary(&new_bytes) {
-                            println!("Binary files a/{} and b/{} differ", path, path);
-                            continue;
-                        }
-                        let old_content = String::from_utf8_lossy(&old_bytes);
-                        let new_content = String::from_utf8_lossy(&new_bytes);
-                        print!("{}", format_unified_diff(path, &old_content, &new_content));
+                        print_tree_change_diff(&store, ch)?;
                     }
                 }
             } else if let Some(a) = &rev_a {
@@ -2370,30 +2348,7 @@ pub async fn cli_main() -> Result<()> {
                         print!("{}", format_diff_stat(&s));
                     } else {
                         for ch in &changes {
-                            let path = ch.path();
-                            let (old_bytes, new_bytes) = match ch {
-                                spine_diff::TreeChange::Added { object_id, .. } => {
-                                    let (_, b) = store.read_object(object_id)?;
-                                    (Vec::new(), b)
-                                }
-                                spine_diff::TreeChange::Deleted { object_id, .. } => {
-                                    let (_, b) = store.read_object(object_id)?;
-                                    (b, Vec::new())
-                                }
-                                spine_diff::TreeChange::Modified { old_id, new_id, .. } => {
-                                    let (_, b1) = store.read_object(old_id)?;
-                                    let (_, b2) = store.read_object(new_id)?;
-                                    (b1, b2)
-                                }
-                            };
-                            if spine_diff::is_binary(&old_bytes) || spine_diff::is_binary(&new_bytes)
-                            {
-                                println!("Binary files a/{} and b/{} differ", path, path);
-                                continue;
-                            }
-                            let old_c = String::from_utf8_lossy(&old_bytes);
-                            let new_c = String::from_utf8_lossy(&new_bytes);
-                            print!("{}", format_unified_diff(path, &old_c, &new_c));
+                            print_tree_change_diff(&store, ch)?;
                         }
                     }
                 } else {
