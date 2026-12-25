@@ -94,6 +94,9 @@ enum Commands {
     },
     /// Show details of a commit or object
     Show {
+        /// Show diffstat summary instead of full patch
+        #[arg(long)]
+        stat: bool,
         /// Commit hash or 'HEAD' (default)
         #[arg(default_value = "HEAD")]
         object: String,
@@ -1837,7 +1840,7 @@ pub async fn cli_main() -> Result<()> {
             }
         }
 
-        Commands::Show { object } => {
+        Commands::Show { stat, object } => {
             let ctx = get_repo_context()?;
             let config = load_repo_config(&ctx.primary_spine_dir)?;
             let store = open_store(&ctx.primary_spine_dir, &config)?;
@@ -1868,16 +1871,56 @@ pub async fn cli_main() -> Result<()> {
             }
             println!();
 
+            let mut parent_files = BTreeMap::new();
+            if let Some(parent_cid) = commit.parents.first() {
+                if let Ok(parent_commit) = get_commit(&store, parent_cid) {
+                    flatten_tree(&store, &parent_commit.root_tree, "", &mut parent_files)?;
+                }
+            }
+
             let mut tree_files = BTreeMap::new();
             flatten_tree(&store, &commit.root_tree, "", &mut tree_files)?;
             println!("Tree contents ({} files):", tree_files.len());
-            for (path, (mode, oid)) in tree_files {
+            for (path, (mode, oid)) in &tree_files {
                 println!(
                     "  {:06o} blob {}  {}",
                     mode.as_u32(),
                     &oid.to_hex()[..8],
                     path
                 );
+            }
+            println!();
+
+            let changes = compare_trees(&parent_files, &tree_files);
+            if stat {
+                let s = summarize_diff(&changes, &store);
+                print!("{}", format_diff_stat(&s));
+            } else {
+                for ch in &changes {
+                    let path = ch.path();
+                    let (old_bytes, new_bytes) = match ch {
+                        spine_diff::TreeChange::Added { object_id, .. } => {
+                            let (_, b) = store.read_object(object_id)?;
+                            (Vec::new(), b)
+                        }
+                        spine_diff::TreeChange::Deleted { object_id, .. } => {
+                            let (_, b) = store.read_object(object_id)?;
+                            (b, Vec::new())
+                        }
+                        spine_diff::TreeChange::Modified { old_id, new_id, .. } => {
+                            let (_, b1) = store.read_object(old_id)?;
+                            let (_, b2) = store.read_object(new_id)?;
+                            (b1, b2)
+                        }
+                    };
+                    if spine_diff::is_binary(&old_bytes) || spine_diff::is_binary(&new_bytes) {
+                        println!("Binary files a/{} and b/{} differ", path, path);
+                        continue;
+                    }
+                    let old_content = String::from_utf8_lossy(&old_bytes);
+                    let new_content = String::from_utf8_lossy(&new_bytes);
+                    print!("{}", format_unified_diff(path, &old_content, &new_content));
+                }
             }
         }
 
