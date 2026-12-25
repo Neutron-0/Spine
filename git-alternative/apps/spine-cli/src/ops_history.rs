@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-fn strip_worktree_prefix(abs_path: &Path, worktree_root: &Path) -> Option<PathBuf> {
+pub fn strip_worktree_prefix(abs_path: &Path, worktree_root: &Path) -> Option<PathBuf> {
     if let Ok(rel) = abs_path.strip_prefix(worktree_root) {
         return Some(rel.to_path_buf());
     }

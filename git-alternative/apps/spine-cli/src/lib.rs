@@ -4185,11 +4185,10 @@ pub async fn cli_main() -> Result<()> {
                         Err(err) => {
                             let cwd = env::current_dir().unwrap_or_else(|_| ctx.worktree_root.clone());
                             let abs_candidate = cwd.join(&rev_or_path);
-                            let rel_from_root = abs_candidate
-                                .strip_prefix(&ctx.worktree_root)
-                                .ok()
-                                .map(|p| p.to_string_lossy().replace('\\', "/"))
-                                .unwrap_or_else(|| rev_or_path.replace('\\', "/"));
+                            let rel_from_root =
+                                ops_history::strip_worktree_prefix(&abs_candidate, &ctx.worktree_root)
+                                    .map(|p| p.to_string_lossy().replace('\\', "/"))
+                                    .unwrap_or_else(|| rev_or_path.replace('\\', "/"));
                             let in_head = resolve_head(&ctx.spine_dir)
                                 .ok()
                                 .and_then(|s| s.head_commit_id)
