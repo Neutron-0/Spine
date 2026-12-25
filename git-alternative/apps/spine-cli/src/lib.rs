@@ -801,8 +801,10 @@ fn collect_rel_ref_names(base: &Path, dir: &Path, out: &mut Vec<String>) {
         let path = entry.path();
         if path.is_dir() {
             collect_rel_ref_names(base, &path, out);
-        } else if let Ok(rel) = path.strip_prefix(base) {
-            out.push(rel.to_string_lossy().replace('\\', "/"));
+        } else if path.is_file() {
+            if let Ok(rel) = path.strip_prefix(base) {
+                out.push(rel.to_string_lossy().replace('\\', "/"));
+            }
         }
     }
 }
@@ -1643,7 +1645,10 @@ pub async fn cli_main() -> Result<()> {
                 let parent_commit = get_commit(&store, &parent_cid)?;
                 // Only skip if not completing a merge
                 let merge_state_opt = MergeState::load_from_dir(&spine_dir)?;
-                if merge_state_opt.is_none() && parent_commit.root_tree == root_tree_id {
+                if !allow_empty
+                    && merge_state_opt.is_none()
+                    && parent_commit.root_tree == root_tree_id
+                {
                     println!("nothing to commit, working tree clean");
                     return Ok(());
                 }

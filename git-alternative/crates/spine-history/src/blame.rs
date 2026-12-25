@@ -251,10 +251,18 @@ mod tests {
     use spine_format::{serialize_commit, serialize_tree};
     use spine_object_store::FileSystemObjectStore;
 
+    struct TempDirGuard(std::path::PathBuf);
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
     fn test_compute_blame_rejects_binary_file() {
         let dir = std::env::temp_dir().join(format!("spine-blame-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
+        let _guard = TempDirGuard(dir.clone());
         let store = FileSystemObjectStore::new(&dir, HashAlgorithm::Blake3, 3).unwrap();
         let blob_id = store
             .write_object(ObjectType::Blob, b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")

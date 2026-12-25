@@ -712,17 +712,31 @@ pub async fn cmd_forge_push(
     );
     let mut remote_hashes: std::collections::HashMap<String, String> =
         std::collections::HashMap::new();
-    if let Ok((200, list_body)) =
-        http_request("GET", &files_list_url, None, Some(&creds.token)).await
-    {
-        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&list_body) {
-            if let Some(obj) = parsed["hashes"].as_object() {
-                for (k, v) in obj {
-                    if let Some(h) = v.as_str() {
-                        remote_hashes.insert(k.trim_start_matches('/').to_string(), h.to_string());
+    match http_request("GET", &files_list_url, None, Some(&creds.token)).await {
+        Ok((200, list_body)) => {
+            if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&list_body) {
+                if let Some(obj) = parsed["hashes"].as_object() {
+                    for (k, v) in obj {
+                        if let Some(h) = v.as_str() {
+                            remote_hashes
+                                .insert(k.trim_start_matches('/').to_string(), h.to_string());
+                        }
                     }
                 }
             }
+        }
+        Ok((404, _)) => {
+            // Branch does not exist on remote yet; all files will be uploaded
+        }
+        Ok((status, list_body)) => {
+            anyhow::bail!(
+                "Failed to fetch remote file manifest (HTTP {}): {}",
+                status,
+                list_body
+            );
+        }
+        Err(e) => {
+            anyhow::bail!("Failed to fetch remote file manifest: {}", e);
         }
     }
 
