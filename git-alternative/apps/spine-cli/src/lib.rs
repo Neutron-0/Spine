@@ -2516,17 +2516,20 @@ pub async fn cli_main() -> Result<()> {
             no_ff,
             message,
         } => {
-            let (worktree_root, spine_dir) = find_repo_root()?;
+            let ctx = get_repo_context()?;
+            let worktree_root = ctx.worktree_root;
+            let head_spine_dir = ctx.spine_dir;
+            let spine_dir = ctx.primary_spine_dir;
             let config = load_repo_config(&spine_dir)?;
             let store = open_store(&spine_dir, &config)?;
-            let index_path = spine_dir.join("index");
+            let index_path = head_spine_dir.join("index");
             let mut index = Index::load_from_file(&index_path)?;
-            let state = resolve_head(&spine_dir)?;
+            let state = resolve_head(&head_spine_dir)?;
             let ignore = IgnoreRules::load_from_dir(&worktree_root);
             let mut journal = Journal::new(spine_dir.join("journal"))?;
 
             if abort {
-                let ms = MergeState::load_from_dir(&spine_dir)?
+                let ms = MergeState::load_from_dir(&head_spine_dir)?
                     .ok_or_else(|| anyhow::anyhow!("fatal: There is no merge to abort"))?;
 
                 let ours_commit = get_commit(&store, &ms.ours_commit)?;
@@ -2579,7 +2582,7 @@ pub async fn cli_main() -> Result<()> {
                     });
                 }
                 index.save_to_file(&index_path)?;
-                MergeState::clear(&spine_dir)?;
+                MergeState::clear(&head_spine_dir)?;
 
                 let after_snap = capture_snapshot(&spine_dir, &state, &store)?;
                 journal.commit_transaction(&tx.id, after_snap)?;
@@ -2588,7 +2591,7 @@ pub async fn cli_main() -> Result<()> {
             }
 
             if continue_merge {
-                let ms = MergeState::load_from_dir(&spine_dir)?.ok_or_else(|| {
+                let ms = MergeState::load_from_dir(&head_spine_dir)?.ok_or_else(|| {
                     anyhow::anyhow!("fatal: There is no merge in progress (MERGE_STATE missing).")
                 })?;
 
@@ -2651,19 +2654,20 @@ pub async fn cli_main() -> Result<()> {
                         commit_msg
                     );
                 } else {
-                    fs::write(spine_dir.join("HEAD"), format!("{}\n", cid.to_hex()))?;
+                    fs::write(head_spine_dir.join("HEAD"), format!("{}\n", cid.to_hex()))?;
                     println!("[detached HEAD {}] {}", &cid.to_hex()[..7], commit_msg);
                 }
 
-                MergeState::clear(&spine_dir)?;
-                let after_snap = capture_snapshot(&spine_dir, &resolve_head(&spine_dir)?, &store)?;
+                MergeState::clear(&head_spine_dir)?;
+                let after_snap = capture_snapshot(&spine_dir, &resolve_head(&head_spine_dir)?, &store)?;
                 journal.commit_transaction(&tx.id, after_snap)?;
                 return Ok(());
             }
 
             let branch_name =
                 branch.ok_or_else(|| anyhow::anyhow!("fatal: branch name required for merge"))?;
-            let theirs_cid = resolve_commit_ref(&spine_dir, &store, &branch_name)?;
+            let theirs_cid =
+                resolve_commit_ref_advanced(&head_spine_dir, &spine_dir, &store, &branch_name)?;
             let ours_cid = state
                 .head_commit_id
                 .ok_or_else(|| anyhow::anyhow!("fatal: HEAD has no commits yet"))?;
@@ -2709,11 +2713,11 @@ pub async fn cli_main() -> Result<()> {
                     if let Some(ref b) = state.head_ref_name {
                         update_ref(&spine_dir, &format!("refs/heads/{}", b), &theirs_cid)?;
                     } else {
-                        fs::write(spine_dir.join("HEAD"), format!("{}\n", theirs_cid.to_hex()))?;
+                        fs::write(head_spine_dir.join("HEAD"), format!("{}\n", theirs_cid.to_hex()))?;
                     }
 
                     let after_snap =
-                        capture_snapshot(&spine_dir, &resolve_head(&spine_dir)?, &store)?;
+                        capture_snapshot(&spine_dir, &resolve_head(&head_spine_dir)?, &store)?;
                     journal.commit_transaction(&tx.id, after_snap)?;
 
                     println!(
@@ -2855,7 +2859,7 @@ pub async fn cli_main() -> Result<()> {
                     resolved_paths: std::collections::BTreeSet::new(),
                     timestamp_nanos: Utc::now().timestamp_nanos_opt().unwrap_or(0),
                 };
-                ms.save_to_dir(&spine_dir)?;
+                ms.save_to_dir(&head_spine_dir)?;
                 index.save_to_file(&index_path)?;
 
                 bail!("Automatic merge failed; fix conflicts and then commit the result.");
@@ -2909,12 +2913,12 @@ pub async fn cli_main() -> Result<()> {
                     commit_msg
                 );
             } else {
-                fs::write(spine_dir.join("HEAD"), format!("{}\n", cid.to_hex()))?;
+                fs::write(head_spine_dir.join("HEAD"), format!("{}\n", cid.to_hex()))?;
                 println!("Merge made by the 'three-way' strategy.");
                 println!("[detached HEAD {}] {}", &cid.to_hex()[..7], commit_msg);
             }
 
-            let after_snap = capture_snapshot(&spine_dir, &resolve_head(&spine_dir)?, &store)?;
+            let after_snap = capture_snapshot(&spine_dir, &resolve_head(&head_spine_dir)?, &store)?;
             journal.commit_transaction(&tx.id, after_snap)?;
         }
 
