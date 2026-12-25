@@ -1203,4 +1203,181 @@ mod tests {
             "line1-target\nline2\nline3\nline4\nline5-stashed\n"
         );
     }
+
+    #[test]
+    fn test_stash_apply_reinstate_index_preserves_3way_merged_oid() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path().join("repo");
+        let spine_dir = root.join(".spine");
+        fs::create_dir_all(&spine_dir).unwrap();
+
+        let store = MemoryObjectStore::new(HashAlgorithm::Blake3);
+        let mut index = Index::new();
+        let ignore = IgnoreRules::default();
+
+        let base_text = "line1\nline2\nline3\nline4\nline5\n";
+        let b_base = store
+            .write_object(ObjectType::Blob, base_text.as_bytes())
+            .unwrap();
+        let t0 = store
+            .write_object(
+                ObjectType::Tree,
+                &spine_format::serialize_tree(&[TreeEntry {
+                    mode: FileMode::Regular,
+                    name: "doc.txt".into(),
+                    object_id: b_base,
+                }]),
+            )
+            .unwrap();
+        let c0 = Commit::new_simple(
+            t0,
+            vec![],
+            "Author".into(),
+            "a@b.com".into(),
+            100,
+            "Base".into(),
+        );
+        let c0_id = store
+            .write_object(ObjectType::Commit, &serialize_commit(&c0))
+            .unwrap();
+
+        fs::write(root.join("doc.txt"), base_text).unwrap();
+        let m0 = fs::metadata(root.join("doc.txt")).unwrap();
+        let (_, s0, ms0, mn0) = metadata_to_stat(&m0);
+        index.add_or_update(IndexEntry {
+            path: "doc.txt".into(),
+            mode: FileMode::Regular,
+            file_size: s0,
+            mtime_secs: ms0,
+            mtime_nanos: mn0,
+            inode: 0,
+            object_id: b_base,
+            stage_status: StageStatus::Clean,
+        });
+
+        let stash_text = "line1\nline2\nline3\nline4\nline5-stashed\n";
+        fs::write(root.join("doc.txt"), stash_text).unwrap();
+        stash_push(
+            &root,
+            &spine_dir,
+            &mut index,
+            &store,
+            Some(&c0_id),
+            "main",
+            Some("edit line5"),
+            false,
+            &ignore,
+        )
+        .unwrap();
+
+        let target_text = "line1-target\nline2\nline3\nline4\nline5\n";
+        let b_target = store
+            .write_object(ObjectType::Blob, target_text.as_bytes())
+            .unwrap();
+        fs::write(root.join("doc.txt"), target_text).unwrap();
+        let m1 = fs::metadata(root.join("doc.txt")).unwrap();
+        let (_, s1, ms1, mn1) = metadata_to_stat(&m1);
+        index.add_or_update(IndexEntry {
+            path: "doc.txt".into(),
+            mode: FileMode::Regular,
+            file_size: s1,
+            mtime_secs: ms1,
+            mtime_nanos: mn1,
+            inode: 0,
+            object_id: b_target,
+            stage_status: StageStatus::Clean,
+        });
+
+        stash_apply(&root, &spine_dir, &mut index, &store, 0, true).unwrap();
+        let merged_on_disk = fs::read(root.join("doc.txt")).unwrap();
+        let idx_entry = index.get("doc.txt").unwrap();
+        let (_, idx_blob) = store.read_object(&idx_entry.object_id).unwrap();
+        assert_eq!(idx_blob, merged_on_disk);
+    }
+
+    #[test]
+    fn test_stash_apply_rejects_binary_nul_byte_3way_merge() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path().join("repo");
+        let spine_dir = root.join(".spine");
+        fs::create_dir_all(&spine_dir).unwrap();
+
+        let store = MemoryObjectStore::new(HashAlgorithm::Blake3);
+        let mut index = Index::new();
+        let ignore = IgnoreRules::default();
+
+        let base_bytes = b"hdr\x00v1\n";
+        let b_base = store.write_object(ObjectType::Blob, base_bytes).unwrap();
+        let t0 = store
+            .write_object(
+                ObjectType::Tree,
+                &spine_format::serialize_tree(&[TreeEntry {
+                    mode: FileMode::Regular,
+                    name: "bin.dat".into(),
+                    object_id: b_base,
+                }]),
+            )
+            .unwrap();
+        let c0 = Commit::new_simple(
+            t0,
+            vec![],
+            "Author".into(),
+            "a@b.com".into(),
+            100,
+            "Base".into(),
+        );
+        let c0_id = store
+            .write_object(ObjectType::Commit, &serialize_commit(&c0))
+            .unwrap();
+
+        fs::write(root.join("bin.dat"), base_bytes).unwrap();
+        let m0 = fs::metadata(root.join("bin.dat")).unwrap();
+        let (_, s0, ms0, mn0) = metadata_to_stat(&m0);
+        index.add_or_update(IndexEntry {
+            path: "bin.dat".into(),
+            mode: FileMode::Regular,
+            file_size: s0,
+            mtime_secs: ms0,
+            mtime_nanos: mn0,
+            inode: 0,
+            object_id: b_base,
+            stage_status: StageStatus::Clean,
+        });
+
+        fs::write(root.join("bin.dat"), b"hdr\x00v2-stash\n").unwrap();
+        stash_push(
+            &root,
+            &spine_dir,
+            &mut index,
+            &store,
+            Some(&c0_id),
+            "main",
+            Some("bin stash"),
+            false,
+            &ignore,
+        )
+        .unwrap();
+
+        let target_bytes = b"hdr-target\x00v1\n";
+        let b_target = store.write_object(ObjectType::Blob, target_bytes).unwrap();
+        fs::write(root.join("bin.dat"), target_bytes).unwrap();
+        let m1 = fs::metadata(root.join("bin.dat")).unwrap();
+        let (_, s1, ms1, mn1) = metadata_to_stat(&m1);
+        index.add_or_update(IndexEntry {
+            path: "bin.dat".into(),
+            mode: FileMode::Regular,
+            file_size: s1,
+            mtime_secs: ms1,
+            mtime_nanos: mn1,
+            inode: 0,
+            object_id: b_target,
+            stage_status: StageStatus::Clean,
+        });
+
+        let err = stash_apply(&root, &spine_dir, &mut index, &store, 0, false).unwrap_err();
+        assert!(matches!(
+            err,
+            WorktreeError::LocalChangesWouldBeOverwritten(ref p) if p == "bin.dat"
+        ));
+    }
 }
