@@ -99,6 +99,7 @@ enum Commands {
         object: String,
     },
     /// Manage repository branches
+    #[command(args_conflicts_with_subcommands = true)]
     Branch {
         /// List both remote-tracking and local branches
         #[arg(short, long)]
@@ -106,6 +107,18 @@ enum Commands {
         /// List remote-tracking branches
         #[arg(short, long)]
         remotes: bool,
+        /// Delete a merged branch
+        #[arg(short = 'd', long = "delete")]
+        delete: bool,
+        /// Force delete a branch even if unmerged
+        #[arg(short = 'D')]
+        delete_force: bool,
+        /// Rename a branch
+        #[arg(short = 'm', long = "move")]
+        rename: bool,
+        /// Positional branch arguments: <name> [start_point], or <old> <new> with -m
+        #[arg(value_name = "ARG")]
+        args: Vec<String>,
         #[command(subcommand)]
         action: Option<BranchAction>,
     },
@@ -1848,6 +1861,10 @@ pub async fn cli_main() -> Result<()> {
         Commands::Branch {
             all,
             remotes,
+            delete,
+            delete_force,
+            rename,
+            args,
             action,
         } => {
             let ctx = get_repo_context()?;
@@ -1857,7 +1874,47 @@ pub async fn cli_main() -> Result<()> {
             let spine_dir = ctx.primary_spine_dir;
             let mut journal = Journal::new(spine_dir.join("journal"))?;
 
-            let action = action.unwrap_or(BranchAction::List);
+            let action = if let Some(act) = action {
+                if delete || delete_force || rename || !args.is_empty() {
+                    bail!("fatal: Cannot combine branch subcommand with -d/-D/-m or positional arguments.");
+                }
+                act
+            } else if delete || delete_force {
+                if args.len() != 1 {
+                    bail!("fatal: branch deletion requires exactly one branch name.");
+                }
+                BranchAction::Delete {
+                    name: args[0].clone(),
+                    force: delete_force,
+                }
+            } else if rename {
+                if args.len() == 1 {
+                    let current = state.head_ref_name.clone().ok_or_else(|| {
+                        anyhow::anyhow!("fatal: Cannot rename detached HEAD without specifying old branch name.")
+                    })?;
+                    BranchAction::Rename {
+                        old_name: current,
+                        new_name: args[0].clone(),
+                    }
+                } else if args.len() == 2 {
+                    BranchAction::Rename {
+                        old_name: args[0].clone(),
+                        new_name: args[1].clone(),
+                    }
+                } else {
+                    bail!("fatal: branch rename (-m) requires [<old>] <new>.");
+                }
+            } else if !args.is_empty() {
+                if args.len() > 2 {
+                    bail!("fatal: too many arguments for branch creation: expected <name> [<start-point>].");
+                }
+                BranchAction::Create {
+                    name: args[0].clone(),
+                    from: args.get(1).cloned(),
+                }
+            } else {
+                BranchAction::List
+            };
 
             match action {
                 BranchAction::List => {

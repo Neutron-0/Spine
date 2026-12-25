@@ -38,10 +38,27 @@
 - **Verified:** `cargo test --workspace` (exit 0, 0 warnings).
 
 ### Iteration 5 — `spine-web` URL Deep-Linking & File Upload
-- **Commit:** `spine-web` (local commit)
+- **Commit:** `spine-web` (`9f0e85b`)
 - Added `?path=...&file=...` URL state initialization and `history.replaceState` synchronization in `repo-view.tsx`.
 - Added in-UI `"Upload"` button in `repo-view.tsx` with 2 MB limit validation and pre-filled commit modal.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 6 — CLI `commit --allow-empty`, `branch -a/-r`, Issue/PR Editing API & Repo Ownership Transfer
+- **Commits:** `Spine` (`af9f54c`), `spine-web` (`d970d50`)
+- Added `--allow-empty` to `Commands::Commit`, `-a`/`-r` remote-tracking branch listing to `Commands::Branch`, Issue/PR `title`/`body` `PATCH` editing APIs, and `transferTo` ownership transfer in `PATCH /api/v1/repos/[owner]/[name]`.
+
+### Iteration 7 — Incremental SHA-256 Push & Chunked Batching
+- **Commits:** `Spine` (`5a435c9`), `spine-web` (`c68e00e`)
+- Added `?hashes=1` SHA-256 manifest to `GET /api/v1/repos/[owner]/[name]/files` and incremental SHA-256 diffing + 400-op / 8 MB chunked batching in `cmd_forge_push`.
+
+### Iteration 8 — Inline Issue & PR Editing UI + Binary Blame Unit Test
+- **Commits:** `Spine` (`b9d2fd0`), `spine-web` (`559f258`)
+- Added inline Edit forms to `issues-view.tsx` and `pull-requests-view.tsx` + `test_compute_blame_rejects_binary_file` in `blame.rs`.
+
+### Iteration 9 — Code Review Hardening (Iterations 6–8)
+- **Commits:** `Spine` (`3d04c86`), `spine-web` (`e7a95d9`)
+- Fixed `commit --allow-empty` on non-unborn `HEAD`, deduplicated `sha2` dev-dependency, added `TempDirGuard` in `blame.rs`, guarded `path.is_file()` in `collect_rel_ref_names`, bailed on non-404/non-200 manifest fetch in `cmd_forge_push`, reset stale issue/PR edit state on navigation, locked merged PR edits, handled empty-branch `?hashes=1`, and made `notif.href` updates case-insensitive + cleaned transferred owner from `collaborators`.
+- **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).

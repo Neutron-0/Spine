@@ -122,3 +122,52 @@ fn test_branch_management_and_safe_switching() {
     assert!(ok);
     assert!(out.contains("Deleted branch feature-c."));
 }
+
+#[test]
+fn test_branch_git_style_flags_and_positionals() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+
+    let (ok, _, _) = run_spine(root, &["init"]);
+    assert!(ok);
+    fs::write(root.join("base.txt"), "base\n").unwrap();
+    let (ok, _, _) = run_spine(root, &["add", "."]);
+    assert!(ok);
+    let (ok, _, _) = run_spine(root, &["commit", "-m", "base commit"]);
+    assert!(ok);
+
+    // Positional create: `spine branch topic`
+    let (ok, _, err) = run_spine(root, &["branch", "topic"]);
+    assert!(ok, "positional branch create failed: {}", err);
+
+    // Switch to topic and make an unmerged commit
+    let (ok, _, err) = run_spine(root, &["switch", "topic"]);
+    assert!(ok, "switch topic failed: {}", err);
+    fs::write(root.join("topic.txt"), "topic\n").unwrap();
+    let (ok, _, _) = run_spine(root, &["add", "."]);
+    assert!(ok);
+    let (ok, _, _) = run_spine(root, &["commit", "-m", "topic commit"]);
+    assert!(ok);
+
+    // Rename current branch with single-arg `-m`
+    let (ok, _, err) = run_spine(root, &["branch", "-m", "topic-v2"]);
+    assert!(ok, "branch -m current failed: {}", err);
+
+    // Rename with two-arg `-m`
+    let (ok, _, err) = run_spine(root, &["branch", "-m", "topic-v2", "topic-v3"]);
+    assert!(ok, "branch -m two-arg failed: {}", err);
+
+    // Switch back to main
+    let (ok, _, _) = run_spine(root, &["switch", "main"]);
+    assert!(ok);
+
+    // `-d` rejects unmerged branch
+    let (ok, _, err) = run_spine(root, &["branch", "-d", "topic-v3"]);
+    assert!(!ok);
+    assert!(err.contains("not fully merged"));
+
+    // `-D` force-deletes unmerged branch
+    let (ok, out, err) = run_spine(root, &["branch", "-D", "topic-v3"]);
+    assert!(ok, "branch -D failed: {}", err);
+    assert!(out.contains("Deleted branch topic-v3."));
+}
