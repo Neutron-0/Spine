@@ -2933,7 +2933,10 @@ pub async fn cli_main() -> Result<()> {
         }
 
         Commands::Undo { list } => {
-            let (worktree_root, spine_dir) = find_repo_root()?;
+            let ctx = get_repo_context()?;
+            let worktree_root = ctx.worktree_root;
+            let head_spine_dir = ctx.spine_dir;
+            let spine_dir = ctx.primary_spine_dir;
             let config = load_repo_config(&spine_dir)?;
             let store = open_store(&spine_dir, &config)?;
             let mut journal = Journal::new(spine_dir.join("journal"))?;
@@ -2957,7 +2960,8 @@ pub async fn cli_main() -> Result<()> {
             }
 
             let to_undo = journal.plan_undo()?;
-            let before_snap = capture_snapshot(&spine_dir, &resolve_head(&spine_dir)?, &store)?;
+            let before_snap =
+                capture_snapshot(&spine_dir, &resolve_head(&head_spine_dir)?, &store)?;
 
             let tx = journal.prepare_transaction(
                 OperationKind::Undo,
@@ -2968,7 +2972,8 @@ pub async fn cli_main() -> Result<()> {
 
             restore_snapshot(&worktree_root, &spine_dir, &store, &to_undo.before_state)?;
 
-            let after_snap = capture_snapshot(&spine_dir, &resolve_head(&spine_dir)?, &store)?;
+            let after_snap =
+                capture_snapshot(&spine_dir, &resolve_head(&head_spine_dir)?, &store)?;
             journal.commit_transaction(&tx.id, after_snap)?;
 
             println!(
@@ -2979,7 +2984,9 @@ pub async fn cli_main() -> Result<()> {
         }
 
         Commands::Redo => {
-            let (worktree_root, spine_dir) = find_repo_root()?;
+            let ctx = get_repo_context()?;
+            let worktree_root = ctx.worktree_root;
+            let spine_dir = ctx.primary_spine_dir;
             let config = load_repo_config(&spine_dir)?;
             let store = open_store(&spine_dir, &config)?;
             let mut journal = Journal::new(spine_dir.join("journal"))?;
@@ -3011,7 +3018,8 @@ pub async fn cli_main() -> Result<()> {
         }
 
         Commands::Fsck => {
-            let (_, spine_dir) = find_repo_root()?;
+            let ctx = get_repo_context()?;
+            let spine_dir = ctx.primary_spine_dir;
             let config = load_repo_config(&spine_dir)?;
             let store = open_store(&spine_dir, &config)?;
 
@@ -3093,7 +3101,8 @@ pub async fn cli_main() -> Result<()> {
         }
 
         Commands::CountObjects => {
-            let (_worktree_root, spine_dir) = find_repo_root()?;
+            let ctx = get_repo_context()?;
+            let spine_dir = ctx.primary_spine_dir;
             let config = load_repo_config(&spine_dir)?;
             let store = open_store(&spine_dir, &config)?;
             let summary = store.count_objects();
@@ -3121,7 +3130,8 @@ pub async fn cli_main() -> Result<()> {
         }
 
         Commands::Pack { action } => {
-            let (_worktree_root, spine_dir) = find_repo_root()?;
+            let ctx = get_repo_context()?;
+            let spine_dir = ctx.primary_spine_dir;
             let config = load_repo_config(&spine_dir)?;
             let store = open_store(&spine_dir, &config)?;
 
@@ -3648,7 +3658,8 @@ pub async fn cli_main() -> Result<()> {
         }
 
         Commands::Fetch { remote, all } => {
-            let (_worktree_root, spine_dir) = find_repo_root()?;
+            let ctx = get_repo_context()?;
+            let spine_dir = ctx.primary_spine_dir;
             let config_path = spine_dir.join("spine.toml");
             let config = SpineConfig::load_from_file(&config_path)?;
             let store = open_store(&spine_dir, &config)?;
@@ -3749,7 +3760,10 @@ pub async fn cli_main() -> Result<()> {
             force,
             force_with_lease,
         } => {
-            let (_worktree_root, spine_dir) = find_repo_root()?;
+            let ctx = get_repo_context()?;
+            let _worktree_root = ctx.worktree_root;
+            let head_spine_dir = ctx.spine_dir;
+            let spine_dir = ctx.primary_spine_dir;
             let config_path = spine_dir.join("spine.toml");
             let config = SpineConfig::load_from_file(&config_path)?;
 
@@ -3763,7 +3777,7 @@ pub async fn cli_main() -> Result<()> {
             let target_branch = match branch {
                 Some(b) => b,
                 None => {
-                    let head_content = fs::read_to_string(spine_dir.join("HEAD"))?;
+                    let head_content = fs::read_to_string(head_spine_dir.join("HEAD"))?;
                     if let Some(rest) = head_content.strip_prefix("ref: refs/heads/") {
                         rest.trim().to_string()
                     } else {

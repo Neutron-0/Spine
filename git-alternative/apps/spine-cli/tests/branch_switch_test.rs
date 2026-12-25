@@ -207,3 +207,46 @@ fn test_tag_git_style_flags_and_positionals() {
     let (ok, _, _) = run_spine(root, &["tag", "-d", "-a", "v0.2.0"]);
     assert!(!ok);
 }
+
+#[test]
+fn test_linked_worktree_cli_workflow() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("main-repo");
+    fs::create_dir_all(&root).unwrap();
+
+    let (ok, _, _) = run_spine(&root, &["init"]);
+    assert!(ok);
+    fs::write(root.join("app.txt"), "v1\n").unwrap();
+    let (ok, _, _) = run_spine(&root, &["add", "."]);
+    assert!(ok);
+    let (ok, _, _) = run_spine(&root, &["commit", "-m", "initial"]);
+    assert!(ok);
+
+    // Create linked worktree on a new branch
+    let wt_dir = dir.path().join("wt-feature");
+    let wt_str = wt_dir.to_string_lossy().to_string();
+    let (ok, _, err) = run_spine(&root, &["worktree", "add", &wt_str, "feature-wt"]);
+    assert!(ok, "worktree add failed: {}", err);
+
+    // Run status, add, diff, commit inside the linked worktree
+    fs::write(wt_dir.join("wt_file.txt"), "from linked worktree\n").unwrap();
+    let (ok, out, err) = run_spine(&wt_dir, &["status", "--short"]);
+    assert!(ok, "status in linked worktree failed: {}", err);
+    assert!(out.contains("wt_file.txt"));
+
+    let (ok, _, err) = run_spine(&wt_dir, &["add", "wt_file.txt"]);
+    assert!(ok, "add in linked worktree failed: {}", err);
+
+    let (ok, out, err) = run_spine(&wt_dir, &["diff", "--staged"]);
+    assert!(ok, "diff --staged in linked worktree failed: {}", err);
+    assert!(out.contains("from linked worktree"));
+
+    let (ok, _, err) = run_spine(&wt_dir, &["commit", "-m", "worktree commit"]);
+    assert!(ok, "commit in linked worktree failed: {}", err);
+
+    // Primary repo should still be on main without wt_file.txt, and able to merge feature-wt
+    assert!(!root.join("wt_file.txt").exists());
+    let (ok, _, err) = run_spine(&root, &["merge", "feature-wt"]);
+    assert!(ok, "merge feature-wt failed: {}", err);
+    assert!(root.join("wt_file.txt").exists());
+}
