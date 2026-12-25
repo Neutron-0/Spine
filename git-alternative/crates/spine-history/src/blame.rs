@@ -243,3 +243,42 @@ pub fn compute_blame<S: ObjectStore>(
         lines: blame_lines,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use spine_core::{Commit, HashAlgorithm, TreeEntry};
+    use spine_format::{serialize_commit, serialize_tree};
+    use spine_object_store::FileSystemObjectStore;
+
+    #[test]
+    fn test_compute_blame_rejects_binary_file() {
+        let dir = std::env::temp_dir().join(format!("spine-blame-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = FileSystemObjectStore::new(&dir, HashAlgorithm::Blake3, 3).unwrap();
+        let blob_id = store
+            .write_object(ObjectType::Blob, b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+            .unwrap();
+        let tree_bytes = serialize_tree(&[TreeEntry {
+            mode: FileMode::Regular,
+            name: "image.png".into(),
+            object_id: blob_id,
+        }]);
+        let tree_id = store.write_object(ObjectType::Tree, &tree_bytes).unwrap();
+        let commit = Commit::new_simple(
+            tree_id,
+            vec![],
+            "tester".into(),
+            "tester@spine.local".into(),
+            1,
+            "add binary".into(),
+        );
+        let commit_id = store
+            .write_object(ObjectType::Commit, &serialize_commit(&commit))
+            .unwrap();
+
+        let err = compute_blame(&store, &commit_id, "image.png").unwrap_err();
+        assert!(matches!(err, BlameError::BinaryFile(ref p) if p == "image.png"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
