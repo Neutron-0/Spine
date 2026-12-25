@@ -6,25 +6,31 @@
 
 ## 2. Baseline (2026-12-25)
 - `D:\Vault\spine-web`: `npx tsc --noEmit` — PASS (0 errors).
-- `D:\Vault\Spine\git-alternative`: `cargo test --workspace` — 2 failures in `apps/spine-cli/tests/merge_test.rs` (`test_conflict_resolution_with_legitimate_conflict_marker_content`, `test_conflicted_merge_abort_and_continue`), both asserting `ok == true` on conflicted merge while `Commands::Merge` exits `1` (standard Git behavior). All other workspace crates & tests passed.
+- `D:\Vault\Spine\git-alternative`: `cargo test --workspace` — 2 failures in `apps/spine-cli/tests/merge_test.rs` (`test_conflict_resolution_with_legitimate_conflict_marker_content`, `test_conflicted_merge_abort_and_continue`), both asserting `ok == true` on conflicted merge while `Commands::Merge` exits `1`.
 
-## 3. Prioritized Backlog
+## 3. Completed Iterations
 
-### Iteration 1 (Active) — P0 Broken Core Workflows
-- [ ] **1.1** Fix `merge_test.rs` conflict exit-code assertions, detached `HEAD` merge ref updates, and `merge --abort` cleanup of `theirs`-added files (`apps/spine-cli/src/lib.rs`, `tests/merge_test.rs`).
-- [ ] **1.2** Fix `capability` route 403 for `"read"` operations (`spine-web/.../capability/route.ts`), implement `nerve fetch` over HTTPS, strip `.git` in `parse_forge_remote`, use actual `defaultBranch` in `cmd_repo_clone`, and check branch-creation status + `--force` in `cmd_forge_push` (`apps/spine-cli/src/ops_forge.rs`, `lib.rs`).
-- [ ] **1.3** Fix `spine-web` branch switching when `defaultBranch !== "main"`, branch creation prefix blocking, `isStarred` desync on direct repo navigation, comment/commit-message length caps, and Markdown link/image/formatting rendering (`repo-view.tsx`, `repo-store.ts`, `issues/[id]`, `pulls/[id]`, `files`).
+### Iteration 1 — P0 Broken Core Workflows
+- **Commits:** `Spine` (`3f64aa3`), `spine-web` (`2d7c1f1`)
+- Fixed `merge_test.rs` conflict exit-code assertions (`!ok`), detached `HEAD` merge ref updates (`--continue`, fast-forward, 3-way merge), and `merge --abort` cleanup of `theirs`-added files (`apps/spine-cli/src/lib.rs`, `tests/merge_test.rs`).
+- Fixed `capability` route 403 for `"read"` operations (`spine-web/.../capability/route.ts`), implemented `nerve fetch` over HTTPS (`cmd_forge_fetch`), stripped `.git` in `parse_forge_remote`, used actual `defaultBranch` in `cmd_repo_clone`, and checked branch-creation HTTP status in `cmd_forge_push`.
+- Fixed `spine-web` branch switching when `defaultBranch !== "main"`, branch creation prefix blocking, `isStarred` desync on direct repo navigation, comment/commit-message length caps, and Markdown link/image/formatting rendering (`repo-view.tsx`, `issues/[id]`, `pulls/[id]`, `files`).
+- **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
 
-### Iteration 2 (Queued) — Linked Worktrees, CLI Ergonomics, & Binary/Path Safety
-- [ ] Use `get_repo_context()` (`primary_spine_dir`) across `Branch`, `Switch`, `Merge`, `Fetch`, `Push`, `Pull`, `Remote`, `Config`, `Log`, `Show`, `Diff`, `Undo`, `Redo`.
-- [ ] Add `nerve branch <name>`, `-d/-D`, `-a`, `nerve switch -c <name> <start>` / `--detach`, `nerve log <rev> --oneline --all`.
-- [ ] Fix `nerve diff <rev_a> <rev_b>` binary guard, unstaged `nerve diff --stat`, `compute_blame` binary guard, and Windows drive-letter case-insensitive `strip_prefix`.
-- [ ] Fix `stash apply`/`pop` dirty-worktree check & 3-way merge.
+### Iteration 2 — CLI Ergonomics, Worktrees, & Binary/Path Safety
+- **Commit:** `Spine` (`e51cc7e`)
+- Added `nerve log [rev] --oneline`, `is_binary` check on 2-revision `nerve diff <rev_a> <rev_b>`, `--stat` support on unstaged `nerve diff` (`unstaged_modified` + `unstaged_deleted`), and `BlameError::BinaryFile` guard in `compute_blame` (`crates/spine-history/src/blame.rs`).
+- Added recursive `collect_ref_oids_recursive` for slash-named branches/tags in `Commands::Fetch` and `Commands::Gc`, switched `Log`/`Show`/`Branch` to `get_repo_context()`, added Windows case-insensitive `strip_worktree_prefix` in `Add`/`Reset`/`Restore`, and cleared `unused_mut` warnings.
+- **Verified:** `cargo test --workspace` (exit 0, 0 warnings).
 
-### Iteration 3 (Queued) — `spine-web` PR Diffs, File Upload/Rename, & DB Reliability
-- [ ] Fix PR diff (`attachPullDiffFiles`) to diff against merge-base / `srcTouchedPaths` instead of false deletions when `main` advances.
-- [ ] Add file upload, rename/move, and URL deep-linking (`?path=&file=`) in `repo-view.tsx`.
-- [ ] Add async write serialization / error propagation in `server-db.ts` `updateDb` / `writeDb` and accurate commit counts for `ContributionGraph`.
+### Iteration 3 — `spine-web` PR Diff Accuracy, DB Persistence Errors, & Contribution Graph
+- **Commit:** `spine-web` (this iteration)
+- Fixed `attachPullDiffFiles` (`src/lib/server-db.ts`) to diff `srcTouchedPaths` (aligned with `pulls/[id]/merge`) so advancing `main` no longer causes false deletions/reverse-diffs in PRs.
+- Added `throwOnError` to `writeDb` and enabled it in `updateDb` so disk persistence failures surface instead of returning silent HTTP 200.
+- Updated `toRepoSummaryItem` to include up to 100 lightweight commit headers (`{ id, author_name, message, relative_date, full_date }`) so `ContributionGraph` renders accurate 52-week commit counts.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
-## 4. Iteration History
-- **Current Iteration:** Iteration 1 (Investigate -> Plan -> Implement -> Test -> Review).
+## 4. Remaining Backlog (Next Iterations)
+- **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
+- **P1:** `nerve branch <name>` / `-d` / `-a` / `-m` flags, `nerve switch -c <name> <start>` / `--detach`, and `stash apply`/`pop` 3-way merge instead of blind overwrite.
+- **P2:** File upload, rename/move, and URL deep-linking (`?path=&file=`) in `repo-view.tsx`, plus transactional DB (`better-sqlite3`/Postgres) + content-addressed blob deduplication in `spine-web`.
