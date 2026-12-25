@@ -167,8 +167,19 @@
 - **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 28 — `Commands::Diff` Deduplication with `print_tree_change_diff`
-- **Commit:** `Spine` (local commit)
+- **Commit:** `Spine` (`c89ed58`)
 - Replaced duplicated 2-revision and `--staged` diff loops in `Commands::Diff` (`apps/spine-cli/src/lib.rs`) with `print_tree_change_diff`.
+- **Verified:** `cargo test --workspace` (exit 0, 0 warnings).
+
+### Iteration 29 — Repository Creation Description Cap
+- **Commit:** `spine-web` (`6f58f7b`)
+- Capped `description` at 500 characters in `POST /api/v1/repos` (`src/app/api/v1/repos/route.ts`).
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 30 — Code Review Hardening (`Diff --staged` & `ops_lfs::status`)
+- **Commit:** `Spine` (local commit)
+- Deduplicated the `else if staged` branch in `Commands::Diff` (`apps/spine-cli/src/lib.rs`) using `print_tree_change_diff`.
+- Updated `ops_lfs::status` (and `verify`/`prune`/`push` in `apps/spine-cli/src/ops_lfs.rs`) to use `resolve_primary_spine_dir(repo_root)?` so worktree resolution errors propagate instead of falling back.
 - **Verified:** `cargo test --workspace` (exit 0, 0 warnings).
 
 ## 4. Remaining Backlog (For Future Iterations)

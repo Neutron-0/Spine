@@ -86,7 +86,7 @@ pub fn status(repo_root: &Path) -> Result<()> {
         println!("No .spinelfs file found. (Run 'spine lfs track <pattern>' to start tracking)");
     }
 
-    let artifacts_dir = get_artifacts_dir(repo_root);
+    let artifacts_dir = resolve_primary_spine_dir(repo_root)?.join("artifacts");
     let chunks_dir = artifacts_dir.join("chunks");
     let manifests_dir = artifacts_dir.join("manifests");
 
@@ -260,7 +260,7 @@ pub fn verify(repo_root: &Path) -> Result<()> {
 /// Performs garbage collection on unreferenced chunks
 pub fn prune(repo_root: &Path, dry_run: bool) -> Result<()> {
     let store = get_artifact_store(repo_root)?;
-    let artifacts_dir = get_artifacts_dir(repo_root);
+    let artifacts_dir = resolve_primary_spine_dir(repo_root)?.join("artifacts");
 
     let active_manifest_ids = load_all_manifest_ids(&artifacts_dir)?;
     let all_chunk_hashes = load_all_chunk_hashes(&artifacts_dir)?;
@@ -320,7 +320,7 @@ pub fn resolve_remote_store(repo_root: &Path, remote: &str) -> Result<LocalArtif
 pub fn push(repo_root: &Path, remote: &str) -> Result<()> {
     let local_store = get_artifact_store(repo_root)?;
     let remote_store = resolve_remote_store(repo_root, remote)?;
-    let artifacts_dir = get_artifacts_dir(repo_root);
+    let artifacts_dir = resolve_primary_spine_dir(repo_root)?.join("artifacts");
 
     let manifest_ids = load_all_manifest_ids(&artifacts_dir)?;
     let mut pushed_manifests = 0;
