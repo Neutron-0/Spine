@@ -705,22 +705,21 @@ pub async fn cmd_forge_push(
         );
     }
 
-    // Fetch current remote file list so we detect deletions
+    // Fetch current remote file hashes so we only upload changed/added files and detect deletions
     let files_list_url = format!(
-        "{}/api/v1/repos/{}/{}/files?branch={}",
+        "{}/api/v1/repos/{}/{}/files?branch={}&hashes=1",
         host, owner, repo, branch
     );
-    let mut remote_files = std::collections::BTreeSet::new();
+    let mut remote_hashes: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
     if let Ok((200, list_body)) =
         http_request("GET", &files_list_url, None, Some(&creds.token)).await
     {
         if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&list_body) {
-            if let Some(arr) = parsed["files"].as_array() {
-                for item in arr {
-                    if item["type"].as_str() == Some("file") {
-                        if let Some(p) = item["path"].as_str() {
-                            remote_files.insert(p.trim_start_matches('/').to_string());
-                        }
+            if let Some(obj) = parsed["hashes"].as_object() {
+                for (k, v) in obj {
+                    if let Some(h) = v.as_str() {
+                        remote_hashes.insert(k.trim_start_matches('/').to_string(), h.to_string());
                     }
                 }
             }
@@ -731,6 +730,16 @@ pub async fn cmd_forge_push(
     for (rel_path, (_mode, blob_oid)) in &head_files {
         let norm_path = rel_path.replace('\\', "/");
         let (_, raw_bytes) = store.read_object(blob_oid)?;
+        if let Some(remote_hash) = remote_hashes.get(&norm_path) {
+            use sha2::Digest;
+            let local_hash: String = sha2::Sha256::digest(&raw_bytes)
+                .iter()
+                .map(|b| format!("{:02x}", b))
+                .collect();
+            if &local_hash == remote_hash {
+                continue;
+            }
+        }
         match String::from_utf8(raw_bytes) {
             Ok(text) => upserts.push(serde_json::json!({
                 "path": norm_path,
@@ -743,9 +752,10 @@ pub async fn cmd_forge_push(
         }
     }
 
-    let deletes: Vec<String> = remote_files
-        .into_iter()
-        .filter(|rp| !local_paths.contains(rp))
+    let deletes: Vec<String> = remote_hashes
+        .keys()
+        .filter(|rp| !local_paths.contains(*rp))
+        .cloned()
         .collect();
 
     if upserts.is_empty() && deletes.is_empty() {
@@ -753,18 +763,62 @@ pub async fn cmd_forge_push(
         return Ok(());
     }
 
+    let total_upserts = upserts.len();
+    let total_deletes = deletes.len();
     let batch_url = format!("{}/api/v1/repos/{}/{}/commits", host, owner, repo);
-    let batch_payload = serde_json::json!({
-        "branch": branch,
-        "message": commit_msg,
-        "upserts": upserts,
-        "deletes": deletes,
-    })
-    .to_string();
-    let (status, resp_body) =
-        http_request("POST", &batch_url, Some(&batch_payload), Some(&creds.token)).await?;
-    if status != 200 {
-        bail!("Batch push failed (HTTP {}): {}", status, resp_body);
+
+    // Chunk into batches of <= 400 operations and <= 8 MB JSON payload
+    let mut upsert_iter = upserts.into_iter().peekable();
+    let mut delete_iter = deletes.into_iter().peekable();
+    let mut batch_idx = 0usize;
+    let mut any_changed = false;
+
+    while upsert_iter.peek().is_some() || delete_iter.peek().is_some() {
+        batch_idx += 1;
+        let mut chunk_upserts = Vec::new();
+        let mut chunk_deletes = Vec::new();
+        let mut est_bytes = 0usize;
+
+        while let Some(u) = upsert_iter.peek() {
+            let item_len = u.to_string().len() + 2;
+            if !chunk_upserts.is_empty()
+                && (chunk_upserts.len() >= 400 || est_bytes + item_len > 8 * 1024 * 1024)
+            {
+                break;
+            }
+            est_bytes += item_len;
+            chunk_upserts.push(upsert_iter.next().unwrap());
+        }
+        while chunk_upserts.len() + chunk_deletes.len() < 400 {
+            if let Some(d) = delete_iter.next() {
+                chunk_deletes.push(d);
+            } else {
+                break;
+            }
+        }
+
+        let msg = if batch_idx == 1 && upsert_iter.peek().is_none() && delete_iter.peek().is_none()
+        {
+            commit_msg.clone()
+        } else {
+            format!("{} (batch {})", commit_msg, batch_idx)
+        };
+        let batch_payload = serde_json::json!({
+            "branch": branch,
+            "message": msg,
+            "upserts": chunk_upserts,
+            "deletes": chunk_deletes,
+        })
+        .to_string();
+        let (status, resp_body) =
+            http_request("POST", &batch_url, Some(&batch_payload), Some(&creds.token)).await?;
+        if status != 200 {
+            bail!("Batch push failed (HTTP {}): {}", status, resp_body);
+        }
+        let parsed: serde_json::Value = serde_json::from_str(&resp_body).unwrap_or_default();
+        if parsed["unchanged"].as_bool() != Some(true) {
+            any_changed = true;
+        }
     }
 
     let remote_ref = spine_dir.join("refs").join("remotes").join("origin").join(branch);
@@ -773,17 +827,17 @@ pub async fn cmd_forge_push(
     }
     let _ = std::fs::write(&remote_ref, format!("{}\n", head_oid.to_hex()));
 
-    let parsed: serde_json::Value = serde_json::from_str(&resp_body).unwrap_or_default();
-    if parsed["unchanged"].as_bool() == Some(true) {
+    if !any_changed {
         println!("Everything up-to-date on {}/{} ({})", owner, repo, branch);
     } else {
         println!(
-            "Pushed atomic commit to {}/{} (branch '{}': {} file(s), {} delete(s))",
+            "Pushed atomic commit(s) to {}/{} (branch '{}': {} file(s), {} delete(s), {} batch(es))",
             owner,
             repo,
             branch,
-            upserts.len(),
-            deletes.len()
+            total_upserts,
+            total_deletes,
+            batch_idx
         );
     }
     Ok(())

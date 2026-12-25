@@ -39,6 +39,7 @@ spine-cluster.workspace = true
 spine-artifact.workspace = true
 spine-migration.workspace = true
 blake3.workspace = true
+sha2.workspace = true
 
 tokio = { workspace = true, features = ["full"] }
 clap.workspace = true
@@ -63,3 +64,4 @@ hex.workspace = true
 rand.workspace = true
 ed25519-dalek.workspace = true
 blake3.workspace = true
+sha2.workspace = true
