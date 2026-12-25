@@ -143,9 +143,21 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 24 — Code Review Hardening (Iterations 21–23)
-- **Commits:** `Spine` (local commit), `spine-web` (local commit)
+- **Commits:** `Spine` (`b68d9c8`), `spine-web` (`dedfa10`)
 - Added `resolve_primary_spine_dir` in `apps/spine-cli/src/ops_lfs.rs` (via `spine_worktree::resolve_worktree_context`) so `get_artifacts_dir` and `resolve_remote_store` resolve `primary_spine_dir` in linked worktrees.
 - Updated `POST /api/v1/repos/[owner]/[name]/commits` to build an `O(1)` `dirPrefixes` index and compute diffs from `branch.fileContents` vs `nextContents` (eliminating duplicate delete+add diffs for same-path operations), and aligned `PUT /files` `commitMessage` whitespace fallback.
+- **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 25 — `nerve show` Unified Diff & `--stat` + `archive` `hasOwn` Guard
+- **Commits:** `Spine` (`3918a9e`), `spine-web` (`ee0b1b0`)
+- Updated `Commands::Show` (`apps/spine-cli/src/lib.rs`) to support `--stat` and print unified diffs against `parents[0]` (with binary guard) below the `Tree contents` summary.
+- Added `hasOwn(repo.branches, repo.defaultBranch)` in `GET /api/v1/repos/[owner]/[name]/archive`.
+- **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 26 — Code Review Hardening (Iterations 24–25)
+- **Commits:** `Spine` (local commit), `spine-web` (local commit)
+- Propagated parent-commit read errors in `Commands::Show` (`apps/spine-cli/src/lib.rs`) and worktree-context resolution errors in `ops_lfs::get_artifact_store` / `resolve_remote_store` (`apps/spine-cli/src/ops_lfs.rs`).
+- Capped fallback `commitMessage` at 1024 chars in `files/route.ts` `PUT` and `DELETE`.
 - **Verified:** `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)

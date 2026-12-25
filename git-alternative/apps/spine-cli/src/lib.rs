@@ -1873,9 +1873,9 @@ pub async fn cli_main() -> Result<()> {
 
             let mut parent_files = BTreeMap::new();
             if let Some(parent_cid) = commit.parents.first() {
-                if let Ok(parent_commit) = get_commit(&store, parent_cid) {
-                    flatten_tree(&store, &parent_commit.root_tree, "", &mut parent_files)?;
-                }
+                let parent_commit = get_commit(&store, parent_cid)
+                    .with_context(|| format!("Failed to read parent commit {}", parent_cid))?;
+                flatten_tree(&store, &parent_commit.root_tree, "", &mut parent_files)?;
             }
 
             let mut tree_files = BTreeMap::new();

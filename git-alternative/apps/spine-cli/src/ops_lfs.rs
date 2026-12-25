@@ -7,19 +7,20 @@ use std::fs::{self, File};
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
 
-fn resolve_primary_spine_dir(repo_root: &Path) -> PathBuf {
-    if let Ok((_, _, primary_spine_dir, _)) = spine_worktree::resolve_worktree_context(repo_root) {
-        return primary_spine_dir;
-    }
-    repo_root.join(".spine")
+fn resolve_primary_spine_dir(repo_root: &Path) -> Result<PathBuf> {
+    let (_, _, primary_spine_dir, _) = spine_worktree::resolve_worktree_context(repo_root)
+        .map_err(|e| anyhow::anyhow!("Failed to resolve Spine worktree context: {}", e))?;
+    Ok(primary_spine_dir)
 }
 
 pub fn get_artifacts_dir(repo_root: &Path) -> PathBuf {
-    resolve_primary_spine_dir(repo_root).join("artifacts")
+    resolve_primary_spine_dir(repo_root)
+        .unwrap_or_else(|_| repo_root.join(".spine"))
+        .join("artifacts")
 }
 
 pub fn get_artifact_store(repo_root: &Path) -> Result<LocalArtifactStore> {
-    let dir = get_artifacts_dir(repo_root);
+    let dir = resolve_primary_spine_dir(repo_root)?.join("artifacts");
     LocalArtifactStore::new(dir).context("Failed to open local artifact store")
 }
 
@@ -288,7 +289,7 @@ pub fn prune(repo_root: &Path, dry_run: bool) -> Result<()> {
 }
 
 pub fn resolve_remote_store(repo_root: &Path, remote: &str) -> Result<LocalArtifactStore> {
-    let spine_dir = resolve_primary_spine_dir(repo_root);
+    let spine_dir = resolve_primary_spine_dir(repo_root)?;
     let config_path = spine_dir.join("spine.toml");
     let url = if config_path.exists() {
         if let Ok(config) = spine_config::SpineConfig::load_from_file(&config_path) {
