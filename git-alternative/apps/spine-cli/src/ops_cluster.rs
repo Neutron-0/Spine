@@ -4,8 +4,11 @@ use spine_cluster::placement::PlacementScheduler;
 use spine_cluster::protocol::{ClusterRpcRequest, ClusterRpcResponse};
 use spine_cluster::store::{CoordinatorStore, FileBackedCoordinatorStore};
 use std::path::Path;
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+
+const COORDINATOR_RPC_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub fn default_coordinator_addr() -> String {
     std::env::var("SPINE_COORDINATOR_ADDR").unwrap_or_else(|_| "127.0.0.1:9000".to_string())
@@ -15,32 +18,38 @@ pub async fn send_coordinator_rpc(
     addr: &str,
     req: &ClusterRpcRequest,
 ) -> Result<ClusterRpcResponse> {
-    let mut stream = TcpStream::connect(addr)
+    let mut stream = tokio::time::timeout(COORDINATOR_RPC_TIMEOUT, TcpStream::connect(addr))
         .await
+        .with_context(|| format!("Timed out connecting to coordinator at {}", addr))?
         .with_context(|| format!("Connecting to coordinator at {}", addr))?;
 
     let req_bytes = req.to_bytes()?;
     let req_len = (req_bytes.len() as u32).to_be_bytes();
-    stream.write_all(&req_len).await?;
-    stream.write_all(&req_bytes).await?;
-    stream.flush().await?;
+    let resp_body = tokio::time::timeout(COORDINATOR_RPC_TIMEOUT, async {
+        stream.write_all(&req_len).await?;
+        stream.write_all(&req_bytes).await?;
+        stream.flush().await?;
 
-    let mut len_buf = [0u8; 4];
-    stream.read_exact(&mut len_buf).await?;
-    let resp_len = u32::from_be_bytes(len_buf) as usize;
-    if resp_len == 0 {
-        anyhow::bail!("Coordinator returned empty RPC frame");
-    }
-    if resp_len > spine_cluster::protocol::MAX_CLUSTER_RPC_FRAME_BYTES {
-        anyhow::bail!(
-            "Coordinator RPC response frame ({} bytes) exceeds maximum ({} bytes)",
-            resp_len,
-            spine_cluster::protocol::MAX_CLUSTER_RPC_FRAME_BYTES
-        );
-    }
+        let mut len_buf = [0u8; 4];
+        stream.read_exact(&mut len_buf).await?;
+        let resp_len = u32::from_be_bytes(len_buf) as usize;
+        if resp_len == 0 {
+            anyhow::bail!("Coordinator returned empty RPC frame");
+        }
+        if resp_len > spine_cluster::protocol::MAX_CLUSTER_RPC_FRAME_BYTES {
+            anyhow::bail!(
+                "Coordinator RPC response frame ({} bytes) exceeds maximum ({} bytes)",
+                resp_len,
+                spine_cluster::protocol::MAX_CLUSTER_RPC_FRAME_BYTES
+            );
+        }
 
-    let mut resp_body = vec![0u8; resp_len];
-    stream.read_exact(&mut resp_body).await?;
+        let mut resp_body = vec![0u8; resp_len];
+        stream.read_exact(&mut resp_body).await?;
+        Ok::<Vec<u8>, anyhow::Error>(resp_body)
+    })
+    .await
+    .with_context(|| format!("Timed out waiting for coordinator RPC response from {}", addr))??;
 
     let resp = ClusterRpcResponse::from_bytes(&resp_body)?;
     Ok(resp)

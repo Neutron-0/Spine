@@ -939,10 +939,16 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 160 — Atomic `HEAD` & Ref Writes in `spine-cli` (`lib.rs`)
-- **Commit:** `Spine` (`<pending>`)
+- **Commit:** `Spine` (`63f0a5e`)
 - **Files:** `git-alternative/apps/spine-cli/src/lib.rs`
 - Switched all 18 `HEAD`, local branch ref, and remote tracking-ref writes across `init`, `commit`, `branch`, `switch`, `merge`, `clone`, `fetch`, `push`, `pull`, and `restore_snapshot` to `spine_core::atomic_write_file`.
 - **Verified:** `cargo clippy -p spine-cli --all-targets -- -D warnings` + `cargo test -p spine-cli` (exit 0).
+
+### Iteration 161 — Coordinator RPC Timeouts in `spine-cli` (`ops_cluster.rs`)
+- **Commit:** `Spine` (`<pending>`)
+- **Files:** `git-alternative/apps/spine-cli/src/ops_cluster.rs`
+- Added 30s `COORDINATOR_RPC_TIMEOUT` around `TcpStream::connect` and RPC frame write/read in `send_coordinator_rpc` so hung coordinator endpoints cannot stall `nerve cluster` commands indefinitely.
+- **Verified:** `cargo clippy -p spine-cli --all-targets -- -D warnings` + `cargo test -p spine-cli --test cluster_cli_admin_test` (1 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
