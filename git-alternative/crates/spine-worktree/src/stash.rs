@@ -49,7 +49,7 @@ impl StashList {
         let path = Self::file_path(spine_dir);
         let data = serde_json::to_string_pretty(self)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
-        fs::write(path, data)?;
+        spine_core::atomic_write_file(&path, data.as_bytes())?;
         Ok(())
     }
 

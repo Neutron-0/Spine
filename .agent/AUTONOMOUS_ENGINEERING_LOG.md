@@ -379,9 +379,14 @@
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-cli --lib` (6 passed, 0 failed).
 
 ### Iteration 67 — `writeDb` Temp Cleanup & Deferred Cache Update
-- **Commit:** `spine-web` (`e3f4117`), `Spine` (log commit)
+- **Commit:** `spine-web` (`e3f4117`), `Spine` (`e45af4d`)
 - Updated `writeDb` (`src/lib/server-db.ts`) to clean up `.tmp` files on any persistence failure and defer `__SPINE_MEMORY_DB` / `DbIndex` updates until after persistence succeeds when `throwOnError` is true.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iterations 68–69 — Worktree ID Collision Guard & Atomic `worktree.json`/`stash_list.json` Persistence
+- **Commit:** `Spine` (local commit)
+- Added collision-avoidance suffixing for `wt_id` in `add_worktree` (`crates/spine-worktree/src/multi.rs`) and switched `worktree.json`, final `index`, and `StashList::save_to_dir` (`crates/spine-worktree/src/stash.rs`) to atomic writes via `atomic_write_file` / `Index::save_to_file`.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-worktree` (7 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).

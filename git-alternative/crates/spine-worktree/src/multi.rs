@@ -162,7 +162,13 @@ pub fn add_worktree<P: AsRef<Path>, S: ObjectStore>(
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("worktree");
-    let wt_id = format!("{}-{}", dir_name, &commit_id.to_hex()[..6]);
+    let base_wt_id = format!("{}-{}", dir_name, &commit_id.to_hex()[..6]);
+    let mut wt_id = base_wt_id.clone();
+    let mut suffix = 1usize;
+    while prim_spine.join("worktrees").join(&wt_id).exists() {
+        wt_id = format!("{}-{}", base_wt_id, suffix);
+        suffix += 1;
+    }
 
     let wt_spine_dir = prim_spine.join("worktrees").join(&wt_id);
     fs::create_dir_all(&wt_spine_dir)?;
@@ -213,7 +219,7 @@ pub fn add_worktree<P: AsRef<Path>, S: ObjectStore>(
     };
     let meta_json = serde_json::to_string_pretty(&meta)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
-    fs::write(wt_spine_dir.join("worktree.json"), meta_json)?;
+    spine_core::atomic_write_file(&wt_spine_dir.join("worktree.json"), meta_json.as_bytes())?;
 
     // Write .spine pointer file into linked worktree
     let canonical_wt_spine = normalize_canonical_path(
@@ -236,8 +242,7 @@ pub fn add_worktree<P: AsRef<Path>, S: ObjectStore>(
     )?;
 
     // Save updated index to wt_spine_dir
-    let final_index_bytes = index.serialize();
-    fs::write(wt_spine_dir.join("index"), &final_index_bytes)?;
+    index.save_to_file(wt_spine_dir.join("index"))?;
 
     Ok(WorktreeInfo {
         id: wt_id,
