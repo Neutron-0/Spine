@@ -326,8 +326,13 @@
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-integrity` (1 passed, 0 failed).
 
 ### Iteration 56 — $O(1)$ `DbIndex` Lookups in `verifyToken`
-- **Commit:** `spine-web` (`ef16889`), `Spine` (log commit)
+- **Commit:** `spine-web` (`ef16889`), `Spine` (`6d165e6`)
 - Replaced three linear scans (`users`, `revokedTokens`, `credentials`) in `verifyToken` (`src/lib/server-auth.ts`) with $O(1)$ `getDbIndex(db)` lookups (`usersByUsername`, `revokedTokenSet`, `credsByUsername`).
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 57 — Explicit Branch `404` in `GET /files`
+- **Commit:** `spine-web` (`6930919`), `Spine` (log commit)
+- Updated `GET /api/v1/repos/[owner]/[name]/files` (`src/app/api/v1/repos/[owner]/[name]/files/route.ts`) to return `404 Branch not found` when an explicit `?branch=...` parameter does not exist instead of silently falling back to `defaultBranch`.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
