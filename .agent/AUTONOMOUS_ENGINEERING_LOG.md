@@ -641,9 +641,16 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 111 — Atomic Ref, `HEAD`, and `active_host` Writes in `ops_forge.rs`
+- **Commit:** `Spine` (`6e12467`)
 - **Files:** `git-alternative/apps/spine-cli/src/ops_forge.rs`
 - Replaced all 8 non-atomic `std::fs::write` calls on `.spine/HEAD`, `refs/heads/*`, `refs/remotes/*`, and `~/.spine/active_host` with `spine_core::atomic_write_file`.
 - **Verified:** `cargo clippy -p spine-cli --all-targets -- -D warnings` + `cargo test -p spine-cli --lib` (6 passed, 0 failed).
+
+### Iteration 112 — `PullRequestsView` Merge & Close/Reopen Re-entry Guards
+- **Commit:** `spine-web` (`449c47e`)
+- **Files:** `spine-web/src/components/pull-requests-view.tsx`
+- Added `isMutatingPR` re-entry guard, `try/catch/finally` handling, and disabled button states to `handleMergePR` and `togglePRState`.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
