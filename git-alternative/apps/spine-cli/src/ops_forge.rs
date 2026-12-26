@@ -8,6 +8,14 @@ use spine_worktree::{stage_path, write_index_to_tree, IgnoreRules};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+fn write_ref_file(path: &Path, content: &str) -> Result<()> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    spine_core::atomic_write_file(path, content.as_bytes())?;
+    Ok(())
+}
+
 fn active_host_file() -> Option<PathBuf> {
     let home = std::env::var("USERPROFILE")
         .or_else(|_| std::env::var("HOME"))
@@ -590,13 +598,13 @@ fn commit_worktree_snapshot(
     let commit_bytes = spine_format::serialize_commit(&commit);
     let commit_oid = store.write_object(ObjectType::Commit, &commit_bytes)?;
     let hex_nl = format!("{}\n", commit_oid.to_hex());
-    spine_core::atomic_write_file(&head_ref, hex_nl.as_bytes())?;
+    write_ref_file(&head_ref, &hex_nl)?;
     let remote_ref = primary_spine_dir
         .join("refs")
         .join("remotes")
         .join(remote_name)
         .join(branch);
-    spine_core::atomic_write_file(&remote_ref, hex_nl.as_bytes())?;
+    write_ref_file(&remote_ref, &hex_nl)?;
     Ok(())
 }
 
@@ -977,10 +985,7 @@ pub async fn cmd_forge_push(
     }
 
     let remote_ref = spine_dir.join("refs").join("remotes").join("origin").join(branch);
-    let _ = spine_core::atomic_write_file(
-        &remote_ref,
-        format!("{}\n", head_oid.to_hex()).as_bytes(),
-    );
+    let _ = write_ref_file(&remote_ref, &format!("{}\n", head_oid.to_hex()));
 
     if !any_changed {
         println!("Everything up-to-date on {}/{} ({})", owner, repo, branch);
@@ -1348,6 +1353,9 @@ pub async fn cmd_forge_fetch(
     remote_name: &str,
     remote_url: &str,
 ) -> Result<()> {
+    if !is_safe_rel_path(remote_name) {
+        bail!("Invalid remote name '{}'", remote_name);
+    }
     let (host, owner, repo) = parse_forge_remote(remote_url)?;
     let creds = load_credentials(&host)?;
     let token = creds.as_ref().map(|c| c.token.as_str());
@@ -1374,7 +1382,7 @@ pub async fn cmd_forge_fetch(
                 .join("remotes")
                 .join(remote_name)
                 .join(b_name);
-            spine_core::atomic_write_file(&ref_path, format!("{}\n", head_sha).as_bytes())?;
+            write_ref_file(&ref_path, &format!("{}\n", head_sha))?;
             synced += 1;
         }
     }

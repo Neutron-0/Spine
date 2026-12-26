@@ -956,6 +956,12 @@
 - Separated `VIEWER_STAR_CACHE` (keyed per `username:owner/name`) from `LOCAL_STAR_COUNT_CACHE` (keyed per `owner/name`), preventing cross-user star bleed and ensuring synced server `isStarred: false` overrides stale `active.starredRepos`.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
+### Iteration 163 — Nested Ref Parent Creation & Remote Name Guard (`ops_forge.rs`)
+- **Commit:** `Spine` (`<pending>`)
+- **Files:** `git-alternative/apps/spine-cli/src/ops_forge.rs`
+- Extracted `write_ref_file` (creating non-empty parent directories before `atomic_write_file`) across `commit_worktree_snapshot`, `cmd_forge_push`, and `cmd_forge_fetch`, and validated `remote_name` with `is_safe_rel_path` in `cmd_forge_fetch`.
+- **Verified:** `cargo clippy -p spine-cli --all-targets -- -D warnings` + `cargo test -p spine-cli --lib` (6 passed, 0 failed).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
 - **P1:** `spine-web` transactional DB (`better-sqlite3`/Postgres) & content-addressed blob deduplication.
