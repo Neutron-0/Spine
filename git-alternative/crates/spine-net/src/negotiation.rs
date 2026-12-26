@@ -80,6 +80,7 @@ pub fn compute_missing_objects(
 
     // Traverse want backwards, stopping at any have_ancestor
     let mut missing_commits = Vec::new();
+    let mut boundary_commits: HashSet<ObjectId> = have.iter().copied().collect();
     let mut visited = HashSet::new();
     let mut queue = VecDeque::new();
 
@@ -91,6 +92,7 @@ pub fn compute_missing_objects(
 
     while let Some(current) = queue.pop_front() {
         if have_ancestors.contains(&current) {
+            boundary_commits.insert(current);
             continue;
         }
 
@@ -98,7 +100,9 @@ pub fn compute_missing_objects(
             missing_commits.push(current);
             if let Ok(commit) = deserialize_commit(&payload) {
                 for p in commit.parents {
-                    if !have_ancestors.contains(&p) && visited.insert(p) {
+                    if have_ancestors.contains(&p) {
+                        boundary_commits.insert(p);
+                    } else if visited.insert(p) {
                         queue.push_back(p);
                     }
                 }
@@ -110,7 +114,7 @@ pub fn compute_missing_objects(
         return Ok(Vec::new());
     }
 
-    let have_trees = gather_reachable_tree_objects(store, &have_ancestors)?;
+    let have_trees = gather_reachable_tree_objects(store, &boundary_commits)?;
 
     let mut result_objects = Vec::new();
     // 1. Commits first
