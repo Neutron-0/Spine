@@ -298,8 +298,14 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0); full `cargo test --workspace` (exit 0).
 
 ### Iteration 51 — PR Merge JSON Body & `hasOwn` Polish
-- **Commit:** `spine-web` (local commit)
+- **Commit:** `spine-web` (`51b114b`), `Spine` (`bdbe7d8`)
 - Distinguished empty body from malformed/non-object JSON (`400`) and added `hasOwn` guards for `tgt.fileContents[p]`, `src.fileContents[p]`, and `nextContents[p]` in `POST /api/v1/repos/[owner]/[name]/pulls/[id]/merge`.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 52 — Password Rate-Limit Auth Ordering & Length Cap
+- **Commit:** `spine-web` (local commit)
+- Moved `getAuthenticatedUser` before `checkRateLimit` in `POST /api/v1/auth/password` (`src/app/api/v1/auth/password/route.ts`) so unauthenticated `401` spam cannot exhaust rate limits for logged-in users.
+- Added a 512-character upper bound on passwords in `registerUserServer` and `changeUserPasswordServer` (`src/lib/server-users.ts`) to prevent scrypt CPU DoS.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
