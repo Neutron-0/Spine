@@ -50,12 +50,13 @@ impl RepairJob {
 pub struct AntiEntropy;
 
 impl AntiEntropy {
-    /// Compares the pack inventory of a source node against a target replica and returns missing pack IDs.
+    /// Compares the pack inventory of a source node against a target replica and returns deduplicated missing pack IDs.
     pub fn diff_packs(source_packs: &[String], target_packs: &[String]) -> Vec<String> {
         let target_set: HashSet<&String> = target_packs.iter().collect();
+        let mut seen = HashSet::new();
         source_packs
             .iter()
-            .filter(|p| !target_set.contains(p))
+            .filter(|p| !target_set.contains(p) && seen.insert(*p))
             .cloned()
             .collect()
     }

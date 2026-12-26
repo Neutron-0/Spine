@@ -708,10 +708,16 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 122 — UTF-8 Char-Boundary Safe `mask_token`
+- **Commit:** `Spine` (`f034596`)
 - **Files:** `git-alternative/apps/spine-cli/src/ops_credentials.rs`
 - Replaced byte-offset slicing (`&trimmed[..6]`, `&trimmed[len - 4..]`) in `mask_token` with `.chars().take(6)` / `.chars().rev().take(4)` so non-ASCII multi-byte inputs never panic.
 - Added multi-byte UTF-8 case to `test_token_masking_redaction`.
 - **Verified:** `cargo clippy -p spine-cli --all-targets -- -D warnings` + `cargo test -p spine-cli --lib` (6 passed, 0 failed).
+
+### Iteration 123 — Deduplicate `AntiEntropy::diff_packs`
+- **Files:** `git-alternative/crates/spine-cluster/src/repair.rs`
+- Deduplicated `source_packs` in `AntiEntropy::diff_packs` while preserving order so duplicate source pack IDs are not queued twice for repair.
+- **Verified:** `cargo clippy -p spine-cluster --all-targets -- -D warnings` + `cargo test -p spine-cluster` (12 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
