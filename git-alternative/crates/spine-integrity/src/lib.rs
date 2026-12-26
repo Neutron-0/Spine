@@ -157,6 +157,34 @@ pub fn run_fsck<S: ObjectStore, P: AsRef<Path>>(
                     }
                 }
             }
+            Ok((ObjectType::Tag, payload)) => {
+                match spine_format::deserialize_annotated_tag(&payload) {
+                    Ok(tag) => {
+                        if !store.has_object(&tag.target_object) {
+                            report.add_missing_object(tag.target_object);
+                        } else {
+                            reachable_objects.insert(tag.target_object);
+                            if tag.target_type == ObjectType::Commit
+                                || tag.target_type == ObjectType::Tag
+                            {
+                                if visited_commits.insert(tag.target_object) {
+                                    commit_queue.push_back(tag.target_object);
+                                }
+                            } else if tag.target_type == ObjectType::Tree {
+                                check_tree(
+                                    store,
+                                    &tag.target_object,
+                                    &mut reachable_objects,
+                                    &mut report,
+                                )?;
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        report.add_corrupt_object(cid, e.to_string());
+                    }
+                }
+            }
             Ok((other, _)) => {
                 report
                     .add_corrupt_object(cid, format!("Expected Commit object, found {:?}", other));
@@ -365,4 +393,70 @@ fn check_tree<S: ObjectStore>(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use spine_core::{AnnotatedTag, Commit, HashAlgorithm, TreeEntry};
+    use spine_format::{serialize_annotated_tag, serialize_commit, serialize_tree};
+    use spine_object_store::FileSystemObjectStore;
+
+    #[test]
+    fn test_fsck_annotated_tag_is_healthy() {
+        let root = std::env::temp_dir().join(format!("spine_fsck_tag_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let spine_dir = root.join(".spine");
+        fs::create_dir_all(spine_dir.join("refs").join("heads")).unwrap();
+        fs::create_dir_all(spine_dir.join("refs").join("tags")).unwrap();
+
+        let store = FileSystemObjectStore::new(&spine_dir, HashAlgorithm::Blake3, 3).unwrap();
+        let blob_id = store.write_object(ObjectType::Blob, b"hello\n").unwrap();
+        let tree_bytes = serialize_tree(&[TreeEntry {
+            mode: FileMode::Regular,
+            name: "hello.txt".to_string(),
+            object_id: blob_id,
+        }]);
+        let tree_id = store.write_object(ObjectType::Tree, &tree_bytes).unwrap();
+        let commit = Commit::new_simple(
+            tree_id,
+            vec![],
+            "Alice".to_string(),
+            "alice@example.com".to_string(),
+            1,
+            "init".to_string(),
+        );
+        let commit_id = store
+            .write_object(ObjectType::Commit, &serialize_commit(&commit))
+            .unwrap();
+        let tag = AnnotatedTag::new(
+            commit_id,
+            ObjectType::Commit,
+            "v1.0.0".to_string(),
+            "Alice".to_string(),
+            "alice@example.com".to_string(),
+            2,
+            "release".to_string(),
+        );
+        let tag_id = store
+            .write_object(ObjectType::Tag, &serialize_annotated_tag(&tag))
+            .unwrap();
+
+        fs::write(
+            spine_dir.join("refs").join("heads").join("main"),
+            format!("{}\n", commit_id.to_hex()),
+        )
+        .unwrap();
+        fs::write(
+            spine_dir.join("refs").join("tags").join("v1.0.0"),
+            format!("{}\n", tag_id.to_hex()),
+        )
+        .unwrap();
+        fs::write(spine_dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+
+        let report = run_fsck(&spine_dir, &store).unwrap();
+        let _ = fs::remove_dir_all(&root);
+        assert!(report.is_healthy(), "expected healthy fsck, got {:?}", report);
+        assert!(report.dangling_objects.is_empty());
+    }
 }

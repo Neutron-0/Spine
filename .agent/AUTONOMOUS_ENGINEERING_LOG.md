@@ -315,9 +315,15 @@
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-object-store` (7 passed, 0 failed).
 
 ### Iteration 54 — Repository Creation Tag Caps
-- **Commit:** `spine-web` (local commit)
+- **Commit:** `spine-web` (`ff87ae8`), `Spine` (`4bcc68e`)
 - Capped `tags` on repository creation (`POST /api/v1/repos` in `src/app/api/v1/repos/route.ts`) to 15 tags and 32 characters per tag.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 55 — Annotated Tag Support in `spine-integrity` (`run_fsck`)
+- **Commit:** `Spine` (local commit)
+- Updated `run_fsck` (`crates/spine-integrity/src/lib.rs`) to peel `ObjectType::Tag` objects via `deserialize_annotated_tag` and validate their target commit/tag/tree instead of falsely reporting annotated tags as corrupt objects.
+- Added `tests::test_fsck_annotated_tag_is_healthy` regression test.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-integrity` (1 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
