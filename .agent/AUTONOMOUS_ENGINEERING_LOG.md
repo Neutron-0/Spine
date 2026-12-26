@@ -410,10 +410,15 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 74 — Stale Commit Diff Guard & `spine-daemon` Secret/TLS Validation
-- **Commits:** `spine-web` (local commit), `Spine` (local commit)
+- **Commits:** `spine-web` (`52beaa0`), `Spine` (`04816a0`)
 - Cleared `fileDiffs` before fetching commit details in `src/components/commit-diff-view.tsx` so stale diffs do not flash between commits.
 - Zero-initialized `--secret-key` buffer and rejected mismatched `--cert` / `--key` flags in `apps/spine-daemon/src/main.rs`.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0); `cargo clippy --workspace --all-targets -- -D warnings` + `cargo check -p spine-daemon` (exit 0).
+
+### Iteration 75 — `NetworkModal` Live Sync Listener
+- **Commit:** `spine-web` (`b30e35f`), `Spine` (log commit)
+- Subscribed `NetworkModal` (`src/components/network-modal.tsx`) to `spine_users_change` and `spine_follow_change` events while open so follower/following state stays synced with background API updates and rollbacks.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
