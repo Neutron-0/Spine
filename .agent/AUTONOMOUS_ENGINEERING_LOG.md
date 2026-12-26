@@ -715,8 +715,15 @@
 - **Verified:** `cargo clippy -p spine-cli --all-targets -- -D warnings` + `cargo test -p spine-cli --lib` (6 passed, 0 failed).
 
 ### Iteration 123 — Deduplicate `AntiEntropy::diff_packs`
+- **Commit:** `Spine` (`eb21133`)
 - **Files:** `git-alternative/crates/spine-cluster/src/repair.rs`
 - Deduplicated `source_packs` in `AntiEntropy::diff_packs` while preserving order so duplicate source pack IDs are not queued twice for repair.
+- **Verified:** `cargo clippy -p spine-cluster --all-targets -- -D warnings` + `cargo test -p spine-cluster` (12 passed, 0 failed).
+
+### Iteration 124 — `write_pipeline.rs` TCP RPC Frame Bounds, Timeouts & Error Propagation
+- **Files:** `git-alternative/crates/spine-cluster/src/write_pipeline.rs`
+- Bounded `send_tcp_rpc` request/response frames to `1..=MAX_CLUSTER_RPC_FRAME_BYTES` and added 30s `tokio::time::timeout` guards on connect, write/flush, header read, and payload read.
+- Propagated `std::fs::copy` and `std::fs::write` errors in `LocalStorageDispatcher::commit_push` instead of ignoring them.
 - **Verified:** `cargo clippy -p spine-cluster --all-targets -- -D warnings` + `cargo test -p spine-cluster` (12 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)

@@ -448,17 +448,17 @@ impl StorageDispatcher for LocalBackendStorageDispatcher {
             let dst_spidx = pack_dir.join(format!("{}.spidx", pack_id));
 
             if src_spk.exists() {
-                let _ = std::fs::copy(&src_spk, &dst_spk);
+                std::fs::copy(&src_spk, &dst_spk)
+                    .map_err(|e| WritePipelineError::StorageNodeError(e.to_string()))?;
             }
             if src_spidx.exists() {
-                let _ = std::fs::copy(&src_spidx, &dst_spidx);
+                std::fs::copy(&src_spidx, &dst_spidx)
+                    .map_err(|e| WritePipelineError::StorageNodeError(e.to_string()))?;
             }
 
             let _ = std::fs::remove_dir_all(&stage);
-            let _ = std::fs::write(
-                spine_dir.join("generation"),
-                format!("{}\n", new_generation),
-            );
+            std::fs::write(spine_dir.join("generation"), format!("{}\n", new_generation))
+                .map_err(|e| WritePipelineError::StorageNodeError(e.to_string()))?;
 
             Ok(())
         })
@@ -526,32 +526,47 @@ impl StorageDispatcher for LocalBackendStorageDispatcher {
 }
 
 async fn send_tcp_rpc(addr: &str, req: &ClusterRpcRequest) -> Result<ClusterRpcResponse, String> {
-    let mut stream = TcpStream::connect(addr)
+    const TCP_RPC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+    let mut stream = tokio::time::timeout(TCP_RPC_TIMEOUT, TcpStream::connect(addr))
         .await
+        .map_err(|_| format!("Connect to {} timed out", addr))?
         .map_err(|e| format!("Connect to {}: {}", addr, e))?;
 
     let req_bytes = req.to_bytes().map_err(|e| e.to_string())?;
+    if req_bytes.is_empty() || req_bytes.len() > crate::protocol::MAX_CLUSTER_RPC_FRAME_BYTES {
+        return Err(format!(
+            "Cluster RPC request frame ({} bytes) out of bounds",
+            req_bytes.len()
+        ));
+    }
     let len = (req_bytes.len() as u32).to_be_bytes();
-    stream
-        .write_all(&len)
-        .await
-        .map_err(|e| format!("Write len: {}", e))?;
-    stream
-        .write_all(&req_bytes)
-        .await
-        .map_err(|e| format!("Write payload: {}", e))?;
-    stream.flush().await.map_err(|e| format!("Flush: {}", e))?;
+    tokio::time::timeout(TCP_RPC_TIMEOUT, async {
+        stream.write_all(&len).await?;
+        stream.write_all(&req_bytes).await?;
+        stream.flush().await
+    })
+    .await
+    .map_err(|_| format!("Write RPC to {} timed out", addr))?
+    .map_err(|e| format!("Write/flush RPC to {}: {}", addr, e))?;
 
     let mut len_buf = [0u8; 4];
-    stream
-        .read_exact(&mut len_buf)
+    tokio::time::timeout(TCP_RPC_TIMEOUT, stream.read_exact(&mut len_buf))
         .await
+        .map_err(|_| format!("Read RPC header from {} timed out", addr))?
         .map_err(|e| format!("Read len: {}", e))?;
     let resp_len = u32::from_be_bytes(len_buf) as usize;
+    if resp_len == 0 || resp_len > crate::protocol::MAX_CLUSTER_RPC_FRAME_BYTES {
+        return Err(format!(
+            "Cluster RPC response frame ({} bytes) exceeds bound {}",
+            resp_len,
+            crate::protocol::MAX_CLUSTER_RPC_FRAME_BYTES
+        ));
+    }
     let mut body = vec![0u8; resp_len];
-    stream
-        .read_exact(&mut body)
+    tokio::time::timeout(TCP_RPC_TIMEOUT, stream.read_exact(&mut body))
         .await
+        .map_err(|_| format!("Read RPC payload from {} timed out", addr))?
         .map_err(|e| format!("Read payload: {}", e))?;
 
     ClusterRpcResponse::from_bytes(&body).map_err(|e| format!("Decode: {}", e))
