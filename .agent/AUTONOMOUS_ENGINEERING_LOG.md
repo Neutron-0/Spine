@@ -550,11 +550,17 @@
 - **Verified:** `cargo clippy -p spine-coordinator --all-targets -- -D warnings` + `cargo test -p spine-coordinator` (4 passed, 0 failed).
 
 ### Iteration 97 — `CodeViewer` State Reset, Clipboard Error Guard & Busy Re-entry Protection
-- **Commit:** `spine-web` (`0858b87`)
+- **Commit:** `spine-web` (`0858b87`), `Spine` (`3840605`)
 - **Files:** `spine-web/src/components/code-viewer.tsx`
 - Reset `viewerError` and `confirmDelete` when `code` or `filename` changes so stale prompts/errors do not carry over between files.
 - Added `try/catch` around `navigator.clipboard.writeText`, cleared `copyTimerRef` on unmount/re-copy, and added `if (busy) return` + `disabled={busy}` guards to delete and commit actions.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 98 — `spine-core` `atomic_replace_file` Windows Backoff Retries & Tests
+- **Files:** `git-alternative/crates/spine-core/src/fs_util.rs`
+- Added transient lock backoff retries (`5ms`, `15ms`, `30ms`) on Windows before falling back to `remove_file` + `rename` in `atomic_replace_file`, matching the documented contract.
+- Added unit tests `test_atomic_write_replaces_existing_without_leftover_tmp` and `test_clean_empty_parent_dirs_stops_at_root`.
+- **Verified:** `cargo clippy -p spine-core --all-targets -- -D warnings` + `cargo test -p spine-core` (5 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
