@@ -276,9 +276,14 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 47 — IPv6 Bracketed Host & Slash-Only Path Validation in `SpineUrl`
-- **Commit:** `Spine` (local commit)
+- **Commit:** `Spine` (`75d6f44`)
 - Updated `SpineUrl::parse`, `to_address_string`, and `Display` (`crates/spine-net/src/url.rs`) to support IPv6 bracketed hosts (`[::1]`, `[::1]:port`) and reject slash-only paths (`spine://host///`) with `UrlError::MissingPath`.
 - Added unit tests for IPv6 hosts and slash-only path rejection in `url::tests`.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-net` (13 passed, 0 failed).
+
+### Iteration 48 — Boundary-Scoped Tree Gathering in `spine-net` Negotiation
+- **Commit:** `Spine` (`3aa1b78`)
+- Narrowed `gather_reachable_tree_objects` in `compute_missing_objects` (`crates/spine-net/src/negotiation.rs`) from all `have_ancestors` to `have` tips + `boundary_commits`, avoiding full historical tree re-traversal on deep histories.
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-net` (13 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
