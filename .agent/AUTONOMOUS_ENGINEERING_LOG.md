@@ -230,10 +230,16 @@
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 39 — Single-Issue `GET` Endpoint & Positive-Integer ID Validation
-- **Commit:** `spine-web` (local commit)
+- **Commit:** `spine-web` (`b5367cc`)
 - Added `GET /api/v1/repos/[owner]/[name]/issues/[id]` with `canAccessRepo` visibility enforcement (`src/app/api/v1/repos/[owner]/[name]/issues/[id]/route.ts`), tightened `issueId` validation in `PATCH` to `Number.isInteger(issueId) && issueId > 0`, and updated `repo.updatedAt` on issue mutations.
 - Tightened `prId` validation in `POST /api/v1/repos/[owner]/[name]/pulls/[id]/merge` (`src/app/api/v1/repos/[owner]/[name]/pulls/[id]/merge/route.ts`) to `Number.isInteger(prId) && prId > 0`.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 40 — Incremental SHA-256 HTTPS `pull` & Duplicate-Snapshot Guard
+- **Commit:** `Spine` (local commit)
+- Added `encode_query_component`, `is_safe_rel_path`, and an incremental `?hashes=1` fast-path to `cmd_forge_pull` (`apps/spine-cli/src/ops_forge.rs`): clean repos with matching SHA-256 digests return `"Already up to date."` without downloading `/archive`; small diffs (`<= 25` files) fetch only changed/added files and apply deletions before writes to support file/directory replacements.
+- Guarded `commit_worktree_snapshot` against creating duplicate commits when `root_tree_id == parent_commit.root_tree`.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).

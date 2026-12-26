@@ -413,6 +413,28 @@ pub async fn cmd_repo_create(
     Ok(())
 }
 
+fn encode_query_component(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*b as char);
+            }
+            _ => {
+                out.push_str(&format!("%{:02X}", b));
+            }
+        }
+    }
+    out
+}
+
+fn is_safe_rel_path(rel: &str) -> bool {
+    !rel.is_empty()
+        && Path::new(rel)
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn commit_worktree_snapshot(
     worktree_root: &Path,
@@ -457,6 +479,20 @@ fn commit_worktree_snapshot(
     if head_ref.exists() {
         if let Ok(hex) = std::fs::read_to_string(&head_ref) {
             if let Ok(pid) = ObjectId::from_hex(hex.trim()) {
+                if let Ok(parent_commit) = spine_history::get_commit(&store, &pid) {
+                    if parent_commit.root_tree == root_tree_id {
+                        let remote_ref = primary_spine_dir
+                            .join("refs")
+                            .join("remotes")
+                            .join(remote_name)
+                            .join(branch);
+                        if let Some(p) = remote_ref.parent() {
+                            std::fs::create_dir_all(p)?;
+                        }
+                        std::fs::write(&remote_ref, format!("{}\n", pid.to_hex()))?;
+                        return Ok(());
+                    }
+                }
                 parents.push(pid);
             }
         }
@@ -922,9 +958,150 @@ pub async fn cmd_forge_pull(
         .map(|c| c.username.as_str())
         .unwrap_or("developer");
 
+    let enc_branch = encode_query_component(branch);
+    let index_path = head_spine_dir.join("index");
+
+    // Incremental fast-path when working tree is clean and index exists
+    if !force && index_path.exists() {
+        let hashes_url = format!(
+            "{}/api/v1/repos/{}/{}/files?branch={}&hashes=1",
+            host, owner, repo, enc_branch
+        );
+        if let Ok((200, list_body)) = http_request("GET", &hashes_url, None, token).await {
+            if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&list_body) {
+                if parsed["branch"].as_str() == Some(branch) {
+                    if let Some(obj) = parsed["hashes"].as_object() {
+                        let mut remote_hashes = std::collections::HashMap::new();
+                        for (k, v) in obj {
+                            if let Some(h) = v.as_str() {
+                                let norm = k.trim_start_matches('/').replace('\\', "/");
+                                if is_safe_rel_path(&norm) {
+                                    remote_hashes.insert(norm, h.to_string());
+                                }
+                            }
+                        }
+
+                        let mut index = Index::load_from_file(&index_path)?;
+                        let store = CompositeObjectStore::new(primary_spine_dir, hash_algo, 3)?;
+                        let mut local_paths = std::collections::HashSet::new();
+                        let mut to_fetch = Vec::new();
+                        let mut to_delete = Vec::new();
+
+                        for entry in index.iter() {
+                            local_paths.insert(entry.path.clone());
+                            match remote_hashes.get(&entry.path) {
+                                Some(remote_hash) => {
+                                    use sha2::Digest;
+                                    let (_, raw_bytes) = store.read_object(&entry.object_id)?;
+                                    let local_hash: String = sha2::Sha256::digest(&raw_bytes)
+                                        .iter()
+                                        .map(|b| format!("{:02x}", b))
+                                        .collect();
+                                    if &local_hash != remote_hash {
+                                        to_fetch.push(entry.path.clone());
+                                    }
+                                }
+                                None => {
+                                    to_delete.push(entry.path.clone());
+                                }
+                            }
+                        }
+                        for path in remote_hashes.keys() {
+                            if !local_paths.contains(path) {
+                                to_fetch.push(path.clone());
+                            }
+                        }
+
+                        if to_fetch.is_empty() && to_delete.is_empty() {
+                            println!("Already up to date.");
+                            return Ok(());
+                        }
+
+                        if to_fetch.len() <= 25 && !remote_hashes.is_empty() {
+                            let mut fetched_contents: Vec<(String, String)> =
+                                Vec::with_capacity(to_fetch.len());
+                            let mut all_ok = true;
+                            for path in &to_fetch {
+                                let file_url = format!(
+                                    "{}/api/v1/repos/{}/{}/files?branch={}&path={}",
+                                    host,
+                                    owner,
+                                    repo,
+                                    enc_branch,
+                                    encode_query_component(path)
+                                );
+                                match http_request("GET", &file_url, None, token).await {
+                                    Ok((200, f_body)) => {
+                                        if let Ok(f_json) =
+                                            serde_json::from_str::<serde_json::Value>(&f_body)
+                                        {
+                                            if let Some(content) = f_json["content"].as_str() {
+                                                fetched_contents
+                                                    .push((path.clone(), content.to_string()));
+                                                continue;
+                                            }
+                                        }
+                                        all_ok = false;
+                                        break;
+                                    }
+                                    _ => {
+                                        all_ok = false;
+                                        break;
+                                    }
+                                }
+                            }
+
+                            if all_ok {
+                                for p in &to_delete {
+                                    let disk_p = worktree_root.join(p);
+                                    if disk_p.exists() {
+                                        let _ = std::fs::remove_file(&disk_p);
+                                        let _ =
+                                            spine_core::clean_empty_parent_dirs(worktree_root, p);
+                                    }
+                                    index.remove(p);
+                                }
+                                let mut updated = 0usize;
+                                for (rel_path, content) in fetched_contents {
+                                    let out_path = worktree_root.join(&rel_path);
+                                    if let Some(parent) = out_path.parent() {
+                                        std::fs::create_dir_all(parent)?;
+                                    }
+                                    std::fs::write(&out_path, content.as_bytes())?;
+                                    updated += 1;
+                                }
+                                index.save_to_file(&index_path)?;
+                                commit_worktree_snapshot(
+                                    worktree_root,
+                                    head_spine_dir,
+                                    primary_spine_dir,
+                                    remote_name,
+                                    remote_url,
+                                    author,
+                                    &format!("Pull {}/{} ({})", owner, repo, branch),
+                                    hash_algo,
+                                    branch,
+                                )?;
+                                println!(
+                                    "Pulled {} file(s) ({} deleted) incrementally from {}/{} ({})",
+                                    updated,
+                                    to_delete.len(),
+                                    owner,
+                                    repo,
+                                    branch
+                                );
+                                return Ok(());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     let archive_url = format!(
         "{}/api/v1/repos/{}/{}/archive?branch={}",
-        host, owner, repo, branch
+        host, owner, repo, enc_branch
     );
     let (status, zip_bytes) = http_request_bytes("GET", &archive_url, None, token).await?;
     if status != 200 {
