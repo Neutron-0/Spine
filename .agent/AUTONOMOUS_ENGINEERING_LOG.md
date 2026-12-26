@@ -557,10 +557,18 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 98 — `spine-core` `atomic_replace_file` Windows Backoff Retries & Tests
+- **Commit:** `Spine` (`b5aebbc`)
 - **Files:** `git-alternative/crates/spine-core/src/fs_util.rs`
 - Added transient lock backoff retries (`5ms`, `15ms`, `30ms`) on Windows before falling back to `remove_file` + `rename` in `atomic_replace_file`, matching the documented contract.
 - Added unit tests `test_atomic_write_replaces_existing_without_leftover_tmp` and `test_clean_empty_parent_dirs_stops_at_root`.
 - **Verified:** `cargo clippy -p spine-core --all-targets -- -D warnings` + `cargo test -p spine-core` (5 passed, 0 failed).
+
+### Iteration 99 — Actions & PR Merge API Hardening
+- **Commit:** `spine-web` (`360e47b`)
+- **Files:** `spine-web/src/app/api/v1/repos/[owner]/[name]/actions/route.ts`, `spine-web/src/app/api/v1/repos/[owner]/[name]/pulls/[id]/merge/route.ts`
+- Rejected malformed or non-object JSON payloads (`400`) in `POST /actions`, added `spine_pat_` secret detection, and used `crypto.randomUUID()` for workflow run IDs.
+- Guarded `tgt.fileContents`/`src.fileContents` conflict checks with `hasOwn` and added `nowIso` + `crypto.randomUUID()` entropy to merge commit SHAs in `POST /pulls/[id]/merge`.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
