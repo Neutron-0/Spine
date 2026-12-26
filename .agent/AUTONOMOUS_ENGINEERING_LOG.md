@@ -672,9 +672,27 @@
 - **Verified:** `cargo clippy -p spine-artifact --all-targets -- -D warnings` + `cargo test -p spine-artifact` (14 passed, 0 failed).
 
 ### Iteration 116 — Atomic Persistence for `BisectState`
+- **Commit:** `Spine` (`2f04147`)
 - **Files:** `git-alternative/crates/spine-history/src/bisect.rs`
 - Switched `BisectState::save_to_dir` from `fs::write` to `spine_core::atomic_write_file` to match `MergeState`, `RebaseState`, `CherryPickState`, and `RevertState`.
 - **Verified:** `cargo clippy -p spine-history --all-targets -- -D warnings` + `cargo test -p spine-history` (6 passed, 0 failed).
+
+### Iteration 117 — Validate Forwarded Proto/Host Headers in Installer Routes
+- **Commit:** `spine-web` (`30ec150`)
+- **Files:** `spine-web/src/app/install.ps1/route.ts`, `spine-web/src/app/install.sh/route.ts`
+- Validated `x-forwarded-proto` (`http`|`https`) and `x-forwarded-host`/`host` (`^[a-zA-Z0-9.-]+(?::\d{1,5})?$`) before interpolating `origin` into PowerShell and bash installer scripts.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 118 — Guard `ALLOWED_ASSETS` Lookup in Downloads Route
+- **Commit:** `spine-web` (`4017d20`)
+- **Files:** `spine-web/src/app/downloads/[filename]/route.ts`
+- Replaced `ALLOWED_ASSETS[filename]` with `Object.prototype.hasOwnProperty.call(ALLOWED_ASSETS, filename)` so prototype keys cannot pass asset allowlist validation.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 119 — Filter Empty `parent()` Before `create_dir_all` in `PackWriter`
+- **Files:** `git-alternative/crates/spine-object-store/src/pack.rs`
+- Filtered empty `path.parent()` (`!p.as_os_str().is_empty()`) before calling `create_dir_all` in `PackWriter::new`, avoiding Windows/Unix failures on bare relative filenames.
+- **Verified:** `cargo clippy -p spine-object-store --all-targets -- -D warnings` + `cargo test -p spine-object-store` (7 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).

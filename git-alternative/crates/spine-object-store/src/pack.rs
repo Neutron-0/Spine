@@ -67,7 +67,7 @@ impl PackWriter {
         compression_level: i32,
     ) -> Result<Self, PackError> {
         let path = path.as_ref().to_path_buf();
-        if let Some(parent) = path.parent() {
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent)?;
         }
         let file = File::create(&path)?;
