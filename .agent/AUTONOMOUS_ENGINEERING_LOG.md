@@ -927,10 +927,16 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 158 — Symbolic `HEAD` Ref Path Validation in `spine-integrity` (`run_fsck`)
-- **Commit:** `Spine` (`<pending>`)
+- **Commit:** `Spine` (`d070f0c`)
 - **Files:** `git-alternative/crates/spine-integrity/src/lib.rs`
 - Validated symbolic `HEAD` targets in `run_fsck` start with `refs/` and contain no `..`, `\\`, or NUL bytes before joining onto `.spine`, reporting malformed targets in `invalid_refs`.
 - **Verified:** `cargo clippy -p spine-integrity --all-targets -- -D warnings` + `cargo test -p spine-integrity` (1 passed, 0 failed).
+
+### Iteration 159 — Deduplicate `syncRepoMetrics` in `repo-store.ts`
+- **Commit:** `spine-web` (`0885eaf`)
+- **Files:** `spine-web/src/lib/repo-store.ts`
+- Extracted shared `syncRepoMetrics` helper used by both `setRepositoriesCache` and `upsertRepositoryCache` to eliminate duplicate star/fork/watch cache synchronization logic.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
