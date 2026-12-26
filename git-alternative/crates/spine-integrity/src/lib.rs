@@ -118,6 +118,7 @@ pub fn run_fsck<S: ObjectStore, P: AsRef<Path>>(
     // 3. Graph traversal from all commit references
     let mut commit_queue = VecDeque::new();
     let mut visited_commits = HashSet::new();
+    let mut visited_trees = HashSet::new();
 
     for cid in ref_commit_ids {
         if !store.has_object(&cid) {
@@ -149,6 +150,7 @@ pub fn run_fsck<S: ObjectStore, P: AsRef<Path>>(
                             store,
                             &commit.root_tree,
                             &mut reachable_objects,
+                            &mut visited_trees,
                             &mut report,
                         )?;
                     }
@@ -175,6 +177,7 @@ pub fn run_fsck<S: ObjectStore, P: AsRef<Path>>(
                                     store,
                                     &tag.target_object,
                                     &mut reachable_objects,
+                                    &mut visited_trees,
                                     &mut report,
                                 )?;
                             }
@@ -359,8 +362,12 @@ fn check_tree<S: ObjectStore>(
     store: &S,
     tree_id: &ObjectId,
     reachable: &mut HashSet<ObjectId>,
+    visited_trees: &mut HashSet<ObjectId>,
     report: &mut FsckReport,
 ) -> Result<(), IntegrityError> {
+    if !visited_trees.insert(*tree_id) {
+        return Ok(());
+    }
     reachable.insert(*tree_id);
 
     if !store.has_object(tree_id) {
@@ -376,7 +383,7 @@ fn check_tree<S: ObjectStore>(
                     if !store.has_object(&entry.object_id) {
                         report.add_missing_object(entry.object_id);
                     } else if entry.mode == FileMode::Directory {
-                        check_tree(store, &entry.object_id, reachable, report)?;
+                        check_tree(store, &entry.object_id, reachable, visited_trees, report)?;
                     }
                 }
             }

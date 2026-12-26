@@ -591,11 +591,16 @@
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace` (exit 0, all workspace crates and integration tests passed).
 
 ### Iteration 103 — `isStarred` Server Hydration & `attachPullDiffFiles` `hasOwn` Guards
-- **Commit:** `spine-web` (`c1f7dac`)
+- **Commit:** `spine-web` (`c1f7dac`), `Spine` (`930c0d1`)
 - **Files:** `spine-web/src/lib/seed-data.ts`, `spine-web/src/lib/server-db.ts`
 - Added `isStarred?: boolean` to `RepoItem` and populated it in `toPublicRepoItem` and `toRepoSummaryItem` when `viewerUsername` is present.
 - Guarded `repo.branches`, `branch.fileContents`, and `README.md` lookups in `toPublicRepoItem`, `toRepoSummaryItem`, and `attachPullDiffFiles` with `hasOwn`.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 104 — Deduplicate Shared Tree Traversal in `spine-integrity` `run_fsck`
+- **Files:** `git-alternative/crates/spine-integrity/src/lib.rs`
+- Added `visited_trees: HashSet<ObjectId>` deduplication to `check_tree` in `run_fsck` so shared root/subtrees across commits and tags are only deserialized and scanned once ($O(\text{unique trees})$ instead of $O(\text{commits} \times \text{trees})$).
+- **Verified:** `cargo clippy -p spine-integrity --all-targets -- -D warnings` + `cargo test -p spine-integrity` (1 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
