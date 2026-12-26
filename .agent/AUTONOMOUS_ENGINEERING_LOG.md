@@ -346,9 +346,15 @@
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace` (exit 0).
 
 ### Iteration 61 — Relative Path & Temp Cleanup in `atomic_write_file`
-- **Commit:** `Spine` (local commit)
+- **Commit:** `Spine` (`736e373`)
 - Handled empty `path.parent()` (`Some("")`) for relative single-segment filenames and cleaned up `.tmp-*` files if `write_all` or `sync_all` fails in `atomic_write_file` (`crates/spine-core/src/fs_util.rs`).
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-core` (3 passed, 0 failed).
+
+### Iteration 62 — Login Password Length Cap & PAT Expiry `NaN` Guard
+- **Commit:** `spine-web` (`eb013a2`), `Spine` (log commit)
+- Rejected passwords > 512 chars in `POST /api/v1/auth/login` (`src/app/api/v1/auth/login/route.ts`) before `scrypt` verification to prevent CPU DoS.
+- Guarded `record.expiresAt` in `verifyToken` (`src/lib/server-auth.ts`) with `Number.isFinite(expMs)` so invalid/NaN expiration dates are treated as expired.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
