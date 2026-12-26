@@ -623,9 +623,15 @@
 - **Verified:** `cargo clippy -p spine-net --all-targets -- -D warnings` + `cargo test -p spine-net` (15 passed, 0 failed).
 
 ### Iteration 108 — Sync `cachedGlobalPulls` on PR Create/Update/Merge
-- **Commit:** `spine-web` (`f4707d2`)
+- **Commit:** `spine-web` (`f4707d2`), `Spine` (`616d4ac`)
 - **Files:** `spine-web/src/lib/collaboration-store.ts`
 - Updated `createRepoPullRequestWithResult`, `updateRepoPullRequestWithResult`, and `mergeRepoPullRequestWithResult` to update `cachedGlobalPulls` and dispatch `spine_pulls_change` so `/pulls` reflects repository PR mutations immediately.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 109 — Guard Clipboard Writes & Clean Up Copy Timers
+- **Commit:** `spine-web` (`abcc030`)
+- **Files:** `spine-web/src/app/cli/page.tsx`, `spine-web/src/components/home-feed.tsx`
+- Wrapped `navigator.clipboard.writeText` in `try/catch` and cleared `copyTimerRef` on re-copy and unmount.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
