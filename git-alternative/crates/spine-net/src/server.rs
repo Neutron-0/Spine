@@ -73,6 +73,37 @@ impl Default for ServerSessionConfig {
     }
 }
 
+/// Validates a remote ref update name (`refs/heads/...` or `refs/tags/...`) and returns
+/// the safe `refs/`-relative path if valid.
+fn validate_ref_update_name(ref_name: &str) -> Option<&str> {
+    if !(ref_name.starts_with("refs/heads/") || ref_name.starts_with("refs/tags/")) {
+        return None;
+    }
+    let rel = ref_name.strip_prefix("refs/")?;
+    if rel.ends_with('/')
+        || rel.ends_with(".lock")
+        || rel.contains('\\')
+        || rel.contains(':')
+        || rel.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return None;
+    }
+    let mut segs = rel.split('/');
+    let _kind = segs.next()?; // "heads" or "tags"
+    let mut has_leaf = false;
+    for seg in segs {
+        if seg.is_empty() || seg == "." || seg == ".." || seg.starts_with('.') {
+            return None;
+        }
+        has_leaf = true;
+    }
+    if has_leaf {
+        Some(rel)
+    } else {
+        None
+    }
+}
+
 fn collect_refs_recursive(
     base_dir: &Path,
     dir: &Path,
@@ -487,10 +518,15 @@ pub async fn handle_server_session_stream<S: AsyncRead + AsyncWrite + Unpin + Se
                 let mut overall_success = true;
 
                 for update in req.updates {
-                    let ref_rel_path = if let Some(p) = update.ref_name.strip_prefix("refs/") {
-                        p
-                    } else {
-                        &update.ref_name
+                    let Some(ref_rel_path) = validate_ref_update_name(&update.ref_name) else {
+                        overall_success = false;
+                        results.push(RefUpdateStatus {
+                            ref_name: update.ref_name,
+                            status: "invalid_ref".to_string(),
+                            current_oid: None,
+                            message: Some("Invalid or unsafe reference name".to_string()),
+                        });
+                        continue;
                     };
                     let ref_file = spine_dir.join("refs").join(ref_rel_path);
 
@@ -671,5 +707,27 @@ mod tests {
         assert_eq!(refs.get("refs/heads/main"), Some(&oid1));
         assert_eq!(refs.get("refs/heads/feature/login"), Some(&oid2));
         assert_eq!(refs.get("refs/tags/v1.0/rc1"), Some(&oid3));
+    }
+
+    #[test]
+    fn test_validate_ref_update_name_rejects_traversal_and_allows_nested_refs() {
+        assert_eq!(validate_ref_update_name("refs/heads/main"), Some("heads/main"));
+        assert_eq!(
+            validate_ref_update_name("refs/heads/feature/login"),
+            Some("heads/feature/login")
+        );
+        assert_eq!(
+            validate_ref_update_name("refs/tags/v1.0/rc1"),
+            Some("tags/v1.0/rc1")
+        );
+
+        assert_eq!(validate_ref_update_name("refs/../../etc/passwd"), None);
+        assert_eq!(validate_ref_update_name("refs/heads/../../HEAD"), None);
+        assert_eq!(validate_ref_update_name("refs/heads/..\\evil"), None);
+        assert_eq!(validate_ref_update_name("refs/heads/"), None);
+        assert_eq!(validate_ref_update_name("refs/heads/.hidden"), None);
+        assert_eq!(validate_ref_update_name("refs/heads/main.lock"), None);
+        assert_eq!(validate_ref_update_name("HEAD"), None);
+        assert_eq!(validate_ref_update_name("C:/Windows/System32"), None);
     }
 }
