@@ -3978,6 +3978,7 @@ pub async fn cli_main() -> Result<()> {
                     &worktree_root,
                     &head_spine_dir,
                     &spine_dir,
+                    &remote,
                     &r.url,
                     &target_branch,
                     hash_algo,

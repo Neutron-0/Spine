@@ -418,6 +418,7 @@ fn commit_worktree_snapshot(
     worktree_root: &Path,
     head_spine_dir: &Path,
     primary_spine_dir: &Path,
+    remote_name: &str,
     remote_url: &str,
     author_name: &str,
     message: &str,
@@ -430,8 +431,8 @@ fn commit_worktree_snapshot(
     } else {
         SpineConfig::default()
     };
-    if config.get_remote("origin").is_none() {
-        config.add_remote("origin", remote_url);
+    if config.get_remote(remote_name).is_none() {
+        config.add_remote(remote_name, remote_url);
         config.save_to_file(&config_path)?;
     }
 
@@ -477,7 +478,7 @@ fn commit_worktree_snapshot(
     let remote_ref = primary_spine_dir
         .join("refs")
         .join("remotes")
-        .join("origin")
+        .join(remote_name)
         .join(branch);
     if let Some(p) = remote_ref.parent() {
         std::fs::create_dir_all(p)?;
@@ -506,6 +507,7 @@ fn init_spine_repo_and_commit(
         worktree_root,
         &spine_dir,
         &spine_dir,
+        "origin",
         remote_url,
         author_name,
         message,
@@ -599,12 +601,6 @@ pub async fn cmd_repo_clone(
         HashAlgorithm::Blake3,
         &default_branch,
     )?;
-    if default_branch != "main" {
-        let _ = std::fs::write(
-            dest_dir.join(".spine").join("HEAD"),
-            format!("ref: refs/heads/{}\n", default_branch),
-        );
-    }
 
     println!(
         "Cloned {}/{} into {} (initialized .spine repository)",
@@ -881,10 +877,12 @@ pub async fn cmd_forge_push(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn cmd_forge_pull(
     worktree_root: &Path,
     head_spine_dir: &Path,
     primary_spine_dir: &Path,
+    remote_name: &str,
     remote_url: &str,
     branch: &str,
     hash_algo: HashAlgorithm,
@@ -993,6 +991,7 @@ pub async fn cmd_forge_pull(
         worktree_root,
         head_spine_dir,
         primary_spine_dir,
+        remote_name,
         remote_url,
         author,
         &format!("Pull {}/{} ({})", owner, repo, branch),
