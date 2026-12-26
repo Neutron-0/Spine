@@ -915,10 +915,16 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 156 — Loopback & Empty User Handling in `SpineUrl` (`spine-net`)
-- **Commit:** `Spine` (`<pending>`)
+- **Commit:** `Spine` (`21ace8f`)
 - **Files:** `git-alternative/crates/spine-net/src/url.rs`
 - Normalized empty `@` authority user to `None` instead of `Some("")` and updated `SpineUrl::is_loopback` to handle case-insensitive `localhost` and all IPv4/IPv6 loopback addresses (`127.0.0.0/8`, `::1`).
 - **Verified:** `cargo clippy -p spine-net --all-targets -- -D warnings` + `cargo test -p spine-net` (15 passed, 0 failed).
+
+### Iteration 157 — `hasOwn` Branch Lookup & `randomUUID` Entropy (`server-db.ts`)
+- **Commit:** `spine-web` (`4d5982e`)
+- **Files:** `spine-web/src/lib/server-db.ts`
+- Replaced direct bracket lookup on `record.branches` in `toPublicRepoItem` with `hasOwn(record.branches, ...)` to prevent prototype property collisions (e.g. `toString`, `constructor`), and switched `makeCommitSha` salt from `Math.random()` to `crypto.randomUUID()`.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
