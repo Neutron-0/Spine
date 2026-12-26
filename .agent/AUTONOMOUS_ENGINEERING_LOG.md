@@ -647,9 +647,15 @@
 - **Verified:** `cargo clippy -p spine-cli --all-targets -- -D warnings` + `cargo test -p spine-cli --lib` (6 passed, 0 failed).
 
 ### Iteration 112 — `PullRequestsView` Merge & Close/Reopen Re-entry Guards
-- **Commit:** `spine-web` (`449c47e`)
+- **Commit:** `spine-web` (`449c47e`), `Spine` (`04491f7`)
 - **Files:** `spine-web/src/components/pull-requests-view.tsx`
 - Added `isMutatingPR` re-entry guard, `try/catch/finally` handling, and disabled button states to `handleMergePR` and `togglePRState`.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 113 — `IssuesView` Close/Reopen Re-entry Guard
+- **Commit:** `spine-web` (`299e578`)
+- **Files:** `spine-web/src/components/issues-view.tsx`
+- Added `isMutatingIssue` re-entry guard, `try/catch/finally` handling, and disabled button state to `toggleIssueState`.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
