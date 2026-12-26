@@ -735,9 +735,15 @@
 - **Verified:** `cargo clippy -p spine-cluster --all-targets -- -D warnings` + `cargo test -p spine-cluster` (13 passed, 0 failed).
 
 ### Iteration 126 — `EditProfileModal` Re-entry Guard & Timer Cleanup
-- **Commit:** `spine-web` (`afe2401`)
+- **Commit:** `spine-web` (`afe2401`), `Spine` (`5495442`)
 - **Files:** `spine-web/src/components/edit-profile-modal.tsx`
 - Added `saving || saved` re-entry guard, kept `saving` active during the post-save close delay, and cleared `closeTimerRef` on modal close/unmount.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 127 — `RepoCard` Prop-Driven Star/Fork Sync
+- **Commit:** `spine-web` (`5c2f1b9`)
+- **Files:** `spine-web/src/components/repo-card.tsx`
+- Included `repo.stars` and `repo.forks` in `RepoCard`'s sync effect dependencies so updated repository counts from server syncs propagate to the card immediately.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
