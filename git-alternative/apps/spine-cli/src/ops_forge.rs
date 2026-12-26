@@ -862,7 +862,10 @@ pub async fn cmd_forge_push(
                 .ok_or_else(|| anyhow::anyhow!("Remote file manifest missing 'hashes' object"))?;
             for (k, v) in obj {
                 if let Some(h) = v.as_str() {
-                    remote_hashes.insert(k.trim_start_matches('/').to_string(), h.to_string());
+                    remote_hashes.insert(
+                        k.replace('\\', "/").trim_start_matches('/').to_string(),
+                        h.to_string(),
+                    );
                 }
             }
         }
@@ -1363,6 +1366,9 @@ pub async fn cmd_forge_fetch(
     let mut synced = 0usize;
     if let Some(branches) = parsed["repository"]["branches"].as_object() {
         for (b_name, b_val) in branches {
+            if !is_safe_rel_path(b_name) {
+                continue;
+            }
             let head_sha = b_val["headCommitId"].as_str().unwrap_or("").trim();
             if head_sha.is_empty() {
                 continue;
