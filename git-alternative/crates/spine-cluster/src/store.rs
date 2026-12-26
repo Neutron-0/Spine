@@ -288,9 +288,11 @@ pub fn safe_atomic_replace(from: &Path, to: &Path) -> Result<()> {
         );
     }
 
-    if let Some(parent) = to.parent() {
-        sync_dir(parent)?;
-    }
+    let parent = match to.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    sync_dir(parent)?;
 
     Ok(())
 }
@@ -316,7 +318,7 @@ impl FileBackedCoordinatorStore {
             let bytes = fs::read(&p).with_context(|| format!("Reading {}", p.display()))?;
             serde_json::from_slice(&bytes).unwrap_or_default()
         } else {
-            if let Some(parent) = p.parent() {
+            if let Some(parent) = p.parent().filter(|d| !d.as_os_str().is_empty()) {
                 fs::create_dir_all(parent)?;
             }
             let initial = StateSnapshot::default();
@@ -327,7 +329,10 @@ impl FileBackedCoordinatorStore {
             initial
         };
 
-        let parent_dir = p.parent().unwrap_or_else(|| Path::new("."));
+        let parent_dir = match p.parent() {
+            Some(d) if !d.as_os_str().is_empty() => d,
+            _ => Path::new("."),
+        };
         let fencing_path = parent_dir.join(".coordinator_fencing_generation");
         let initial_gen = if fencing_path.exists() {
             let s = fs::read_to_string(&fencing_path).with_context(|| {
@@ -415,7 +420,10 @@ impl FileBackedCoordinatorStore {
         }
         let target = std::cmp::max(cur, gen);
         if let Some(ref p) = self.path {
-            let parent_dir = p.parent().unwrap_or_else(|| Path::new("."));
+            let parent_dir = match p.parent() {
+            Some(d) if !d.as_os_str().is_empty() => d,
+            _ => Path::new("."),
+        };
             let fencing_path = parent_dir.join(".coordinator_fencing_generation");
             let tmp = fencing_path.with_extension(format!("tmp.{}", uuid::Uuid::new_v4()));
             {
@@ -874,7 +882,10 @@ impl CoordinatorStore for FileBackedCoordinatorStore {
             .unwrap_or(0);
 
         if let Some(ref p) = self.path {
-            let parent_dir = p.parent().unwrap_or_else(|| Path::new("."));
+            let parent_dir = match p.parent() {
+            Some(d) if !d.as_os_str().is_empty() => d,
+            _ => Path::new("."),
+        };
             let staged_path =
                 parent_dir.join(format!(".staged_coordinator_restore_{}.json", snapshot_id));
             let tmp = staged_path.with_extension(format!("tmp.{}", uuid::Uuid::new_v4()));
@@ -977,7 +988,10 @@ impl CoordinatorStore for FileBackedCoordinatorStore {
                 }
                 None => {
                     if let Some(ref p) = self.path {
-                        let parent_dir = p.parent().unwrap_or_else(|| Path::new("."));
+                        let parent_dir = match p.parent() {
+            Some(d) if !d.as_os_str().is_empty() => d,
+            _ => Path::new("."),
+        };
                         let staged_path = parent_dir
                             .join(format!(".staged_coordinator_restore_{}.json", snapshot_id));
                         if staged_path.exists() {
@@ -1017,7 +1031,10 @@ impl CoordinatorStore for FileBackedCoordinatorStore {
         );
 
         if let Some(ref p) = self.path {
-            let parent_dir = p.parent().unwrap_or_else(|| Path::new("."));
+            let parent_dir = match p.parent() {
+            Some(d) if !d.as_os_str().is_empty() => d,
+            _ => Path::new("."),
+        };
             let prev_path =
                 parent_dir.join(format!(".previous_coordinator_state_{}.json", snapshot_id));
             let tmp = prev_path.with_extension(format!("tmp.{}", uuid::Uuid::new_v4()));
@@ -1071,7 +1088,10 @@ impl CoordinatorStore for FileBackedCoordinatorStore {
         }
 
         if let Some(ref p) = self.path {
-            let parent_dir = p.parent().unwrap_or_else(|| Path::new("."));
+            let parent_dir = match p.parent() {
+            Some(d) if !d.as_os_str().is_empty() => d,
+            _ => Path::new("."),
+        };
             let prev_path =
                 parent_dir.join(format!(".previous_coordinator_state_{}.json", snapshot_id));
             let _ = fs::remove_file(&prev_path);
@@ -1097,7 +1117,10 @@ impl CoordinatorStore for FileBackedCoordinatorStore {
         }
 
         if let Some(ref p) = self.path {
-            let parent_dir = p.parent().unwrap_or_else(|| Path::new("."));
+            let parent_dir = match p.parent() {
+            Some(d) if !d.as_os_str().is_empty() => d,
+            _ => Path::new("."),
+        };
             let prev_path =
                 parent_dir.join(format!(".previous_coordinator_state_{}.json", snapshot_id));
             let _ = fs::remove_file(&prev_path);
@@ -1121,7 +1144,10 @@ impl CoordinatorStore for FileBackedCoordinatorStore {
         let mut backup_id = snapshot_id.to_string();
 
         if let Some(ref p) = self.path {
-            let parent_dir = p.parent().unwrap_or_else(|| Path::new("."));
+            let parent_dir = match p.parent() {
+            Some(d) if !d.as_os_str().is_empty() => d,
+            _ => Path::new("."),
+        };
             let meta_path = parent_dir.join(format!(
                 ".staged_coordinator_restore_record_{}.json",
                 snapshot_id
@@ -1176,7 +1202,10 @@ impl CoordinatorStore for FileBackedCoordinatorStore {
 
         // 2. Check disk staged restore record
         if let Some(ref p) = self.path {
-            let parent_dir = p.parent().unwrap_or_else(|| Path::new("."));
+            let parent_dir = match p.parent() {
+            Some(d) if !d.as_os_str().is_empty() => d,
+            _ => Path::new("."),
+        };
             let staged_path =
                 parent_dir.join(format!(".staged_coordinator_restore_{}.json", snapshot_id));
             if staged_path.exists() {

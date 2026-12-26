@@ -571,11 +571,23 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 100 — Object Store Temp Cleanup & Password Change Length Bound
-- **Commit:** `spine-web` (`7bb1889`)
+- **Commit:** `spine-web` (`7bb1889`), `Spine` (`07a30af`)
 - **Files:** `git-alternative/crates/spine-object-store/src/lib.rs`, `spine-web/src/lib/server-users.ts`
 - Cleaned up `.spine/tmp/obj-*` temporary files on write or rename failure in `FileSystemObjectStore::write_object`.
 - Bounded `currentPassword` to 512 chars in `changeUserPasswordServer` before running `scryptSync`.
 - **Verified:** `cargo clippy -p spine-object-store --all-targets -- -D warnings` + `cargo test -p spine-object-store` (7 passed, 0 failed); `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 101 — `sp_pat_` Secret Scan Coverage
+- **Commit:** `spine-web` (`2633f54`)
+- **Files:** `spine-web/src/app/api/v1/repos/[owner]/[name]/actions/route.ts`
+- Added `/\bsp_pat_[A-Za-z0-9_-]{16,}\b/` to the CI Secret Scan regex list to match Spine's generated PAT format (`sp_pat_<40-hex>`).
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 102 — Empty Parent Path Fix in `spine-cluster` `safe_atomic_replace`
+- **Files:** `git-alternative/crates/spine-cluster/src/store.rs`, `git-alternative/apps/spine-cli/tests/cluster_cli_admin_test.rs`
+- Fixed `Path::parent()` returning `Some("")` for bare relative filenames (like `.spine-coordinator-state.json`) in `safe_atomic_replace`, `new_file_backed`, and `persist_fencing_generation`, falling back to `Path::new(".")` so `sync_dir` and `create_dir_all` succeed on Windows and Unix.
+- Added diagnostic `stderr` output to `drain`/`quarantine` assertions in `cluster_cli_admin_test.rs`.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace` (exit 0, all workspace crates and integration tests passed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).

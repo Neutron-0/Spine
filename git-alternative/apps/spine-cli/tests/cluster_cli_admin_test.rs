@@ -125,7 +125,11 @@ fn test_cluster_cli_admin_commands() {
         .current_dir(root)
         .output()
         .unwrap();
-    assert!(out.status.success());
+    assert!(
+        out.status.success(),
+        "drain failed: stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert!(String::from_utf8_lossy(&out.stdout).contains("DRAINING"));
 
     let out = Command::new(spine_bin)
@@ -133,6 +137,10 @@ fn test_cluster_cli_admin_commands() {
         .current_dir(root)
         .output()
         .unwrap();
-    assert!(out.status.success());
+    assert!(
+        out.status.success(),
+        "quarantine failed: stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert!(String::from_utf8_lossy(&out.stdout).contains("QUARANTINED"));
 }
