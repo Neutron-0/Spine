@@ -416,8 +416,13 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0); `cargo clippy --workspace --all-targets -- -D warnings` + `cargo check -p spine-daemon` (exit 0).
 
 ### Iteration 75 — `NetworkModal` Live Sync Listener
-- **Commit:** `spine-web` (`b30e35f`), `Spine` (log commit)
+- **Commit:** `spine-web` (`b30e35f`), `Spine` (`b63e6ac`)
 - Subscribed `NetworkModal` (`src/components/network-modal.tsx`) to `spine_users_change` and `spine_follow_change` events while open so follower/following state stays synced with background API updates and rollbacks.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 76 — `Navbar` Notification Cache Scoping
+- **Commit:** `spine-web` (`32eb218`), `Spine` (log commit)
+- Scoped `cachedNavbarNotifs` by `cachedNavbarNotifUser` and cleared cached/state notifications on logout in `src/components/navbar.tsx` to prevent cross-user notification cache leakage.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
