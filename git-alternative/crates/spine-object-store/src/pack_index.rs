@@ -61,7 +61,7 @@ impl PackIndexWriter {
         mut entries: Vec<IndexEntry>,
     ) -> Result<[u8; 28], PackIndexError> {
         let path = path.as_ref();
-        if let Some(parent) = path.parent() {
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(parent)?;
         }
         let mut file = File::create(path)?;

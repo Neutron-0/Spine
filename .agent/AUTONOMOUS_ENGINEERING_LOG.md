@@ -690,8 +690,14 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 119 — Filter Empty `parent()` Before `create_dir_all` in `PackWriter`
+- **Commit:** `Spine` (`c9a11ea`)
 - **Files:** `git-alternative/crates/spine-object-store/src/pack.rs`
 - Filtered empty `path.parent()` (`!p.as_os_str().is_empty()`) before calling `create_dir_all` in `PackWriter::new`, avoiding Windows/Unix failures on bare relative filenames.
+- **Verified:** `cargo clippy -p spine-object-store --all-targets -- -D warnings` + `cargo test -p spine-object-store` (7 passed, 0 failed).
+
+### Iteration 120 — Filter Empty `parent()` Before `create_dir_all` in `PackIndexWriter`
+- **Files:** `git-alternative/crates/spine-object-store/src/pack_index.rs`
+- Filtered empty `path.parent()` (`!p.as_os_str().is_empty()`) before calling `create_dir_all` in `PackIndexWriter::write_index`.
 - **Verified:** `cargo clippy -p spine-object-store --all-targets -- -D warnings` + `cargo test -p spine-object-store` (7 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
