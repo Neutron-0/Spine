@@ -604,10 +604,22 @@
 - **Verified:** `cargo clippy -p spine-integrity --all-targets -- -D warnings` + `cargo test -p spine-integrity` (1 passed, 0 failed).
 
 ### Iteration 105 — Preserve Visibility Tag in Repository `PATCH`
-- **Commit:** `spine-web` (`9b612d0`)
+- **Commit:** `spine-web` (`9b612d0`), `Spine` (`9974bed`)
 - **Files:** `spine-web/src/app/api/v1/repos/[owner]/[name]/route.ts`
 - Filtered `"public"`/`"private"` out of user-supplied `body.tags` and appended `repo.isPrivate ? "private" : "public"` so tag updates cannot strip or spoof visibility tags.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 106 — `repo-view` Collaborator/Fork Re-entry Guards & Safe JSON Parsing
+- **Commit:** `spine-web` (`5e39c9d`)
+- **Files:** `spine-web/src/app/repo/[owner]/[name]/repo-view.tsx`
+- Added `collabBusy` and `forking` re-entry guards to `handleAddCollaborator`, `handleRemoveCollaborator`, and `handleExecuteFork`, plus `.catch(() => ({}))` on `res.json()` calls.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 107 — `spine-net` Pack Transfer Handle Cleanup on Abort/Empty
+- **Files:** `git-alternative/crates/spine-net/src/pack_transfer.rs`
+- Dropped the open `temp_file` handle before removing `.incoming-*.spk` on receive error, empty pack, or flush failure in `receive_and_ingest_pack` so Windows cleanup succeeds.
+- Filtered empty `output_path.parent()` in `create_pack_file`.
+- **Verified:** `cargo clippy -p spine-net --all-targets -- -D warnings` + `cargo test -p spine-net` (15 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).

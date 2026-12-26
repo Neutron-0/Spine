@@ -41,7 +41,7 @@ pub fn create_pack_file(
     objects: &[ObjectId],
     output_path: &Path,
 ) -> Result<([u8; 32], u32), TransferError> {
-    if let Some(parent) = output_path.parent() {
+    if let Some(parent) = output_path.parent().filter(|p| !p.as_os_str().is_empty()) {
         fs::create_dir_all(parent)?;
     }
 
@@ -120,16 +120,17 @@ pub async fn receive_and_ingest_pack<R: AsyncRead + Unpin>(
     let temp_pack_name = format!(".incoming-{}.spk", Uuid::new_v4());
     let temp_pack_path = pack_dir.join(&temp_pack_name);
 
-    let mut temp_file = File::create(&temp_pack_path)?;
+    let mut temp_file = Some(File::create(&temp_pack_path)?);
     let mut received_bytes = 0u64;
     let mut expected_end: Option<PackEnd> = None;
 
     let receive_res: Result<(), TransferError> = async {
+        let out = temp_file.as_mut().expect("temp_file initialized");
         loop {
             let frame = Frame::read_from_async(&mut reader).await?;
             match frame.header.frame_type {
                 FrameType::PackData => {
-                    temp_file.write_all(&frame.payload)?;
+                    out.write_all(&frame.payload)?;
                     received_bytes += frame.payload.len() as u64;
                 }
                 FrameType::PackProgress => {
@@ -151,6 +152,7 @@ pub async fn receive_and_ingest_pack<R: AsyncRead + Unpin>(
     .await;
 
     if let Err(e) = receive_res {
+        drop(temp_file.take());
         let _ = fs::remove_file(&temp_pack_path);
         return Err(e);
     }
@@ -158,18 +160,25 @@ pub async fn receive_and_ingest_pack<R: AsyncRead + Unpin>(
     let end_msg = match expected_end {
         Some(e) => e,
         None => {
+            drop(temp_file.take());
             let _ = fs::remove_file(&temp_pack_path);
             return Err(TransferError::Aborted);
         }
     };
 
     if end_msg.object_count == 0 || received_bytes == 0 {
+        drop(temp_file.take());
         let _ = fs::remove_file(&temp_pack_path);
         return Ok(None);
     }
 
-    temp_file.flush()?;
-    drop(temp_file);
+    if let Some(mut f) = temp_file.take() {
+        if let Err(e) = f.flush() {
+            drop(f);
+            let _ = fs::remove_file(&temp_pack_path);
+            return Err(TransferError::Io(e));
+        }
+    }
 
     // Validate pack and scan index entries
     let (pack_id, entries) = match (|| -> Result<(String, _), TransferError> {
