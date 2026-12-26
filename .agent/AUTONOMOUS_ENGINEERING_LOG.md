@@ -543,10 +543,18 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 96 — `spine-coordinator` RPC Timeouts & Enrollment Token Enforcement
+- **Commit:** `Spine` (`72f954e`)
 - **Files:** `git-alternative/apps/spine-coordinator/src/server.rs`
 - Added 30-second `tokio::time::timeout` guards (`RPC_IO_TIMEOUT`) around coordinator RPC header/payload reads and response writes/flushes to prevent slowloris connection leaks.
 - Propagated `store.consume_token(&enroll_req.token)` failures instead of ignoring them during node enrollment.
 - **Verified:** `cargo clippy -p spine-coordinator --all-targets -- -D warnings` + `cargo test -p spine-coordinator` (4 passed, 0 failed).
+
+### Iteration 97 — `CodeViewer` State Reset, Clipboard Error Guard & Busy Re-entry Protection
+- **Commit:** `spine-web` (`0858b87`)
+- **Files:** `spine-web/src/components/code-viewer.tsx`
+- Reset `viewerError` and `confirmDelete` when `code` or `filename` changes so stale prompts/errors do not carry over between files.
+- Added `try/catch` around `navigator.clipboard.writeText`, cleared `copyTimerRef` on unmount/re-copy, and added `if (busy) return` + `disabled={busy}` guards to delete and commit actions.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
