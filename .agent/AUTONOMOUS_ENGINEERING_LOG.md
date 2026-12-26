@@ -884,6 +884,12 @@
 - Validated `POST` JSON bodies are non-null, non-array objects with string `title`, `body`, `labels`, `sourceBranch`, and `targetBranch` fields, and sanitized parse errors to `"Invalid request payload"`.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
+### Iteration 151 — Actions & Registration String Validation (`actions`, `auth/register`)
+- **Commit:** `spine-web` (`0025b57`)
+- **Files:** `spine-web/src/app/api/v1/repos/[owner]/[name]/actions/route.ts`, `spine-web/src/app/api/v1/auth/register/route.ts`
+- Required `typeof === "string"` for `branch`, `inviteCode`, `username`, `displayName`, `email`, `password`, and `bio` instead of `.toString()` coercion, and sanitized unexpected errors.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
 - **P1:** `spine-web` transactional DB (`better-sqlite3`/Postgres) & content-addressed blob deduplication.
