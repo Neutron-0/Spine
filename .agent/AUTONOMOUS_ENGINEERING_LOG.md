@@ -475,11 +475,19 @@
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace` (exit 0).
 
 ### Iteration 86 — Durable Atomic Persistence in `FileBackedCoordinatorStore`
+- **Commit:** `Spine` (`45a135f`)
 - **Files:** `git-alternative/crates/spine-cluster/src/store.rs`
 - Replaced non-durable `fs::write` + `fs::remove_file`/`fs::rename` in `FileBackedCoordinatorStore::persist` with `File::sync_all()` + `safe_atomic_replace(&tmp, p)` while holding the state read lock across serialization and replacement to prevent out-of-order overwrites and crash windows, and cleaned up `.tmp.*` files on error.
 - Propagated initialization write errors in `FileBackedCoordinatorStore::new_file_backed` instead of silently ignoring them.
 - Added `test_file_backed_store_persist_replaces_durably_without_temp_leftovers`.
 - **Verified:** `cargo clippy -p spine-cluster --all-targets -- -D warnings` + `cargo test -p spine-cluster` (12 passed, 0 failed).
+
+### Iteration 87 — Auth Form Double-Submit & Timer Cleanup
+- **Commit:** `spine-web` (`cb30809`)
+- **Files:** `src/app/login/page.tsx`, `src/app/signup/page.tsx`, `src/components/auth-modal.tsx`
+- Added `isLoading || Boolean(successMsg)` re-entry guards and kept `isLoading` active during the post-success redirect/reload delay.
+- Added `cancelled` cleanup to the `inviteRequired` fetch and cleared redirect/reload timers on unmount/close.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
