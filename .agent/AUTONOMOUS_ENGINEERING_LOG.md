@@ -469,9 +469,17 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 85 — Bound Coordinator RPC Response Frame Size
+- **Commit:** `Spine` (`d5585df`)
 - **Files:** `git-alternative/apps/spine-cli/src/ops_cluster.rs`
 - Rejected empty (`0`) and oversized (`> spine_cluster::protocol::MAX_CLUSTER_RPC_FRAME_BYTES`) response frames in `send_coordinator_rpc` before allocating `vec![0u8; resp_len]`, preventing OOM DoS on malformed or untrusted coordinator responses.
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace` (exit 0).
+
+### Iteration 86 — Durable Atomic Persistence in `FileBackedCoordinatorStore`
+- **Files:** `git-alternative/crates/spine-cluster/src/store.rs`
+- Replaced non-durable `fs::write` + `fs::remove_file`/`fs::rename` in `FileBackedCoordinatorStore::persist` with `File::sync_all()` + `safe_atomic_replace(&tmp, p)` while holding the state read lock across serialization and replacement to prevent out-of-order overwrites and crash windows, and cleaned up `.tmp.*` files on error.
+- Propagated initialization write errors in `FileBackedCoordinatorStore::new_file_backed` instead of silently ignoring them.
+- Added `test_file_backed_store_persist_replaces_durably_without_temp_leftovers`.
+- **Verified:** `cargo clippy -p spine-cluster --all-targets -- -D warnings` + `cargo test -p spine-cluster` (12 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).

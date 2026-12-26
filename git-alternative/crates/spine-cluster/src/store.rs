@@ -321,7 +321,9 @@ impl FileBackedCoordinatorStore {
             }
             let initial = StateSnapshot::default();
             let bytes = serde_json::to_vec_pretty(&initial)?;
-            let _ = fs::write(&p, bytes);
+            fs::write(&p, bytes).with_context(|| {
+                format!("Failed to initialize coordinator state at {}", p.display())
+            })?;
             initial
         };
 
@@ -355,7 +357,12 @@ impl FileBackedCoordinatorStore {
                 fencing_path.display()
             );
         } else {
-            let _ = fs::write(&fencing_path, "1\n");
+            fs::write(&fencing_path, "1\n").with_context(|| {
+                format!(
+                    "Failed to initialize coordinator fencing generation at {}",
+                    fencing_path.display()
+                )
+            })?;
             1
         };
 
@@ -451,13 +458,28 @@ impl FileBackedCoordinatorStore {
 
     fn persist(&self) -> Result<()> {
         if let Some(ref p) = self.path {
+            // Keep the read lock across serialization and atomic replace so a concurrent
+            // writer cannot commit a newer snapshot to disk out-of-order before we finish.
             let snap = self.state.read().unwrap();
             let json = serde_json::to_vec_pretty(&*snap)?;
             let tmp = p.with_extension(format!("tmp.{}", uuid::Uuid::new_v4()));
-            fs::write(&tmp, json)?;
-            if fs::rename(&tmp, p).is_err() {
-                let _ = fs::remove_file(p);
-                fs::rename(&tmp, p)?;
+            let write_res = (|| -> Result<()> {
+                let mut f = fs::File::create(&tmp)?;
+                use std::io::Write;
+                f.write_all(&json)?;
+                f.flush()?;
+                f.sync_all()?;
+                Ok(())
+            })();
+            if let Err(e) = write_res {
+                let _ = fs::remove_file(&tmp);
+                return Err(e);
+            }
+            if let Err(e) = safe_atomic_replace(&tmp, p) {
+                let _ = fs::remove_file(&tmp);
+                return Err(e).with_context(|| {
+                    format!("Failed to durably persist coordinator state to {}", p.display())
+                });
             }
         }
         Ok(())
@@ -1234,5 +1256,45 @@ mod tests {
             .acquire_writer()
             .expect("Writer should succeed after exit maintenance");
         assert_eq!(store.get_maintenance_status(), (false, 5, 1));
+    }
+
+    #[test]
+    fn test_file_backed_store_persist_replaces_durably_without_temp_leftovers() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let state_path = dir.path().join("coordinator_state.json");
+        let store = FileBackedCoordinatorStore::new_file_backed(&state_path).expect("open store");
+
+        let mut node = StorageNodeInfo::new(
+            "node-1".to_string(),
+            "00".repeat(32),
+            "fp-1".to_string(),
+            "127.0.0.1:9001".to_string(),
+            "/tmp/node-1".to_string(),
+            crate::node::FailureDomain::default(),
+            1024,
+            0,
+        );
+        node.capacity.used_bytes = 128;
+        node.capacity.available_bytes = 896;
+        store.register_node(node).expect("register node");
+
+        // Reopen from disk to confirm durable persistence
+        let reopened =
+            FileBackedCoordinatorStore::new_file_backed(&state_path).expect("reopen store");
+        let loaded = reopened
+            .get_node("node-1")
+            .expect("get_node")
+            .expect("node-1 persisted");
+        assert_eq!(loaded.capacity.used_bytes, 128);
+
+        // Ensure no .tmp.* files remain in directory
+        for entry in fs::read_dir(dir.path()).expect("read_dir") {
+            let name = entry.expect("entry").file_name().to_string_lossy().to_string();
+            assert!(
+                !name.contains(".tmp."),
+                "Unexpected leftover temp file: {}",
+                name
+            );
+        }
     }
 }
