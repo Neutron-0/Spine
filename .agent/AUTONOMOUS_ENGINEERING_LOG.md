@@ -666,9 +666,15 @@
 - **Verified:** `cargo clippy -p spine-artifact --all-targets -- -D warnings` + `cargo test -p spine-artifact` (14 passed, 0 failed).
 
 ### Iteration 115 — Guard `StreamChunker::new(Some(0))` Infinite Loop
+- **Commit:** `Spine` (`6eaf1f6`)
 - **Files:** `git-alternative/crates/spine-artifact/src/chunker.rs`
 - Clamped `StreamChunker::new` `chunk_size` to `.max(1)` so `Some(0)` cannot trigger an infinite 0-byte chunk loop.
 - **Verified:** `cargo clippy -p spine-artifact --all-targets -- -D warnings` + `cargo test -p spine-artifact` (14 passed, 0 failed).
+
+### Iteration 116 — Atomic Persistence for `BisectState`
+- **Files:** `git-alternative/crates/spine-history/src/bisect.rs`
+- Switched `BisectState::save_to_dir` from `fs::write` to `spine_core::atomic_write_file` to match `MergeState`, `RebaseState`, `CherryPickState`, and `RevertState`.
+- **Verified:** `cargo clippy -p spine-history --all-targets -- -D warnings` + `cargo test -p spine-history` (6 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).

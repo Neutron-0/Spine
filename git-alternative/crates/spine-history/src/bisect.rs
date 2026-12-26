@@ -35,7 +35,7 @@ impl BisectState {
         let p = spine_dir.as_ref().join("BISECT_STATE");
         let content = toml::to_string_pretty(self)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
-        fs::write(p, content)?;
+        spine_core::atomic_write_file(&p, content.as_bytes())?;
         Ok(())
     }
 
