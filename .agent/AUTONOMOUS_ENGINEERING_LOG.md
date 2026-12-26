@@ -890,6 +890,12 @@
 - Required `typeof === "string"` for `branch`, `inviteCode`, `username`, `displayName`, `email`, `password`, and `bio` instead of `.toString()` coercion, and sanitized unexpected errors.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
+### Iteration 152 — Independent Review Fixes: Symbolic `HEAD` Validation & `POST /repos` Optional Fields
+- **Commit:** `spine-web` (`bc5dfde`), `Spine` (`<pending>`)
+- **Files:** `git-alternative/crates/spine-migration/src/git_importer.rs`, `spine-web/src/app/api/v1/repos/route.ts`
+- Validated `GitHead::Symbolic(target)` with `is_safe_ref_name` and `!chars().any(|c| c.is_control())` (falling back to `refs/heads/main`) before writing `HEAD`; enforced `typeof === "string"` / `=== true` on `POST /api/v1/repos` optional fields (`description`, `isPrivate`, `gitignoreTemplate`, `licenseTemplate`, `importUrl`).
+- **Verified:** `cargo clippy -p spine-migration --all-targets -- -D warnings` + `cargo test -p spine-migration` (17 passed, 0 failed); `npx tsc --noEmit` + `npm run build` (exit 0).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
 - **P1:** `spine-web` transactional DB (`better-sqlite3`/Postgres) & content-addressed blob deduplication.
