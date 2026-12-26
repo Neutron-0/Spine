@@ -432,9 +432,14 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 78 — Remove Remaining Fake Commit Dates & Dead `getLanguageInfo`
-- **Commit:** `spine-web` (`dfb4c00`), `Spine` (log commit)
+- **Commit:** `spine-web` (`dfb4c00`), `Spine` (`8421234`)
 - Replaced remaining `getDeterministicCommitDate` fallbacks in `src/components/repo-grid.tsx` and `src/app/repo/[owner]/[name]/repo-view.tsx` with real `full_date` / `repo.updatedAt` timestamps.
 - Removed dead `getLanguageInfo` helper from `src/components/home-feed.tsx`.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 79 — Remove Dead `getDeterministicCommitDate`
+- **Commit:** `spine-web` (`66cf8b7`), `Spine` (log commit)
+- Removed unused `getDeterministicCommitDate` from `src/lib/date-utils.ts`.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
