@@ -17,10 +17,7 @@ fn active_host_file() -> Option<PathBuf> {
 
 pub fn save_active_host(host: &str) {
     if let Some(path) = active_host_file() {
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let _ = std::fs::write(path, host.trim().trim_end_matches('/'));
+        let _ = spine_core::atomic_write_file(&path, host.trim().trim_end_matches('/').as_bytes());
     }
 }
 
@@ -569,10 +566,10 @@ fn commit_worktree_snapshot(
                             .join("remotes")
                             .join(remote_name)
                             .join(branch);
-                        if let Some(p) = remote_ref.parent() {
-                            std::fs::create_dir_all(p)?;
-                        }
-                        std::fs::write(&remote_ref, format!("{}\n", pid.to_hex()))?;
+                        spine_core::atomic_write_file(
+                            &remote_ref,
+                            format!("{}\n", pid.to_hex()).as_bytes(),
+                        )?;
                         return Ok(());
                     }
                 }
@@ -593,16 +590,13 @@ fn commit_worktree_snapshot(
     let commit_bytes = spine_format::serialize_commit(&commit);
     let commit_oid = store.write_object(ObjectType::Commit, &commit_bytes)?;
     let hex_nl = format!("{}\n", commit_oid.to_hex());
-    std::fs::write(&head_ref, &hex_nl)?;
+    spine_core::atomic_write_file(&head_ref, hex_nl.as_bytes())?;
     let remote_ref = primary_spine_dir
         .join("refs")
         .join("remotes")
         .join(remote_name)
         .join(branch);
-    if let Some(p) = remote_ref.parent() {
-        std::fs::create_dir_all(p)?;
-    }
-    std::fs::write(&remote_ref, &hex_nl)?;
+    spine_core::atomic_write_file(&remote_ref, hex_nl.as_bytes())?;
     Ok(())
 }
 
@@ -620,7 +614,10 @@ fn init_spine_repo_and_commit(
         std::fs::create_dir_all(spine_dir.join("refs").join("heads"))?;
         std::fs::create_dir_all(spine_dir.join("journal").join("records"))?;
         std::fs::create_dir_all(spine_dir.join("tmp"))?;
-        std::fs::write(spine_dir.join("HEAD"), format!("ref: refs/heads/{}\n", branch))?;
+        spine_core::atomic_write_file(
+            &spine_dir.join("HEAD"),
+            format!("ref: refs/heads/{}\n", branch).as_bytes(),
+        )?;
     }
     commit_worktree_snapshot(
         worktree_root,
@@ -980,10 +977,10 @@ pub async fn cmd_forge_push(
     }
 
     let remote_ref = spine_dir.join("refs").join("remotes").join("origin").join(branch);
-    if let Some(p) = remote_ref.parent() {
-        let _ = std::fs::create_dir_all(p);
-    }
-    let _ = std::fs::write(&remote_ref, format!("{}\n", head_oid.to_hex()));
+    let _ = spine_core::atomic_write_file(
+        &remote_ref,
+        format!("{}\n", head_oid.to_hex()).as_bytes(),
+    );
 
     if !any_changed {
         println!("Everything up-to-date on {}/{} ({})", owner, repo, branch);
@@ -1116,11 +1113,10 @@ pub async fn cmd_forge_pull(
                                             .join("remotes")
                                             .join(remote_name)
                                             .join(branch);
-                                        if let Some(p) = remote_ref.parent() {
-                                            let _ = std::fs::create_dir_all(p);
-                                        }
-                                        let _ =
-                                            std::fs::write(&remote_ref, format!("{}\n", trimmed));
+                                        let _ = spine_core::atomic_write_file(
+                                            &remote_ref,
+                                            format!("{}\n", trimmed).as_bytes(),
+                                        );
                                     }
                                 }
                             }
@@ -1378,10 +1374,7 @@ pub async fn cmd_forge_fetch(
                 .join("remotes")
                 .join(remote_name)
                 .join(b_name);
-            if let Some(p) = ref_path.parent() {
-                std::fs::create_dir_all(p)?;
-            }
-            std::fs::write(&ref_path, format!("{}\n", head_sha))?;
+            spine_core::atomic_write_file(&ref_path, format!("{}\n", head_sha).as_bytes())?;
             synced += 1;
         }
     }

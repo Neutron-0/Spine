@@ -635,10 +635,15 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 110 — Prevent Conflicting Visibility Tags on Repo Creation
-- **Commit:** `spine-web` (`3278978`)
+- **Commit:** `spine-web` (`3278978`), `Spine` (`d5d2dae`)
 - **Files:** `spine-web/src/app/api/v1/repos/route.ts`
 - Stripped `"public"`/`"private"` from user-supplied `body.tags` on `POST /api/v1/repos` before appending the authoritative `isPrivate ? "private" : "public"` tag.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 111 — Atomic Ref, `HEAD`, and `active_host` Writes in `ops_forge.rs`
+- **Files:** `git-alternative/apps/spine-cli/src/ops_forge.rs`
+- Replaced all 8 non-atomic `std::fs::write` calls on `.spine/HEAD`, `refs/heads/*`, `refs/remotes/*`, and `~/.spine/active_host` with `spine_core::atomic_write_file`.
+- **Verified:** `cargo clippy -p spine-cli --all-targets -- -D warnings` + `cargo test -p spine-cli --lib` (6 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
