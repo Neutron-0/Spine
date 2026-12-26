@@ -855,10 +855,28 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 146 — Ref-Traversal Guard & Atomic Writes in `spine-migration` (`git_importer`, `engine`, `ops_migration`)
-- **Commit:** `Spine` (`<pending>`)
+- **Commit:** `Spine` (`a82e6c1`)
 - **Files:** `git-alternative/crates/spine-migration/src/git_importer.rs`, `git-alternative/crates/spine-migration/src/engine.rs`, `git-alternative/apps/spine-cli/src/ops_migration.rs`
 - Added `is_safe_ref_name` path-traversal guard for imported branch/tag refs and switched ref, `HEAD`, and `migration_manifest.json` writes to `spine_core::atomic_write_file`.
 - **Verified:** `cargo clippy -p spine-migration -p spine-cli --all-targets -- -D warnings` + `cargo test -p spine-migration` (17 passed, 0 failed).
+
+### Iteration 147 — File `PUT`/`DELETE` Validation & Viewer State (`api/v1/repos/[owner]/[name]/files`)
+- **Commit:** `spine-web` (`f096179`)
+- **Files:** `spine-web/src/app/api/v1/repos/[owner]/[name]/files/route.ts`
+- Validated `PUT` and `DELETE` JSON bodies are non-null, non-array objects with string `path` and `content`, preserved `actor.username` star/watch state in `toPublicRepoItem`, and sanitized parse errors to `"Invalid request payload"`.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 148 — Rollback & Repo Create Validation + UUID Entropy (`rollback`, `repos`)
+- **Commit:** `spine-web` (`a501b40`)
+- **Files:** `spine-web/src/app/api/v1/repos/[owner]/[name]/rollback/route.ts`, `spine-web/src/app/api/v1/repos/route.ts`
+- Validated JSON bodies are non-null, non-array objects with string `name`/`targetCommitId`/`branch`, enforced dot/traversal/`isSafeRecordKey` checks on `cleanName`, switched repo `id` to `crypto.randomUUID()`, preserved `actor.username` star/watch state in `toPublicRepoItem`, and sanitized parse errors.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 149 — `git_exporter.rs` Atomic Object/Config Writes & Traversal Guard (`spine-migration`)
+- **Commit:** `Spine` (`<pending>`)
+- **Files:** `git-alternative/crates/spine-migration/src/git_exporter.rs`
+- Switched `.git/config` and loose Git object writes in `write_loose_object` (with `!file_path.exists()` skip) to `spine_core::atomic_write_file`, and added a path-traversal guard on `entry.name` in `checkout_spine_tree`.
+- **Verified:** `cargo clippy -p spine-migration --all-targets -- -D warnings` + `cargo test -p spine-migration` (17 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).

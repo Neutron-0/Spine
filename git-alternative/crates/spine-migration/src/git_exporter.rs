@@ -142,7 +142,7 @@ impl GitExporter {
             "[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = {}\n\tlogallrefupdates = true\n\tsymlinks = false\n\tignorecase = true\n",
             bare_str
         );
-        fs::write(config_path, config_content)?;
+        spine_core::atomic_write_file(&config_path, config_content.as_bytes())?;
 
         let store = FileSystemObjectStore::new(&self.spine_dir, HashAlgorithm::Blake3, 3)?;
 
@@ -408,7 +408,9 @@ impl GitExporter {
         let target_dir = self.target_git_dir.join("objects").join(dir_name);
         fs::create_dir_all(&target_dir)?;
         let file_path = target_dir.join(file_name);
-        fs::write(file_path, compressed_payload)?;
+        if !file_path.exists() {
+            spine_core::atomic_write_file(&file_path, compressed_payload)?;
+        }
         Ok(())
     }
 
@@ -423,6 +425,15 @@ impl GitExporter {
         let entries = deserialize_tree(&payload)?;
 
         for entry in entries {
+            if entry.name.is_empty()
+                || entry.name == "."
+                || entry.name == ".."
+                || entry.name.contains('/')
+                || entry.name.contains('\\')
+                || entry.name.contains('\0')
+            {
+                continue;
+            }
             let target = dir.join(&entry.name);
             match entry.mode {
                 FileMode::Directory => {
