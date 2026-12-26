@@ -52,16 +52,34 @@ impl SpineUrl {
             None => (None, authority),
         };
 
-        let (host, port) = match host_port.rfind(':') {
-            Some(idx) => {
-                let h = &host_port[..idx];
-                let p_str = &host_port[idx + 1..];
+        let (host, port) = if host_port.starts_with('[') {
+            let end_bracket = host_port
+                .find(']')
+                .ok_or_else(|| UrlError::MissingHost(url_str.to_string()))?;
+            let h = &host_port[1..end_bracket];
+            let tail = &host_port[end_bracket + 1..];
+            if tail.is_empty() {
+                (h.to_string(), DEFAULT_SPINE_PORT)
+            } else if let Some(p_str) = tail.strip_prefix(':') {
                 let p = p_str
                     .parse::<u16>()
                     .map_err(|_| UrlError::InvalidPort(p_str.to_string()))?;
                 (h.to_string(), p)
+            } else {
+                return Err(UrlError::InvalidPort(tail.to_string()));
             }
-            None => (host_port.to_string(), DEFAULT_SPINE_PORT),
+        } else {
+            match host_port.rfind(':') {
+                Some(idx) => {
+                    let h = &host_port[..idx];
+                    let p_str = &host_port[idx + 1..];
+                    let p = p_str
+                        .parse::<u16>()
+                        .map_err(|_| UrlError::InvalidPort(p_str.to_string()))?;
+                    (h.to_string(), p)
+                }
+                None => (host_port.to_string(), DEFAULT_SPINE_PORT),
+            }
         };
 
         if host.is_empty() {
@@ -70,6 +88,9 @@ impl SpineUrl {
 
         // Clean path to remove leading/trailing slashes
         let path = path_str.trim_matches('/').to_string();
+        if path.is_empty() {
+            return Err(UrlError::MissingPath(url_str.to_string()));
+        }
 
         Ok(Self {
             scheme,
@@ -91,7 +112,11 @@ impl SpineUrl {
     }
 
     pub fn to_address_string(&self) -> String {
-        format!("{}:{}", self.host, self.port)
+        if self.host.contains(':') {
+            format!("[{}]:{}", self.host, self.port)
+        } else {
+            format!("{}:{}", self.host, self.port)
+        }
     }
 }
 
@@ -101,7 +126,7 @@ impl fmt::Display for SpineUrl {
         if let Some(user) = &self.user {
             write!(f, "{}@", user)?;
         }
-        write!(f, "{}:{}/{}", self.host, self.port, self.path)
+        write!(f, "{}/{}", self.to_address_string(), self.path)
     }
 }
 
@@ -124,5 +149,21 @@ mod tests {
         assert_eq!(local_url.user.as_deref(), Some("alice"));
         assert!(!local_url.requires_tls());
         assert!(local_url.is_loopback());
+
+        let ipv6_default = SpineUrl::parse("spine://[::1]/repos/app").unwrap();
+        assert_eq!(ipv6_default.host, "::1");
+        assert_eq!(ipv6_default.port, DEFAULT_SPINE_PORT);
+        assert!(ipv6_default.is_loopback());
+        assert_eq!(ipv6_default.to_address_string(), "[::1]:4434");
+
+        let ipv6_port = SpineUrl::parse("spinelocal://bob@[::1]:4435/my-repo").unwrap();
+        assert_eq!(ipv6_port.host, "::1");
+        assert_eq!(ipv6_port.port, 4435);
+        assert_eq!(ipv6_port.to_string(), "spinelocal://bob@[::1]:4435/my-repo");
+
+        assert!(matches!(
+            SpineUrl::parse("spine://127.0.0.1///"),
+            Err(UrlError::MissingPath(_))
+        ));
     }
 }

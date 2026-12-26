@@ -275,6 +275,12 @@
 - Validated `method` against `"merge" | "squash" | "rebase"` (returning `400` on invalid values) and used `hasOwn(repo.branches, ...)` for `src` and `tgt` lookups in `POST /api/v1/repos/[owner]/[name]/pulls/[id]/merge`.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
+### Iteration 47 — IPv6 Bracketed Host & Slash-Only Path Validation in `SpineUrl`
+- **Commit:** `Spine` (local commit)
+- Updated `SpineUrl::parse`, `to_address_string`, and `Display` (`crates/spine-net/src/url.rs`) to support IPv6 bracketed hosts (`[::1]`, `[::1]:port`) and reject slash-only paths (`spine://host///`) with `UrlError::MissingPath`.
+- Added unit tests for IPv6 hosts and slash-only path rejection in `url::tests`.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-net` (13 passed, 0 failed).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
 - **P1:** `spine-web` transactional DB (`better-sqlite3`/Postgres) & content-addressed blob deduplication.
