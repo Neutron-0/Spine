@@ -572,6 +572,49 @@ async fn send_tcp_rpc(addr: &str, req: &ClusterRpcRequest) -> Result<ClusterRpcR
     ClusterRpcResponse::from_bytes(&body).map_err(|e| format!("Decode: {}", e))
 }
 
+fn validate_pipeline_ref_name(ref_name: &str) -> Result<&str, WritePipelineError> {
+    if !(ref_name.starts_with("refs/heads/") || ref_name.starts_with("refs/tags/")) {
+        return Err(WritePipelineError::Internal(format!(
+            "Invalid reference prefix: {}",
+            ref_name
+        )));
+    }
+    let rel = ref_name.strip_prefix("refs/").ok_or_else(|| {
+        WritePipelineError::Internal(format!("Invalid reference name: {}", ref_name))
+    })?;
+    if rel.ends_with('/')
+        || rel.ends_with(".lock")
+        || rel.contains('\\')
+        || rel.contains(':')
+        || rel.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err(WritePipelineError::Internal(format!(
+            "Unsafe reference name: {}",
+            ref_name
+        )));
+    }
+    let mut segs = rel.split('/');
+    let _kind = segs.next();
+    let mut has_leaf = false;
+    for seg in segs {
+        if seg.is_empty() || seg == "." || seg == ".." || seg.starts_with('.') {
+            return Err(WritePipelineError::Internal(format!(
+                "Unsafe reference path segment in {}",
+                ref_name
+            )));
+        }
+        has_leaf = true;
+    }
+    if has_leaf {
+        Ok(rel)
+    } else {
+        Err(WritePipelineError::Internal(format!(
+            "Incomplete reference name: {}",
+            ref_name
+        )))
+    }
+}
+
 /// Authoritative Repository Writer orchestrating the unified write path.
 pub struct AuthoritativeRepositoryWriter {
     coordinator_store: Arc<dyn CoordinatorStore>,
@@ -698,10 +741,7 @@ impl AuthoritativeRepositoryWriter {
 
         // 4. Expected Reference State (CAS) & Fast-Forward Validation
         for update in updates {
-            let ref_rel = update
-                .ref_name
-                .strip_prefix("refs/")
-                .unwrap_or(&update.ref_name);
+            let ref_rel = validate_pipeline_ref_name(&update.ref_name)?;
             let ref_file = spine_dir.join("refs").join(ref_rel);
             let current_oid = if ref_file.exists() {
                 let c = std::fs::read_to_string(&ref_file).unwrap_or_default();
@@ -912,14 +952,8 @@ impl AuthoritativeRepositoryWriter {
 
         // Publish reference on primary filesystem atomically
         for update in updates {
-            let ref_rel = update
-                .ref_name
-                .strip_prefix("refs/")
-                .unwrap_or(&update.ref_name);
+            let ref_rel = validate_pipeline_ref_name(&update.ref_name)?;
             let ref_path = spine_dir.join("refs").join(ref_rel);
-            if let Some(parent) = ref_path.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
             spine_core::atomic_write_file(
                 &ref_path,
                 format!("{}\n", update.new_oid.to_hex()).as_bytes(),
@@ -1034,5 +1068,27 @@ impl AuthoritativeRepositoryWriter {
             replica_nodes: placement.replica_node_ids,
             node_generations,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_validate_pipeline_ref_name_blocks_traversal() {
+        assert_eq!(
+            validate_pipeline_ref_name("refs/heads/main").unwrap(),
+            "heads/main"
+        );
+        assert_eq!(
+            validate_pipeline_ref_name("refs/tags/v1.0/rc1").unwrap(),
+            "tags/v1.0/rc1"
+        );
+        assert!(validate_pipeline_ref_name("refs/heads/../../HEAD").is_err());
+        assert!(validate_pipeline_ref_name("refs/heads/..\\evil").is_err());
+        assert!(validate_pipeline_ref_name("refs/heads/.hidden").is_err());
+        assert!(validate_pipeline_ref_name("refs/heads/main.lock").is_err());
+        assert!(validate_pipeline_ref_name("HEAD").is_err());
     }
 }
