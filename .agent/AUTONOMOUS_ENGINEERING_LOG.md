@@ -873,10 +873,16 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 149 — `git_exporter.rs` Atomic Object/Config Writes & Traversal Guard (`spine-migration`)
-- **Commit:** `Spine` (`<pending>`)
+- **Commit:** `Spine` (`85f1172`)
 - **Files:** `git-alternative/crates/spine-migration/src/git_exporter.rs`
 - Switched `.git/config` and loose Git object writes in `write_loose_object` (with `!file_path.exists()` skip) to `spine_core::atomic_write_file`, and added a path-traversal guard on `entry.name` in `checkout_spine_tree`.
 - **Verified:** `cargo clippy -p spine-migration --all-targets -- -D warnings` + `cargo test -p spine-migration` (17 passed, 0 failed).
+
+### Iteration 150 — Issue & PR Creation Payload Validation (`api/v1/repos/[owner]/[name]/{issues,pulls}`)
+- **Commit:** `spine-web` (`3d801fa`)
+- **Files:** `spine-web/src/app/api/v1/repos/[owner]/[name]/issues/route.ts`, `spine-web/src/app/api/v1/repos/[owner]/[name]/pulls/route.ts`
+- Validated `POST` JSON bodies are non-null, non-array objects with string `title`, `body`, `labels`, `sourceBranch`, and `targetBranch` fields, and sanitized parse errors to `"Invalid request payload"`.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
