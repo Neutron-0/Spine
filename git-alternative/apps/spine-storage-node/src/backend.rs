@@ -567,12 +567,12 @@ impl FileSystemStorageBackend {
 
         let epoch_file = spine_dir.join("ownership_epoch");
         if !epoch_file.exists() {
-            fs::write(&epoch_file, "1\n")?;
+            spine_core::atomic_write_file(&epoch_file, b"1\n")?;
         }
 
         let gen_file = spine_dir.join("generation");
         if !gen_file.exists() {
-            fs::write(&gen_file, "0\n")?;
+            spine_core::atomic_write_file(&gen_file, b"0\n")?;
         }
 
         Ok(spine_dir)
@@ -605,7 +605,10 @@ impl StorageBackend for FileSystemStorageBackend {
 
     fn set_epoch(&self, repo_id: &str, epoch: u64) -> Result<()> {
         let spine_dir = self.ensure_repo_dirs(repo_id)?;
-        fs::write(spine_dir.join("ownership_epoch"), format!("{}\n", epoch))?;
+        spine_core::atomic_write_file(
+            &spine_dir.join("ownership_epoch"),
+            format!("{}\n", epoch).as_bytes(),
+        )?;
         Ok(())
     }
 
@@ -617,7 +620,10 @@ impl StorageBackend for FileSystemStorageBackend {
 
     fn set_generation(&self, repo_id: &str, generation: u64) -> Result<()> {
         let spine_dir = self.ensure_repo_dirs(repo_id)?;
-        fs::write(spine_dir.join("generation"), format!("{}\n", generation))?;
+        spine_core::atomic_write_file(
+            &spine_dir.join("generation"),
+            format!("{}\n", generation).as_bytes(),
+        )?;
         Ok(())
     }
 
@@ -738,8 +744,8 @@ impl StorageBackend for FileSystemStorageBackend {
 
         let spine_dir = self.ensure_repo_dirs(repo_id)?;
         let pack_dir = spine_dir.join("pack");
-        fs::write(pack_dir.join(format!("{}.spk", pack_id)), pack_bytes)?;
-        fs::write(pack_dir.join(format!("{}.spidx", pack_id)), index_bytes)?;
+        spine_core::atomic_write_file(&pack_dir.join(format!("{}.spk", pack_id)), pack_bytes)?;
+        spine_core::atomic_write_file(&pack_dir.join(format!("{}.spidx", pack_id)), index_bytes)?;
 
         Ok(())
     }
@@ -800,9 +806,7 @@ impl StorageBackend for FileSystemStorageBackend {
         fs::create_dir_all(&dir)?;
         let path = dir.join(chunk_hash);
         if !path.exists() {
-            let tmp = path.with_extension("tmp");
-            fs::write(&tmp, bytes)?;
-            fs::rename(&tmp, &path)?;
+            spine_core::atomic_write_file(&path, bytes)?;
         }
         Ok(())
     }
@@ -836,9 +840,7 @@ impl StorageBackend for FileSystemStorageBackend {
         fs::create_dir_all(&dir)?;
         let path = dir.join(format!("{}.json", manifest_id));
         if !path.exists() {
-            let tmp = path.with_extension("tmp");
-            fs::write(&tmp, bytes)?;
-            fs::rename(&tmp, &path)?;
+            spine_core::atomic_write_file(&path, bytes)?;
         }
         Ok(())
     }
@@ -1111,7 +1113,7 @@ impl StorageBackend for FileSystemStorageBackend {
 
         // Record storage generation
         let gen_file = self.storage_root.join(".spine_storage_generation");
-        fs::write(&gen_file, format!("{}\n", fencing_generation))?;
+        spine_core::atomic_write_file(&gen_file, format!("{}\n", fencing_generation).as_bytes())?;
 
         // Staged root is now active live data; clean up staging directory
         let _ = fs::remove_dir_all(&staged_root);

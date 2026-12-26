@@ -801,10 +801,22 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 137 — Atomic Chunk & Manifest Writes in `spine-artifact` (`store.rs`)
-- **Commit:** `Spine` (`<pending>`)
+- **Commit:** `Spine` (`5c9bcfe`)
 - **Files:** `git-alternative/crates/spine-artifact/src/store.rs`
 - Replaced shared `.tmp` + non-retried `fs::rename` in `LocalArtifactStore::store_chunk` and `LocalArtifactStore::store_manifest` with `spine_core::atomic_write_file` to prevent concurrent temp-file races and Windows rename contention.
 - **Verified:** `cargo clippy -p spine-artifact --all-targets -- -D warnings` + `cargo test -p spine-artifact` (14 passed, 0 failed).
+
+### Iteration 138 — Fork API Payload Validation & UUID Entropy (`api/v1/repos/[owner]/[name]/fork`)
+- **Commit:** `spine-web` (`7ed9db4`)
+- **Files:** `spine-web/src/app/api/v1/repos/[owner]/[name]/fork/route.ts`
+- Validated JSON body is a non-null, non-array object, enforced dot/traversal/key-safety checks on `requestedName`, and switched forked repo `id` generation from `Math.random()` to `crypto.randomUUID()`.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 139 — Atomic Metadata, Pack & Chunk Writes in `spine-storage-node` (`backend.rs`)
+- **Commit:** `Spine` (`<pending>`)
+- **Files:** `git-alternative/apps/spine-storage-node/src/backend.rs`
+- Switched `ensure_repo_dirs`, `set_epoch`, `set_generation`, `replicate_pack`, `store_chunk`, `store_manifest`, and `restore_volume` (`.spine_storage_generation`) writes to `spine_core::atomic_write_file`.
+- **Verified:** `cargo clippy -p spine-storage-node --all-targets -- -D warnings` + `cargo test -p spine-storage-node` (12 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
