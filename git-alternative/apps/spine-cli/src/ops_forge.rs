@@ -429,10 +429,46 @@ fn encode_query_component(s: &str) -> String {
 }
 
 fn is_safe_rel_path(rel: &str) -> bool {
-    !rel.is_empty()
-        && Path::new(rel)
-            .components()
-            .all(|c| matches!(c, std::path::Component::Normal(_)))
+    let mut comps = Path::new(rel).components();
+    let Some(first) = comps.next() else {
+        return false;
+    };
+    let std::path::Component::Normal(first_os) = first else {
+        return false;
+    };
+    if first_os.to_string_lossy().eq_ignore_ascii_case(".spine") {
+        return false;
+    }
+    comps.all(|c| matches!(c, std::path::Component::Normal(_)))
+}
+
+fn decode_base64(input: &str) -> Result<Vec<u8>> {
+    let mut buf = 0u32;
+    let mut bits = 0u8;
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    for b in input.bytes() {
+        if b.is_ascii_whitespace() {
+            continue;
+        }
+        if b == b'=' {
+            break;
+        }
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => bail!("Invalid base64 byte in remote response"),
+        };
+        buf = (buf << 6) | (val as u32);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xFF) as u8);
+        }
+    }
+    Ok(out)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -446,6 +482,7 @@ fn commit_worktree_snapshot(
     message: &str,
     hash_algo: HashAlgorithm,
     branch: &str,
+    paths_to_stage: Option<&std::collections::HashSet<String>>,
 ) -> Result<()> {
     let config_path = primary_spine_dir.join("spine.toml");
     let mut config = if config_path.exists() {
@@ -466,7 +503,19 @@ fn commit_worktree_snapshot(
         Index::default()
     };
     let ignore = IgnoreRules::load_from_dir(worktree_root);
-    stage_path(worktree_root, worktree_root, &mut index, &store, &ignore)?;
+    match paths_to_stage {
+        Some(paths) => {
+            for rel in paths {
+                let abs = worktree_root.join(rel);
+                if abs.is_file() {
+                    stage_path(worktree_root, &abs, &mut index, &store, &ignore)?;
+                }
+            }
+        }
+        None => {
+            stage_path(worktree_root, worktree_root, &mut index, &store, &ignore)?;
+        }
+    }
     index.save_to_file(&index_path)?;
 
     let root_tree_id = write_index_to_tree(&index, &store)?;
@@ -549,6 +598,7 @@ fn init_spine_repo_and_commit(
         message,
         hash_algo,
         branch,
+        None,
     )
 }
 
@@ -762,9 +812,10 @@ pub async fn cmd_forge_push(
     }
 
     // Fetch current remote file hashes so we only upload changed/added files and detect deletions
+    let enc_branch = encode_query_component(branch);
     let files_list_url = format!(
         "{}/api/v1/repos/{}/{}/files?branch={}&hashes=1",
-        host, owner, repo, branch
+        host, owner, repo, enc_branch
     );
     let mut remote_hashes: std::collections::HashMap<String, String> =
         std::collections::HashMap::new();
@@ -974,10 +1025,11 @@ pub async fn cmd_forge_pull(
                         let mut remote_hashes = std::collections::HashMap::new();
                         for (k, v) in obj {
                             if let Some(h) = v.as_str() {
-                                let norm = k.trim_start_matches('/').replace('\\', "/");
-                                if is_safe_rel_path(&norm) {
-                                    remote_hashes.insert(norm, h.to_string());
+                                let norm = k.replace('\\', "/").trim_start_matches('/').to_string();
+                                if !is_safe_rel_path(&norm) {
+                                    bail!("Remote returned unsafe file path: '{}'", k);
                                 }
+                                remote_hashes.insert(norm, h.to_string());
                             }
                         }
 
@@ -990,17 +1042,21 @@ pub async fn cmd_forge_pull(
                         for entry in index.iter() {
                             local_paths.insert(entry.path.clone());
                             match remote_hashes.get(&entry.path) {
-                                Some(remote_hash) => {
-                                    use sha2::Digest;
-                                    let (_, raw_bytes) = store.read_object(&entry.object_id)?;
-                                    let local_hash: String = sha2::Sha256::digest(&raw_bytes)
-                                        .iter()
-                                        .map(|b| format!("{:02x}", b))
-                                        .collect();
-                                    if &local_hash != remote_hash {
+                                Some(remote_hash) => match store.read_object(&entry.object_id) {
+                                    Ok((_, raw_bytes)) => {
+                                        use sha2::Digest;
+                                        let local_hash: String = sha2::Sha256::digest(&raw_bytes)
+                                            .iter()
+                                            .map(|b| format!("{:02x}", b))
+                                            .collect();
+                                        if &local_hash != remote_hash {
+                                            to_fetch.push(entry.path.clone());
+                                        }
+                                    }
+                                    Err(_) => {
                                         to_fetch.push(entry.path.clone());
                                     }
-                                }
+                                },
                                 None => {
                                     to_delete.push(entry.path.clone());
                                 }
@@ -1013,12 +1069,79 @@ pub async fn cmd_forge_pull(
                         }
 
                         if to_fetch.is_empty() && to_delete.is_empty() {
+                            let head_ref = primary_spine_dir.join("refs").join("heads").join(branch);
+                            if head_ref.exists() {
+                                if let Ok(hex) = std::fs::read_to_string(&head_ref) {
+                                    let trimmed = hex.trim();
+                                    if !trimmed.is_empty() {
+                                        let remote_ref = primary_spine_dir
+                                            .join("refs")
+                                            .join("remotes")
+                                            .join(remote_name)
+                                            .join(branch);
+                                        if let Some(p) = remote_ref.parent() {
+                                            let _ = std::fs::create_dir_all(p);
+                                        }
+                                        let _ =
+                                            std::fs::write(&remote_ref, format!("{}\n", trimmed));
+                                    }
+                                }
+                            }
                             println!("Already up to date.");
                             return Ok(());
                         }
 
-                        if to_fetch.len() <= 25 && !remote_hashes.is_empty() {
-                            let mut fetched_contents: Vec<(String, String)> =
+                        if to_fetch.len() <= 25 && (!remote_hashes.is_empty() || !to_delete.is_empty())
+                        {
+                            // Preflight untracked collision check before fetching/mutating disk
+                            let delete_set: std::collections::HashSet<&str> =
+                                to_delete.iter().map(|s| s.as_str()).collect();
+                            for path in &to_fetch {
+                                let target = worktree_root.join(path);
+                                if target.exists() && !local_paths.contains(path) {
+                                    bail!(
+                                        "Untracked working tree path '{}' would be overwritten by pull. Move/commit it or pass --force.",
+                                        path
+                                    );
+                                }
+                                if target.is_dir() {
+                                    let has_non_deleted_children = std::fs::read_dir(&target)
+                                        .map(|mut rd| rd.next().is_some())
+                                        .unwrap_or(true);
+                                    if has_non_deleted_children {
+                                        // Check if all children are in to_delete
+                                        let prefix = format!("{}/", path);
+                                        let all_children_deleted = !local_paths.iter().any(|lp| {
+                                            lp.starts_with(&prefix)
+                                                && !delete_set.contains(lp.as_str())
+                                        });
+                                        if !all_children_deleted {
+                                            bail!(
+                                                "Directory '{}' blocks incoming file '{}'.",
+                                                path,
+                                                path
+                                            );
+                                        }
+                                    }
+                                }
+                                // Check ancestor prefixes are not regular files unless scheduled for deletion
+                                let mut anc = PathBuf::new();
+                                let comps: Vec<_> = Path::new(path).components().collect();
+                                for comp in comps.iter().take(comps.len().saturating_sub(1)) {
+                                    anc.push(comp);
+                                    let anc_str = anc.to_string_lossy().replace('\\', "/");
+                                    let anc_abs = worktree_root.join(&anc);
+                                    if anc_abs.is_file() && !delete_set.contains(anc_str.as_str()) {
+                                        bail!(
+                                            "Existing file '{}' blocks parent directory for '{}'.",
+                                            anc_str,
+                                            path
+                                        );
+                                    }
+                                }
+                            }
+
+                            let mut fetched_contents: Vec<(String, Vec<u8>)> =
                                 Vec::with_capacity(to_fetch.len());
                             let mut all_ok = true;
                             for path in &to_fetch {
@@ -1035,9 +1158,17 @@ pub async fn cmd_forge_pull(
                                         if let Ok(f_json) =
                                             serde_json::from_str::<serde_json::Value>(&f_body)
                                         {
-                                            if let Some(content) = f_json["content"].as_str() {
-                                                fetched_contents
-                                                    .push((path.clone(), content.to_string()));
+                                            if let Some(b64) = f_json["contentBase64"].as_str() {
+                                                if let Ok(bytes) = decode_base64(b64) {
+                                                    fetched_contents.push((path.clone(), bytes));
+                                                    continue;
+                                                }
+                                            } else if let Some(content) = f_json["content"].as_str()
+                                            {
+                                                fetched_contents.push((
+                                                    path.clone(),
+                                                    content.as_bytes().to_vec(),
+                                                ));
                                                 continue;
                                             }
                                         }
@@ -1062,15 +1193,24 @@ pub async fn cmd_forge_pull(
                                     index.remove(p);
                                 }
                                 let mut updated = 0usize;
-                                for (rel_path, content) in fetched_contents {
+                                for (rel_path, bytes) in fetched_contents {
                                     let out_path = worktree_root.join(&rel_path);
+                                    if out_path.is_dir() {
+                                        bail!(
+                                            "Non-empty directory '{}' blocks incoming file '{}'.",
+                                            rel_path,
+                                            rel_path
+                                        );
+                                    }
                                     if let Some(parent) = out_path.parent() {
                                         std::fs::create_dir_all(parent)?;
                                     }
-                                    std::fs::write(&out_path, content.as_bytes())?;
+                                    std::fs::write(&out_path, &bytes)?;
                                     updated += 1;
                                 }
                                 index.save_to_file(&index_path)?;
+                                let remote_file_set: std::collections::HashSet<String> =
+                                    remote_hashes.into_keys().collect();
                                 commit_worktree_snapshot(
                                     worktree_root,
                                     head_spine_dir,
@@ -1081,6 +1221,7 @@ pub async fn cmd_forge_pull(
                                     &format!("Pull {}/{} ({})", owner, repo, branch),
                                     hash_algo,
                                     branch,
+                                    Some(&remote_file_set),
                                 )?;
                                 println!(
                                     "Pulled {} file(s) ({} deleted) incrementally from {}/{} ({})",
@@ -1174,6 +1315,7 @@ pub async fn cmd_forge_pull(
         &format!("Pull {}/{} ({})", owner, repo, branch),
         hash_algo,
         branch,
+        Some(&remote_files),
     )?;
     println!("Pulled {} file(s) from {}/{} ({})", updated, owner, repo, branch);
     Ok(())

@@ -236,10 +236,16 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 40 — Incremental SHA-256 HTTPS `pull` & Duplicate-Snapshot Guard
-- **Commit:** `Spine` (local commit)
+- **Commit:** `Spine` (`82be416`)
 - Added `encode_query_component`, `is_safe_rel_path`, and an incremental `?hashes=1` fast-path to `cmd_forge_pull` (`apps/spine-cli/src/ops_forge.rs`): clean repos with matching SHA-256 digests return `"Already up to date."` without downloading `/archive`; small diffs (`<= 25` files) fetch only changed/added files and apply deletions before writes to support file/directory replacements.
 - Guarded `commit_worktree_snapshot` against creating duplicate commits when `root_tree_id == parent_commit.root_tree`.
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace` (exit 0).
+
+### Iteration 41 — Code Review Hardening (Iterations 39–40)
+- **Commits:** `Spine` (local commit), `spine-web` (`de933c8`)
+- Hardened `cmd_forge_pull` (`apps/spine-cli/src/ops_forge.rs`): rejected `.spine` path-traversal prefixes and unsafe remote paths, added `decode_base64` for `contentBase64` binary responses, treated `store.read_object` misses as cache misses instead of aborting, preflight-checked untracked/dir/file collisions before mutating disk, staged only `remote_files` in `commit_worktree_snapshot` (preserving unrelated untracked files), updated `refs/remotes/<remote>/<branch>` on `"Already up to date."`, enabled delete-only incremental fast-path, and URL-encoded `branch` in `cmd_forge_push`.
+- Closed private-repo `403` vs `404` existence leak in `POST /api/v1/repos/[owner]/[name]/pulls/[id]/merge`, guarded `repo.updatedAt` in `PATCH /api/v1/repos/[owner]/[name]/issues/[id]` with `mutated`, and tightened ID regex validation (`/^[1-9]\d*$/`).
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
