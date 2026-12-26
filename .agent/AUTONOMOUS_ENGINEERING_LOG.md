@@ -453,8 +453,14 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 82 — `PullRequestsView` Duplicate Submission Guards
-- **Commit:** `spine-web` (`fa3d87a`), `Spine` (log commit)
+- **Commit:** `spine-web` (`fa3d87a`), `Spine` (`6aa4695`)
 - Added `isCreating` and `isSubmittingReview` guards (`try/catch/finally` + disabled buttons) in `src/components/pull-requests-view.tsx` to prevent duplicate PR/review submissions.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 83 — `/new` Submit Guard & `/notifications` Async Cleanup
+- **Commit:** `spine-web` (`6f71ec2`), `Spine` (log commit)
+- Added `submitting` re-entry guard and `try/catch` error handling in `src/app/new/page.tsx`.
+- Added `cancelled` unmount cleanup and functional `readIds` rollback in `src/app/notifications/page.tsx`.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
