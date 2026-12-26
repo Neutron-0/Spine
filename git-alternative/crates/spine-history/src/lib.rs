@@ -239,6 +239,8 @@ pub fn find_commits_between<S: ObjectStore>(
 
     // Collect all commits reachable from tip that are not in base_ancestors
     let mut commits_in_range = HashSet::new();
+    let mut parents_map: std::collections::HashMap<ObjectId, Vec<ObjectId>> =
+        std::collections::HashMap::new();
     let mut queue = VecDeque::new();
 
     queue.push_back(*tip);
@@ -251,18 +253,18 @@ pub fn find_commits_between<S: ObjectStore>(
                 queue.push_back(*parent);
             }
         }
+        parents_map.insert(curr, commit.parents);
     }
 
     // Topologically sort commits_in_range: parents before children (oldest to newest)
     let mut in_degree: std::collections::HashMap<ObjectId, usize> =
-        std::collections::HashMap::new();
+        std::collections::HashMap::with_capacity(commits_in_range.len());
     let mut children_map: std::collections::HashMap<ObjectId, Vec<ObjectId>> =
         std::collections::HashMap::new();
 
-    for id in &commits_in_range {
+    for (id, parents) in &parents_map {
         in_degree.entry(*id).or_insert(0);
-        let commit = get_commit(store, id)?;
-        for parent in &commit.parents {
+        for parent in parents {
             if commits_in_range.contains(parent) {
                 *in_degree.entry(*id).or_insert(0) += 1;
                 children_map.entry(*parent).or_default().push(*id);

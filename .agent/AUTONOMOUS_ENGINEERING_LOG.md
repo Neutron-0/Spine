@@ -331,9 +331,14 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 57 — Explicit Branch `404` in `GET /files`
-- **Commit:** `spine-web` (`6930919`), `Spine` (log commit)
+- **Commit:** `spine-web` (`6930919`), `Spine` (`a0e82ca`)
 - Updated `GET /api/v1/repos/[owner]/[name]/files` (`src/app/api/v1/repos/[owner]/[name]/files/route.ts`) to return `404 Branch not found` when an explicit `?branch=...` parameter does not exist instead of silently falling back to `defaultBranch`.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 58 — Deduplicated Commit Reads in `find_commits_between`
+- **Commit:** `Spine` (local commit)
+- Cached commit parent lists in `parents_map` during the initial BFS of `find_commits_between` (`crates/spine-history/src/lib.rs`), avoiding a second `get_commit` read/deserialization pass for every commit in the range.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-history` (6 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
