@@ -28,6 +28,16 @@ pub async fn send_coordinator_rpc(
     let mut len_buf = [0u8; 4];
     stream.read_exact(&mut len_buf).await?;
     let resp_len = u32::from_be_bytes(len_buf) as usize;
+    if resp_len == 0 {
+        anyhow::bail!("Coordinator returned empty RPC frame");
+    }
+    if resp_len > spine_cluster::protocol::MAX_CLUSTER_RPC_FRAME_BYTES {
+        anyhow::bail!(
+            "Coordinator RPC response frame ({} bytes) exceeds maximum ({} bytes)",
+            resp_len,
+            spine_cluster::protocol::MAX_CLUSTER_RPC_FRAME_BYTES
+        );
+    }
 
     let mut resp_body = vec![0u8; resp_len];
     stream.read_exact(&mut resp_body).await?;

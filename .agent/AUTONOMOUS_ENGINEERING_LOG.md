@@ -458,10 +458,20 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 83 — `/new` Submit Guard & `/notifications` Async Cleanup
-- **Commit:** `spine-web` (`6f71ec2`), `Spine` (log commit)
+- **Commit:** `spine-web` (`6f71ec2`), `Spine` (`da85fbc`)
 - Added `submitting` re-entry guard and `try/catch` error handling in `src/app/new/page.tsx`.
 - Added `cancelled` unmount cleanup and functional `readIds` rollback in `src/app/notifications/page.tsx`.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 84 — `/settings` Double-Submit Guard & Safe PAT Rollback
+- **Commit:** `spine-web` (`7d2f153`)
+- Added double-submit guards (`try/catch/finally` + disabled buttons) and target-specific PAT rollback in `src/app/settings/page.tsx`.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 85 — Bound Coordinator RPC Response Frame Size
+- **Files:** `git-alternative/apps/spine-cli/src/ops_cluster.rs`
+- Rejected empty (`0`) and oversized (`> spine_cluster::protocol::MAX_CLUSTER_RPC_FRAME_BYTES`) response frames in `send_coordinator_rpc` before allocating `vec![0u8; resp_len]`, preventing OOM DoS on malformed or untrusted coordinator responses.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
