@@ -504,11 +504,16 @@
 - **Verified:** `cargo clippy -p spine-net --all-targets -- -D warnings` + `cargo test -p spine-net` (15 passed, 0 failed).
 
 ### Iteration 90 — `/explore` Direct-Load Sync & Cache Consistency
-- **Commit:** `spine-web` (`838eb4f`)
-- **Files:** `spine-web/src/app/explore/page.tsx`, `spine-web/src/lib/repo-store.ts`
+- **Commit:** `spine-web` (`838eb4f`), `Spine` (`4a00c0f`)
 - Added `syncRepositoriesFromServer()` with unmount `cancelled` guard on `/explore` mount so direct navigation always populates repositories.
 - Cleared `search` when `searchParams` `q`/`topic` becomes empty instead of leaving stale filter text.
 - Updated `upsertRepositoryCache` to sync `isStarred` and `isWatched` caches when present.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 91 — `/pulls` and `/issues` Direct-Load Repo & Item Sync
+- **Commit:** `spine-web` (`641d0b0`)
+- **Files:** `spine-web/src/app/pulls/page.tsx`, `spine-web/src/app/issues/page.tsx`
+- Added `syncRepositoriesFromServer()` and `cancelled`-guarded `syncGlobalPRsFromServer()` / `syncGlobalIssuesFromServer()` refreshes on mount so direct navigation populates both lists and the New PR / New Issue repo picker modal.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
