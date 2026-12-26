@@ -248,10 +248,21 @@
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 42 — Private-Repo Visibility Hardening & Dir-to-File Pull Preflight
-- **Commits:** `Spine` (local commit), `spine-web` (local commit)
+- **Commits:** `Spine` (`a63a0bf`), `spine-web` (`560ada7`)
 - Closed private-repo `403` vs `404` existence leaks across `spine-web` write endpoints (`collaborators` `POST`/`DELETE`, `branches` `POST`/`DELETE`, `actions` `POST`, `rollback` `POST`, `files` `PUT`/`DELETE`) by enforcing `canAccessRepo(repo, actor.username)` before `canWriteRepo`/owner checks, and updated `repo.updatedAt` on collaborator changes.
 - Fixed `target.is_dir()` check ordering in `cmd_forge_pull` (`apps/spine-cli/src/ops_forge.rs`) via `dir_has_non_deleted_files` so dir-to-file replacements succeed while untracked files inside directories are still caught before disk mutation, and tightened `decode_base64` padding/truncation checks.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0); `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace` (exit 0).
+
+### Iteration 43 — Repo `PATCH`/`DELETE` Visibility & `hasOwn` Branch Guard
+- **Commit:** `spine-web` (`8f3a774`)
+- Enforced `canAccessRepo` in `PATCH` and `DELETE` of `src/app/api/v1/repos/[owner]/[name]/route.ts` to close the remaining private-repo `403` vs `404` existence leaks.
+- Added `hasOwn` branch lookup guards in `POST /api/v1/repos/[owner]/[name]/pulls` (`src/app/api/v1/repos/[owner]/[name]/pulls/route.ts`) to prevent prototype-key `500` errors.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 44 — Unit Tests for `ops_forge` Pull & Safety Helpers
+- **Commit:** `Spine` (local commit)
+- Added `ops_forge::tests` (`apps/spine-cli/src/ops_forge.rs`) covering `encode_query_component`, `is_safe_rel_path`, `decode_base64`, and `dir_has_non_deleted_files`.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-cli --lib` (6 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).

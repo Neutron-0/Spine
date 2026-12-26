@@ -1413,3 +1413,54 @@ pub async fn cmd_forge_cluster_status(host: Option<&str>) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn test_encode_query_component() {
+        assert_eq!(encode_query_component("main"), "main");
+        assert_eq!(encode_query_component("feat/a+b#1"), "feat%2Fa%2Bb%231");
+        assert_eq!(encode_query_component("dir/my file.txt"), "dir%2Fmy%20file.txt");
+    }
+
+    #[test]
+    fn test_is_safe_rel_path() {
+        assert!(is_safe_rel_path("README.md"));
+        assert!(is_safe_rel_path("src/main.rs"));
+        assert!(!is_safe_rel_path(""));
+        assert!(!is_safe_rel_path("../secret"));
+        assert!(!is_safe_rel_path("src/../secret"));
+        assert!(!is_safe_rel_path("/abs/path"));
+        assert!(!is_safe_rel_path(".spine/HEAD"));
+        assert!(!is_safe_rel_path(".SPINE/config"));
+    }
+
+    #[test]
+    fn test_decode_base64() {
+        assert_eq!(decode_base64("SGVsbG8=").unwrap(), b"Hello");
+        assert_eq!(decode_base64("SGVs\nbG8h").unwrap(), b"Hello!");
+        assert!(decode_base64("SGVsbG8=A").is_err());
+        assert!(decode_base64("A").is_err());
+        assert!(decode_base64("SGVs$").is_err());
+    }
+
+    #[test]
+    fn test_dir_has_non_deleted_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let dir = root.join("foo");
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("a.txt"), b"a").unwrap();
+        std::fs::write(dir.join("sub").join("b.txt"), b"b").unwrap();
+
+        let mut del = HashSet::new();
+        del.insert("foo/a.txt");
+        assert!(dir_has_non_deleted_files(root, &dir, &del).unwrap());
+
+        del.insert("foo/sub/b.txt");
+        assert!(!dir_has_non_deleted_files(root, &dir, &del).unwrap());
+    }
+}
