@@ -374,9 +374,14 @@
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-cli --test branch_switch_test` (5 passed, 0 failed).
 
 ### Iteration 66 — Atomic Fallback Keyring Persistence
-- **Commit:** `Spine` (local commit)
+- **Commit:** `Spine` (`592f6c3`)
 - Updated `SecureFallbackStorage::save` (`apps/spine-cli/src/ops_credentials.rs`) to use a UUID-suffixed temp file, clean up on write failure, and replace atomically via `spine_core::atomic_replace_file` (preserving `0o600` permissions on Unix).
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-cli --lib` (6 passed, 0 failed).
+
+### Iteration 67 — `writeDb` Temp Cleanup & Deferred Cache Update
+- **Commit:** `spine-web` (`e3f4117`), `Spine` (log commit)
+- Updated `writeDb` (`src/lib/server-db.ts`) to clean up `.tmp` files on any persistence failure and defer `__SPINE_MEMORY_DB` / `DbIndex` updates until after persistence succeeds when `throwOnError` is true.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
