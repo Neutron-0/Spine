@@ -181,17 +181,21 @@ impl ObjectStore for FileSystemObjectStore {
         let temp_filename = format!("obj-{}", Uuid::new_v4());
         let temp_path = self.tmp_dir.join(temp_filename);
 
-        {
+        let write_res = (|| -> io::Result<()> {
             let mut file = File::create(&temp_path)?;
             file.write_all(&header_bytes)?;
             file.write_all(&compressed)?;
+            Ok(())
+        })();
+        if let Err(e) = write_res {
+            let _ = fs::remove_file(&temp_path);
+            return Err(ObjectStoreError::Io(e));
         }
 
         // On Windows, rename can fail if dest_path was created concurrently
         if let Err(e) = fs::rename(&temp_path, &dest_path) {
-            if dest_path.exists() {
-                let _ = fs::remove_file(&temp_path);
-            } else {
+            let _ = fs::remove_file(&temp_path);
+            if !dest_path.exists() {
                 return Err(ObjectStoreError::Io(e));
             }
         }

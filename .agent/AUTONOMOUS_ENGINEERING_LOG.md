@@ -564,11 +564,18 @@
 - **Verified:** `cargo clippy -p spine-core --all-targets -- -D warnings` + `cargo test -p spine-core` (5 passed, 0 failed).
 
 ### Iteration 99 — Actions & PR Merge API Hardening
-- **Commit:** `spine-web` (`360e47b`)
+- **Commit:** `spine-web` (`360e47b`), `Spine` (`f91c225`)
 - **Files:** `spine-web/src/app/api/v1/repos/[owner]/[name]/actions/route.ts`, `spine-web/src/app/api/v1/repos/[owner]/[name]/pulls/[id]/merge/route.ts`
 - Rejected malformed or non-object JSON payloads (`400`) in `POST /actions`, added `spine_pat_` secret detection, and used `crypto.randomUUID()` for workflow run IDs.
 - Guarded `tgt.fileContents`/`src.fileContents` conflict checks with `hasOwn` and added `nowIso` + `crypto.randomUUID()` entropy to merge commit SHAs in `POST /pulls/[id]/merge`.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 100 — Object Store Temp Cleanup & Password Change Length Bound
+- **Commit:** `spine-web` (`7bb1889`)
+- **Files:** `git-alternative/crates/spine-object-store/src/lib.rs`, `spine-web/src/lib/server-users.ts`
+- Cleaned up `.spine/tmp/obj-*` temporary files on write or rename failure in `FileSystemObjectStore::write_object`.
+- Bounded `currentPassword` to 512 chars in `changeUserPasswordServer` before running `scryptSync`.
+- **Verified:** `cargo clippy -p spine-object-store --all-targets -- -D warnings` + `cargo test -p spine-object-store` (7 passed, 0 failed); `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
