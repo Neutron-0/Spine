@@ -517,10 +517,17 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 92 — Issue/PR Creation `repo.updatedAt` & `hasOwn` Diff Guards
-- **Commit:** `spine-web` (`84466ea`)
+- **Commit:** `spine-web` (`84466ea`), `Spine` (`cd6c97a`)
 - **Files:** `spine-web/src/app/api/v1/repos/[owner]/[name]/issues/route.ts`, `spine-web/src/app/api/v1/repos/[owner]/[name]/pulls/route.ts`
 - Updated `repo.updatedAt` when opening a new issue or pull request so repository timestamps and `repo-store` cache invalidation stay consistent.
 - Guarded `src.fileContents`/`tgt.fileContents` lookups with `hasOwn` and stored canonical `src.name` on created PRs.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 93 — Rollback API `isSafeRecordKey` / `hasOwn` Guards & Unique SHA
+- **Commit:** `spine-web` (`a536a93`)
+- **Files:** `spine-web/src/app/api/v1/repos/[owner]/[name]/rollback/route.ts`
+- Guarded `diff.path` mutations with `isSafeRecordKey` and `hasOwn` when reconstructing rollback snapshots and computing rollback diffs.
+- Added `crypto.randomUUID()` entropy to `makeCommitSha` for rollback commits.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
