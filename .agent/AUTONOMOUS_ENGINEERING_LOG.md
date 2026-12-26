@@ -616,10 +616,17 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 107 — `spine-net` Pack Transfer Handle Cleanup on Abort/Empty
+- **Commit:** `Spine` (`317f134`)
 - **Files:** `git-alternative/crates/spine-net/src/pack_transfer.rs`
 - Dropped the open `temp_file` handle before removing `.incoming-*.spk` on receive error, empty pack, or flush failure in `receive_and_ingest_pack` so Windows cleanup succeeds.
 - Filtered empty `output_path.parent()` in `create_pack_file`.
 - **Verified:** `cargo clippy -p spine-net --all-targets -- -D warnings` + `cargo test -p spine-net` (15 passed, 0 failed).
+
+### Iteration 108 — Sync `cachedGlobalPulls` on PR Create/Update/Merge
+- **Commit:** `spine-web` (`f4707d2`)
+- **Files:** `spine-web/src/lib/collaboration-store.ts`
+- Updated `createRepoPullRequestWithResult`, `updateRepoPullRequestWithResult`, and `mergeRepoPullRequestWithResult` to update `cachedGlobalPulls` and dispatch `spine_pulls_change` so `/pulls` reflects repository PR mutations immediately.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
