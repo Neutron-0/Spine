@@ -404,10 +404,16 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 73 — `EditProfileModal` & `FileSearchModal` Guards
-- **Commit:** `spine-web` (`1debf7f`), `Spine` (log commit)
+- **Commit:** `spine-web` (`1debf7f`), `Spine` (`c2a4133`)
 - Wrapped `updateUserProfileAsync` in `try/catch/finally` in `src/components/edit-profile-modal.tsx` so `saving` resets on network error.
 - Clamped `ArrowDown` selection index to `>= 0` in `src/components/file-search-modal.tsx` when filtered results are empty.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 74 — Stale Commit Diff Guard & `spine-daemon` Secret/TLS Validation
+- **Commits:** `spine-web` (local commit), `Spine` (local commit)
+- Cleared `fileDiffs` before fetching commit details in `src/components/commit-diff-view.tsx` so stale diffs do not flash between commits.
+- Zero-initialized `--secret-key` buffer and rejected mismatched `--cert` / `--key` flags in `apps/spine-daemon/src/main.rs`.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0); `cargo clippy --workspace --all-targets -- -D warnings` + `cargo check -p spine-daemon` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).

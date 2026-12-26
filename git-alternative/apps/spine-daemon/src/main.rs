@@ -74,6 +74,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut secret = *DEFAULT_SECRET_KEY;
     if let Some(key_str) = args.secret_key {
         let bytes = key_str.as_bytes();
+        secret = [0u8; 32];
         let copy_len = bytes.len().min(32);
         secret[..copy_len].copy_from_slice(&bytes[..copy_len]);
     }
@@ -95,15 +96,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Configure TLS Acceptor
     let tls_acceptor: Option<TlsAcceptor> =
-        if args.tls || args.generate_dev_cert || args.cert.is_some() {
-            let (cert_der, key_der) = if let (Some(c), Some(k)) = (&args.cert, &args.key) {
-                let c_bytes = fs::read(c)?;
-                let k_bytes = fs::read(k)?;
-                (c_bytes, k_bytes)
-            } else {
-                // Generate ephemeral dev certificate for localhost
-                let (c, k) = generate_self_signed_cert_der(&["localhost", "127.0.0.1", "::1"])?;
-                (c, k)
+        if args.tls || args.generate_dev_cert || args.cert.is_some() || args.key.is_some() {
+            let (cert_der, key_der) = match (&args.cert, &args.key) {
+                (Some(c), Some(k)) => {
+                    let c_bytes = fs::read(c)?;
+                    let k_bytes = fs::read(k)?;
+                    (c_bytes, k_bytes)
+                }
+                (Some(_), None) | (None, Some(_)) => {
+                    return Err("Both --cert and --key must be provided together".into());
+                }
+                (None, None) => {
+                    // Generate ephemeral dev certificate for localhost
+                    let (c, k) =
+                        generate_self_signed_cert_der(&["localhost", "127.0.0.1", "::1"])?;
+                    (c, k)
+                }
             };
 
             let server_config = build_server_tls_config(vec![cert_der], key_der)?;
