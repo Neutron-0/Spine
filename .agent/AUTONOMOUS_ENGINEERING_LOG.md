@@ -903,10 +903,22 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 154 — Prevent UTF-8 Char-Boundary Panic in `ObjectId::from_hex` (`spine-core`)
-- **Commit:** `Spine` (`<pending>`)
+- **Commit:** `Spine` (`13c48f3`)
 - **Files:** `git-alternative/crates/spine-core/src/lib.rs`
 - Added `!s.is_ascii()` check before byte-slicing in `ObjectId::from_hex` so 64-byte strings containing multi-byte UTF-8 characters return `Err(CoreError::InvalidHex)` instead of panicking; added regression unit test.
 - **Verified:** `cargo clippy -p spine-core --all-targets -- -D warnings` + `cargo test -p spine-core` (6 passed, 0 failed).
+
+### Iteration 155 — User Registration & Profile Field Bounds (`server-users.ts`)
+- **Commit:** `spine-web` (`369a274`)
+- **Files:** `spine-web/src/lib/server-users.ts`
+- Bounded and trimmed `email` (`<= 254`), `displayName` (`<= 100`), `bio` (`<= 300`), `company`, `location`, and `twitter` in `registerUserServer` and `updateUserProfileServer`.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 156 — Loopback & Empty User Handling in `SpineUrl` (`spine-net`)
+- **Commit:** `Spine` (`<pending>`)
+- **Files:** `git-alternative/crates/spine-net/src/url.rs`
+- Normalized empty `@` authority user to `None` instead of `Some("")` and updated `SpineUrl::is_loopback` to handle case-insensitive `localhost` and all IPv4/IPv6 loopback addresses (`127.0.0.0/8`, `::1`).
+- **Verified:** `cargo clippy -p spine-net --all-targets -- -D warnings` + `cargo test -p spine-net` (15 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).

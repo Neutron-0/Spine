@@ -48,7 +48,11 @@ impl SpineUrl {
         }
 
         let (user, host_port) = match authority.find('@') {
-            Some(idx) => (Some(authority[..idx].to_string()), &authority[idx + 1..]),
+            Some(idx) => {
+                let u = &authority[..idx];
+                let user_opt = if u.is_empty() { None } else { Some(u.to_string()) };
+                (user_opt, &authority[idx + 1..])
+            }
             None => (None, authority),
         };
 
@@ -130,9 +134,14 @@ impl SpineUrl {
         self.scheme == "spine"
     }
 
-    /// Returns true if the target host is loopback (127.0.0.1, localhost, or ::1).
+    /// Returns true if the target host is loopback (`localhost` or any IPv4/IPv6 loopback address).
     pub fn is_loopback(&self) -> bool {
-        self.host == "127.0.0.1" || self.host == "localhost" || self.host == "::1"
+        self.host.eq_ignore_ascii_case("localhost")
+            || self
+                .host
+                .parse::<std::net::IpAddr>()
+                .map(|ip| ip.is_loopback())
+                .unwrap_or(false)
     }
 
     pub fn to_address_string(&self) -> String {
@@ -207,5 +216,12 @@ mod tests {
         ));
         let zoned = SpineUrl::parse("spine://[fe80::1%25eth0]:4434/repos/app").unwrap();
         assert_eq!(zoned.host, "fe80::1%eth0");
+
+        let upper_local = SpineUrl::parse("spinelocal://@LOCALHOST:4434/repos/app").unwrap();
+        assert_eq!(upper_local.user, None);
+        assert!(upper_local.is_loopback());
+
+        let loopback_v4 = SpineUrl::parse("spinelocal://127.0.0.2:4434/repos/app").unwrap();
+        assert!(loopback_v4.is_loopback());
     }
 }
