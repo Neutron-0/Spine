@@ -320,10 +320,15 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 55 — Annotated Tag Support in `spine-integrity` (`run_fsck`)
-- **Commit:** `Spine` (local commit)
+- **Commit:** `Spine` (`163eb52`)
 - Updated `run_fsck` (`crates/spine-integrity/src/lib.rs`) to peel `ObjectType::Tag` objects via `deserialize_annotated_tag` and validate their target commit/tag/tree instead of falsely reporting annotated tags as corrupt objects.
 - Added `tests::test_fsck_annotated_tag_is_healthy` regression test.
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-integrity` (1 passed, 0 failed).
+
+### Iteration 56 — $O(1)$ `DbIndex` Lookups in `verifyToken`
+- **Commit:** `spine-web` (`ef16889`), `Spine` (log commit)
+- Replaced three linear scans (`users`, `revokedTokens`, `credentials`) in `verifyToken` (`src/lib/server-auth.ts`) with $O(1)$ `getDbIndex(db)` lookups (`usersByUsername`, `revokedTokenSet`, `credsByUsername`).
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
