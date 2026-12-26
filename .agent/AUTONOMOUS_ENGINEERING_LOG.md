@@ -753,10 +753,16 @@
 - **Verified:** `cargo clippy -p spine-net --all-targets -- -D warnings` + `cargo test -p spine-net` (15 passed, 0 failed).
 
 ### Iteration 129 — `ContributionGraph` Commit Author Attribution
-- **Commit:** `spine-web` (`018d3f2`)
+- **Commit:** `spine-web` (`018d3f2`), `Spine` (`3322d9a`)
 - **Files:** `spine-web/src/components/contribution-graph.tsx`
 - Credited commits based on `c.author_name` when present (falling back to `isOwner` only if `author_name` is missing) so collaborator commits on another user's repo are not misattributed to the repository owner.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 130 — Annotated `ObjectType::Tag` Closure Validation in `spine-net`
+- **Commit:** `Spine` (`8a98ffd`)
+- **Files:** `git-alternative/crates/spine-net/src/closure.rs`
+- Added `ObjectType::Tag` peeling and target validation (`Commit`, `Tag`, `Tree`, `Blob`) in `validate_push_object_closure` so annotated tag pushes pass closure verification.
+- **Verified:** `cargo clippy -p spine-net --all-targets -- -D warnings` + `cargo test -p spine-net` (15 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
