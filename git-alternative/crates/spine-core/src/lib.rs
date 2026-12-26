@@ -71,9 +71,9 @@ impl ObjectId {
     }
 
     pub fn from_hex(s: &str) -> Result<Self, CoreError> {
-        if s.len() != 64 {
+        if !s.is_ascii() || s.len() != 64 {
             return Err(CoreError::InvalidHex(format!(
-                "Expected 64 characters, got {}",
+                "Expected 64 ASCII hex characters, got {} bytes",
                 s.len()
             )));
         }
@@ -363,5 +363,13 @@ mod tests {
         let sha256_id = ObjectId::compute(HashAlgorithm::Sha256, ObjectType::Blob, payload);
 
         assert_ne!(blake3_id, sha256_id);
+    }
+
+    #[test]
+    fn test_object_id_from_hex_rejects_multibyte_utf8_without_panic() {
+        // 61 ASCII bytes + 3-byte '€' = 64 bytes total, where byte index 62 is non-boundary.
+        let crafted = format!("{}€", "0".repeat(61));
+        assert_eq!(crafted.len(), 64);
+        assert!(matches!(ObjectId::from_hex(&crafted), Err(CoreError::InvalidHex(_))));
     }
 }

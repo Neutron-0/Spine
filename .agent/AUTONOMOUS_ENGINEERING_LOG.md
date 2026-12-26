@@ -891,10 +891,22 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 152 — Independent Review Fixes: Symbolic `HEAD` Validation & `POST /repos` Optional Fields
-- **Commit:** `spine-web` (`bc5dfde`), `Spine` (`<pending>`)
+- **Commit:** `spine-web` (`bc5dfde`), `Spine` (`df2594c`)
 - **Files:** `git-alternative/crates/spine-migration/src/git_importer.rs`, `spine-web/src/app/api/v1/repos/route.ts`
 - Validated `GitHead::Symbolic(target)` with `is_safe_ref_name` and `!chars().any(|c| c.is_control())` (falling back to `refs/heads/main`) before writing `HEAD`; enforced `typeof === "string"` / `=== true` on `POST /api/v1/repos` optional fields (`description`, `isPrivate`, `gitignoreTemplate`, `licenseTemplate`, `importUrl`).
 - **Verified:** `cargo clippy -p spine-migration --all-targets -- -D warnings` + `cargo test -p spine-migration` (17 passed, 0 failed); `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 153 — JWT Header/Payload & Capability Expiry Hardening (`server-auth.ts`)
+- **Commit:** `spine-web` (`e90c583`)
+- **Files:** `spine-web/src/lib/server-auth.ts`
+- Validated JWT `header` and `payload` are non-null, non-array objects with string `sub`/`u`, and enforced `Number.isFinite(expiresAtMs)` in `verifyCapabilityTicket` so `NaN`/`Infinity` expiry strings cannot bypass expiration.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 154 — Prevent UTF-8 Char-Boundary Panic in `ObjectId::from_hex` (`spine-core`)
+- **Commit:** `Spine` (`<pending>`)
+- **Files:** `git-alternative/crates/spine-core/src/lib.rs`
+- Added `!s.is_ascii()` check before byte-slicing in `ObjectId::from_hex` so 64-byte strings containing multi-byte UTF-8 characters return `Err(CoreError::InvalidHex)` instead of panicking; added regression unit test.
+- **Verified:** `cargo clippy -p spine-core --all-targets -- -D warnings` + `cargo test -p spine-core` (6 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
