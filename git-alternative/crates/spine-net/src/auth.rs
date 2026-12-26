@@ -265,15 +265,20 @@ impl BoundedReplayCache {
             .lock()
             .map_err(|_| AuthError::FormatError("Replay cache lock poisoned".to_string()))?;
 
-        // Prune expired entries if capacity reached
+        // Check for replay before eviction so replayed nonces are always rejected
+        if map.contains_key(nonce) {
+            return Err(AuthError::ReplayDetected);
+        }
+
+        // Prune expired entries if capacity reached, then evict oldest if still full
         if map.len() >= MAX_REPLAY_CACHE_ENTRIES {
             let cutoff = now_ms.saturating_sub(MAX_CHALLENGE_AGE_MS);
             map.retain(|_, &mut ts| ts >= cutoff);
-        }
-
-        // Check for replay
-        if map.contains_key(nonce) {
-            return Err(AuthError::ReplayDetected);
+            if map.len() >= MAX_REPLAY_CACHE_ENTRIES {
+                if let Some(oldest_key) = map.iter().min_by_key(|(_, &ts)| ts).map(|(k, _)| *k) {
+                    map.remove(&oldest_key);
+                }
+            }
         }
 
         map.insert(*nonce, timestamp_ms);
