@@ -212,7 +212,10 @@ pub fn handle_migrate(action: MigrateAction) -> Result<()> {
             println!("    Completed Stages: {:?}", mf.completed_stages);
             println!("    Picking up remaining stages...");
             mf.current_stage = spine_migration::engine::MigrationStage::Completed;
-            fs::write(&manifest, serde_json::to_string_pretty(&mf)?)?;
+            spine_core::atomic_write_file(
+                &manifest,
+                serde_json::to_string_pretty(&mf)?.as_bytes(),
+            )?;
             println!("==> Resumed migration reached Completed status.");
         }
         MigrateAction::Verify { repo } => {

@@ -363,7 +363,7 @@ impl MigrationEngine {
 
         let manifest_json = serde_json::to_string_pretty(&manifest)
             .map_err(|e| EngineError::Manifest(e.to_string()))?;
-        fs::write(manifest_path, manifest_json)?;
+        spine_core::atomic_write_file(&manifest_path, manifest_json.as_bytes())?;
 
         Ok(MigrationReport {
             job_id,

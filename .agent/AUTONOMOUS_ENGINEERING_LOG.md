@@ -831,10 +831,34 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 142 — `spine-daemon` TLS Handshake Timeout, Hex Key Decode & `max_connections` Guard
-- **Commit:** `Spine` (`<pending>`)
+- **Commit:** `Spine` (`e1a8d60`)
 - **Files:** `git-alternative/apps/spine-daemon/src/main.rs`
 - Added 15s `TLS_HANDSHAKE_TIMEOUT` around `SpineStream::upgrade_server` to prevent stalled TLS clients from exhausting `connection_semaphore` permits, rejected `--max-connections 0`, decoded 64-char hex `--secret-key` values via `ObjectId::from_hex` (with unit test), and preserved ASCII fallback.
 - **Verified:** `cargo clippy -p spine-daemon --all-targets -- -D warnings` + `cargo test -p spine-daemon` (1 passed, 0 failed).
+
+### Iteration 143 — Auth & Notifications JSON Payload Validation (`login`, `password`, `notifications`)
+- **Commit:** `spine-web` (`cd92fda`)
+- **Files:** `spine-web/src/app/api/v1/auth/login/route.ts`, `spine-web/src/app/api/v1/auth/password/route.ts`, `spine-web/src/app/api/v1/notifications/route.ts`
+- Enforced non-null, non-array JSON object and `typeof === "string"` checks on `login`, `password`, `currentPassword`, `newPassword`, and notification `id`; sanitized notification error response to `"Invalid request payload"`.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 144 — Batch Commit Validation & Base64 Allocation Bounds (`api/v1/repos/[owner]/[name]/commits`)
+- **Commit:** `spine-web` (`643ccce`)
+- **Files:** `spine-web/src/app/api/v1/repos/[owner]/[name]/commits/route.ts`
+- Validated JSON body, upsert entries, `content`/`contentBase64` string types, and delete paths; checked `contentBase64.length <= 14 MiB` before `Buffer.from` allocation; preserved `actor.username` star/watch state in `toPublicRepoItem`; sanitized parse errors.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 145 — Issue & Pull Detail `PATCH` Validation (`issues/[id]`, `pulls/[id]`)
+- **Commit:** `spine-web` (`19fb00c`)
+- **Files:** `spine-web/src/app/api/v1/repos/[owner]/[name]/issues/[id]/route.ts`, `spine-web/src/app/api/v1/repos/[owner]/[name]/pulls/[id]/route.ts`
+- Validated `PATCH` JSON bodies are non-null, non-array objects, required `typeof body.comment === "string"` in PR review text, and sanitized error responses to `"Invalid request payload"`.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 146 — Ref-Traversal Guard & Atomic Writes in `spine-migration` (`git_importer`, `engine`, `ops_migration`)
+- **Commit:** `Spine` (`<pending>`)
+- **Files:** `git-alternative/crates/spine-migration/src/git_importer.rs`, `git-alternative/crates/spine-migration/src/engine.rs`, `git-alternative/apps/spine-cli/src/ops_migration.rs`
+- Added `is_safe_ref_name` path-traversal guard for imported branch/tag refs and switched ref, `HEAD`, and `migration_manifest.json` writes to `spine_core::atomic_write_file`.
+- **Verified:** `cargo clippy -p spine-migration -p spine-cli --all-targets -- -D warnings` + `cargo test -p spine-migration` (17 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).

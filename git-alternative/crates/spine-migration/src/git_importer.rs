@@ -239,26 +239,44 @@ impl GitImporter {
         let refs =
             read_git_refs(&self.git_dir).map_err(|e| GitImportError::GitFormat(e.to_string()))?;
 
+        let is_safe_ref_name = |name: &str| -> bool {
+            !name.is_empty()
+                && !name.starts_with('/')
+                && !name.ends_with('/')
+                && !name.contains('\\')
+                && !name.contains("..")
+                && !name.contains('\0')
+                && name
+                    .split('/')
+                    .all(|c| !c.is_empty() && c != "." && c != ".." && !c.starts_with('.'))
+        };
+
         // Write branches
         for (branch_name, git_oid) in &refs.branches {
+            if !is_safe_ref_name(branch_name) {
+                continue;
+            }
             if let Some(&spine_oid) = self.git_to_spine.get(git_oid) {
                 let ref_path = self.spine_dir.join("refs").join("heads").join(branch_name);
                 if let Some(parent) = ref_path.parent() {
                     fs::create_dir_all(parent)?;
                 }
-                fs::write(ref_path, format!("{}\n", spine_oid))?;
+                spine_core::atomic_write_file(&ref_path, format!("{}\n", spine_oid).as_bytes())?;
                 stats.branches_count += 1;
             }
         }
 
         // Write tags
         for (tag_name, git_oid) in &refs.tags {
+            if !is_safe_ref_name(tag_name) {
+                continue;
+            }
             if let Some(&spine_oid) = self.git_to_spine.get(git_oid) {
                 let ref_path = self.spine_dir.join("refs").join("tags").join(tag_name);
                 if let Some(parent) = ref_path.parent() {
                     fs::create_dir_all(parent)?;
                 }
-                fs::write(ref_path, format!("{}\n", spine_oid))?;
+                spine_core::atomic_write_file(&ref_path, format!("{}\n", spine_oid).as_bytes())?;
             }
         }
 
@@ -267,17 +285,23 @@ impl GitImporter {
             let head_path = self.spine_dir.join("HEAD");
             match head {
                 GitHead::Symbolic(target) => {
-                    fs::write(head_path, format!("ref: {}\n", target))?;
+                    spine_core::atomic_write_file(
+                        &head_path,
+                        format!("ref: {}\n", target).as_bytes(),
+                    )?;
                 }
                 GitHead::Detached(git_oid) => {
                     if let Some(&spine_oid) = self.git_to_spine.get(&git_oid) {
-                        fs::write(head_path, format!("{}\n", spine_oid))?;
+                        spine_core::atomic_write_file(
+                            &head_path,
+                            format!("{}\n", spine_oid).as_bytes(),
+                        )?;
                     }
                 }
             }
         } else {
             // Default to refs/heads/main
-            fs::write(self.spine_dir.join("HEAD"), "ref: refs/heads/main\n")?;
+            spine_core::atomic_write_file(&self.spine_dir.join("HEAD"), b"ref: refs/heads/main\n")?;
         }
 
         // Checkout working copy if worktree directory is present
