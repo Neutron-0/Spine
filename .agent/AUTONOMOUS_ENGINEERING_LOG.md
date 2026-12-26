@@ -217,6 +217,12 @@
 - Added `test_stash_apply_reinstate_index_preserves_3way_merged_oid` and `test_stash_apply_rejects_binary_nul_byte_3way_merge` in `crates/spine-worktree/src/lib.rs`.
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace` (exit 0).
 
+### Iteration 37 — Linked-Worktree `cmd_forge_pull` & Capability Ticket Scoping
+- **Commits:** `Spine` (local commit), `spine-web` (`5ccb44a`)
+- Extracted `commit_worktree_snapshot` in `apps/spine-cli/src/ops_forge.rs` so `cmd_forge_pull` separates `head_spine_dir` (`index`) from `primary_spine_dir` (`spine.toml`, `objects/`, `refs/`) and works inside linked worktrees.
+- Encoded `operation` (`"read"` | `"write"`) in `generateCapabilityTicket` / `verifyCapabilityTicket` (`src/lib/server-auth.ts`) and returned `"singlecopy_read"` vs `"singlecopy_read_write"` in `POST /api/v1/repos/[owner]/[name]/capability`.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
 - **P1:** `spine-web` transactional DB (`better-sqlite3`/Postgres) & content-addressed blob deduplication.

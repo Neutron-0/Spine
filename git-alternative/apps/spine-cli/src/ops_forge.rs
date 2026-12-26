@@ -413,24 +413,18 @@ pub async fn cmd_repo_create(
     Ok(())
 }
 
-fn init_spine_repo_and_commit(
+#[allow(clippy::too_many_arguments)]
+fn commit_worktree_snapshot(
     worktree_root: &Path,
+    head_spine_dir: &Path,
+    primary_spine_dir: &Path,
     remote_url: &str,
     author_name: &str,
     message: &str,
     hash_algo: HashAlgorithm,
     branch: &str,
 ) -> Result<()> {
-    let spine_dir = worktree_root.join(".spine");
-    if !spine_dir.exists() {
-        std::fs::create_dir_all(spine_dir.join("objects"))?;
-        std::fs::create_dir_all(spine_dir.join("refs").join("heads"))?;
-        std::fs::create_dir_all(spine_dir.join("journal").join("records"))?;
-        std::fs::create_dir_all(spine_dir.join("tmp"))?;
-        std::fs::write(spine_dir.join("HEAD"), "ref: refs/heads/main\n")?;
-    }
-
-    let config_path = spine_dir.join("spine.toml");
+    let config_path = primary_spine_dir.join("spine.toml");
     let mut config = if config_path.exists() {
         SpineConfig::load_from_file(&config_path)?
     } else {
@@ -438,13 +432,11 @@ fn init_spine_repo_and_commit(
     };
     if config.get_remote("origin").is_none() {
         config.add_remote("origin", remote_url);
-    } else {
-        config.set_remote_url("origin", remote_url);
+        config.save_to_file(&config_path)?;
     }
-    config.save_to_file(&config_path)?;
 
-    let store = CompositeObjectStore::new(&spine_dir, hash_algo, 3)?;
-    let index_path = spine_dir.join("index");
+    let store = CompositeObjectStore::new(primary_spine_dir, hash_algo, 3)?;
+    let index_path = head_spine_dir.join("index");
     let mut index = if index_path.exists() {
         Index::load_from_file(&index_path)?
     } else {
@@ -455,7 +447,7 @@ fn init_spine_repo_and_commit(
     index.save_to_file(&index_path)?;
 
     let root_tree_id = write_index_to_tree(&index, &store)?;
-    let heads_dir = spine_dir.join("refs").join("heads");
+    let heads_dir = primary_spine_dir.join("refs").join("heads");
     let head_ref = heads_dir.join(branch);
     if let Some(p) = head_ref.parent() {
         std::fs::create_dir_all(p)?;
@@ -482,12 +474,44 @@ fn init_spine_repo_and_commit(
     let commit_oid = store.write_object(ObjectType::Commit, &commit_bytes)?;
     let hex_nl = format!("{}\n", commit_oid.to_hex());
     std::fs::write(&head_ref, &hex_nl)?;
-    let remote_ref = spine_dir.join("refs").join("remotes").join("origin").join(branch);
+    let remote_ref = primary_spine_dir
+        .join("refs")
+        .join("remotes")
+        .join("origin")
+        .join(branch);
     if let Some(p) = remote_ref.parent() {
         std::fs::create_dir_all(p)?;
     }
     std::fs::write(&remote_ref, &hex_nl)?;
     Ok(())
+}
+
+fn init_spine_repo_and_commit(
+    worktree_root: &Path,
+    remote_url: &str,
+    author_name: &str,
+    message: &str,
+    hash_algo: HashAlgorithm,
+    branch: &str,
+) -> Result<()> {
+    let spine_dir = worktree_root.join(".spine");
+    if !spine_dir.exists() {
+        std::fs::create_dir_all(spine_dir.join("objects"))?;
+        std::fs::create_dir_all(spine_dir.join("refs").join("heads"))?;
+        std::fs::create_dir_all(spine_dir.join("journal").join("records"))?;
+        std::fs::create_dir_all(spine_dir.join("tmp"))?;
+        std::fs::write(spine_dir.join("HEAD"), format!("ref: refs/heads/{}\n", branch))?;
+    }
+    commit_worktree_snapshot(
+        worktree_root,
+        &spine_dir,
+        &spine_dir,
+        remote_url,
+        author_name,
+        message,
+        hash_algo,
+        branch,
+    )
 }
 
 pub async fn cmd_repo_clone(
@@ -965,8 +989,10 @@ pub async fn cmd_forge_pull(
         index.save_to_file(&index_path)?;
     }
 
-    init_spine_repo_and_commit(
+    commit_worktree_snapshot(
         worktree_root,
+        head_spine_dir,
+        primary_spine_dir,
         remote_url,
         author,
         &format!("Pull {}/{} ({})", owner, repo, branch),
