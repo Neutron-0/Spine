@@ -47,6 +47,49 @@ pub fn validate_push_object_closure(
         };
 
         if obj_type != ObjectType::Commit {
+            if obj_type == ObjectType::Tag {
+                let tag = spine_format::deserialize_annotated_tag(&data)
+                    .map_err(|e| ClosureError::CorruptObject(commit_oid, e.to_string()))?;
+                visited.insert(commit_oid);
+                verified_count += 1;
+                if !known_boundary.contains(&tag.target_object)
+                    && !visited.contains(&tag.target_object)
+                {
+                    match tag.target_type {
+                        ObjectType::Commit | ObjectType::Tag => {
+                            commit_queue.push(tag.target_object);
+                        }
+                        ObjectType::Tree => {
+                            validate_tree_closure(
+                                store,
+                                &tag.target_object,
+                                &mut visited,
+                                &mut verified_count,
+                            )?;
+                        }
+                        ObjectType::Blob => {
+                            match store.read_object(&tag.target_object) {
+                                Ok((ObjectType::Blob, _)) => {
+                                    if visited.insert(tag.target_object) {
+                                        verified_count += 1;
+                                    }
+                                }
+                                Ok((other, _)) => {
+                                    return Err(ClosureError::CorruptObject(
+                                        tag.target_object,
+                                        format!("Expected Blob object, got {:?}", other),
+                                    ));
+                                }
+                                Err(ObjectStoreError::NotFound(oid)) => {
+                                    return Err(ClosureError::MissingObject(oid, ObjectType::Blob));
+                                }
+                                Err(e) => return Err(ClosureError::Storage(e.to_string())),
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
             if obj_type == ObjectType::Tree {
                 validate_tree_closure(store, &commit_oid, &mut visited, &mut verified_count)?;
                 continue;
