@@ -728,10 +728,17 @@
 - **Verified:** `cargo clippy -p spine-cluster --all-targets -- -D warnings` + `cargo test -p spine-cluster` (12 passed, 0 failed).
 
 ### Iteration 125 — Ref Name Path Traversal Guard in `write_pipeline.rs`
+- **Commit:** `Spine` (`d53d4a8`)
 - **Files:** `git-alternative/crates/spine-cluster/src/write_pipeline.rs`
 - Added `validate_pipeline_ref_name` to enforce `refs/heads/...` or `refs/tags/...` prefixes and reject `..`, `.`, `\`, `:`, `.lock`, hidden segments, control chars, and whitespace before reading or atomically publishing `.spine/refs/*`.
 - Added unit test `test_validate_pipeline_ref_name_blocks_traversal`.
 - **Verified:** `cargo clippy -p spine-cluster --all-targets -- -D warnings` + `cargo test -p spine-cluster` (13 passed, 0 failed).
+
+### Iteration 126 — `EditProfileModal` Re-entry Guard & Timer Cleanup
+- **Commit:** `spine-web` (`afe2401`)
+- **Files:** `spine-web/src/components/edit-profile-modal.tsx`
+- Added `saving || saved` re-entry guard, kept `saving` active during the post-save close delay, and cleared `closeTimerRef` on modal close/unmount.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
