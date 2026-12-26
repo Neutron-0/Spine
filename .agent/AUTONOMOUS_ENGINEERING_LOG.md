@@ -584,10 +584,18 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 102 — Empty Parent Path Fix in `spine-cluster` `safe_atomic_replace`
+- **Commit:** `Spine` (`85a052c`)
 - **Files:** `git-alternative/crates/spine-cluster/src/store.rs`, `git-alternative/apps/spine-cli/tests/cluster_cli_admin_test.rs`
 - Fixed `Path::parent()` returning `Some("")` for bare relative filenames (like `.spine-coordinator-state.json`) in `safe_atomic_replace`, `new_file_backed`, and `persist_fencing_generation`, falling back to `Path::new(".")` so `sync_dir` and `create_dir_all` succeed on Windows and Unix.
 - Added diagnostic `stderr` output to `drain`/`quarantine` assertions in `cluster_cli_admin_test.rs`.
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace` (exit 0, all workspace crates and integration tests passed).
+
+### Iteration 103 — `isStarred` Server Hydration & `attachPullDiffFiles` `hasOwn` Guards
+- **Commit:** `spine-web` (`c1f7dac`)
+- **Files:** `spine-web/src/lib/seed-data.ts`, `spine-web/src/lib/server-db.ts`
+- Added `isStarred?: boolean` to `RepoItem` and populated it in `toPublicRepoItem` and `toRepoSummaryItem` when `viewerUsername` is present.
+- Guarded `repo.branches`, `branch.fileContents`, and `README.md` lookups in `toPublicRepoItem`, `toRepoSummaryItem`, and `attachPullDiffFiles` with `hasOwn`.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
