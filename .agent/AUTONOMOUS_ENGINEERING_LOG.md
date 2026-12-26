@@ -598,9 +598,16 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 104 — Deduplicate Shared Tree Traversal in `spine-integrity` `run_fsck`
+- **Commit:** `Spine` (`886054f`)
 - **Files:** `git-alternative/crates/spine-integrity/src/lib.rs`
 - Added `visited_trees: HashSet<ObjectId>` deduplication to `check_tree` in `run_fsck` so shared root/subtrees across commits and tags are only deserialized and scanned once ($O(\text{unique trees})$ instead of $O(\text{commits} \times \text{trees})$).
 - **Verified:** `cargo clippy -p spine-integrity --all-targets -- -D warnings` + `cargo test -p spine-integrity` (1 passed, 0 failed).
+
+### Iteration 105 — Preserve Visibility Tag in Repository `PATCH`
+- **Commit:** `spine-web` (`9b612d0`)
+- **Files:** `spine-web/src/app/api/v1/repos/[owner]/[name]/route.ts`
+- Filtered `"public"`/`"private"` out of user-supplied `body.tags` and appended `repo.isPrivate ? "private" : "public"` so tag updates cannot strip or spoof visibility tags.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
