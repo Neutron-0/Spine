@@ -309,10 +309,15 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 53 — GC Error Propagation & Accurate Prune Accounting
-- **Commit:** `Spine` (local commit)
+- **Commit:** `Spine` (`0443229`)
 - Updated `compute_reachable_set` (`crates/spine-object-store/src/gc.rs`) to propagate non-`NotFound` `ObjectStoreError`s instead of silently ignoring unreadable/corrupt objects during GC.
 - Updated `collect_garbage` to only increment `pruned_objects` and `bytes_reclaimed` when `dry_run` is true or `fs::remove_file` succeeds.
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-object-store` (7 passed, 0 failed).
+
+### Iteration 54 — Repository Creation Tag Caps
+- **Commit:** `spine-web` (local commit)
+- Capped `tags` on repository creation (`POST /api/v1/repos` in `src/app/api/v1/repos/route.ts`) to 15 tags and 32 characters per tag.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
