@@ -945,10 +945,16 @@
 - **Verified:** `cargo clippy -p spine-cli --all-targets -- -D warnings` + `cargo test -p spine-cli` (exit 0).
 
 ### Iteration 161 — Coordinator RPC Timeouts in `spine-cli` (`ops_cluster.rs`)
-- **Commit:** `Spine` (`<pending>`)
+- **Commit:** `Spine` (`778d904`)
 - **Files:** `git-alternative/apps/spine-cli/src/ops_cluster.rs`
 - Added 30s `COORDINATOR_RPC_TIMEOUT` around `TcpStream::connect` and RPC frame write/read in `send_coordinator_rpc` so hung coordinator endpoints cannot stall `nerve cluster` commands indefinitely.
 - **Verified:** `cargo clippy -p spine-cli --all-targets -- -D warnings` + `cargo test -p spine-cli --test cluster_cli_admin_test` (1 passed, 0 failed).
+
+### Iteration 162 — Per-User Star Cache & Server-Sync Precedence (`star-system.ts`)
+- **Commit:** `spine-web` (`11d95d7`)
+- **Files:** `spine-web/src/lib/star-system.ts`
+- Separated `VIEWER_STAR_CACHE` (keyed per `username:owner/name`) from `LOCAL_STAR_COUNT_CACHE` (keyed per `owner/name`), preventing cross-user star bleed and ensuring synced server `isStarred: false` overrides stale `active.starredRepos`.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
