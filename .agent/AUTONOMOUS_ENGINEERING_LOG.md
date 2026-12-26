@@ -741,10 +741,16 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 127 — `RepoCard` Prop-Driven Star/Fork Sync
-- **Commit:** `spine-web` (`5c2f1b9`)
+- **Commit:** `spine-web` (`5c2f1b9`), `Spine` (`fad3272`)
 - **Files:** `spine-web/src/components/repo-card.tsx`
 - Included `repo.stars` and `repo.forks` in `RepoCard`'s sync effect dependencies so updated repository counts from server syncs propagate to the card immediately.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 128 — Strict Capacity Bound in `BoundedReplayCache`
+- **Commit:** `Spine` (`688068e`)
+- **Files:** `git-alternative/crates/spine-net/src/auth.rs`
+- Checked replay detection before eviction and evicted the oldest entry if `BoundedReplayCache` remains at `MAX_REPLAY_CACHE_ENTRIES` after pruning expired nonces, preventing unbounded growth under burst traffic.
+- **Verified:** `cargo clippy -p spine-net --all-targets -- -D warnings` + `cargo test -p spine-net` (15 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
