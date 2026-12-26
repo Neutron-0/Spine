@@ -653,10 +653,16 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 113 — `IssuesView` Close/Reopen Re-entry Guard
-- **Commit:** `spine-web` (`299e578`)
+- **Commit:** `spine-web` (`299e578`), `Spine` (`63e638a`)
 - **Files:** `spine-web/src/components/issues-view.tsx`
 - Added `isMutatingIssue` re-entry guard, `try/catch/finally` handling, and disabled button state to `toggleIssueState`.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 114 — Guard `chunk_size == 0` & `u32` Overflow in `spine-artifact` `TransferSession`
+- **Files:** `git-alternative/crates/spine-artifact/src/transfer.rs`
+- Clamped `chunk_size` to `>= 1` and used `u32::try_from(...).unwrap_or(u32::MAX)` in `TransferSession::new` to prevent divide-by-zero panics and silent `u32` truncation.
+- Added `test_transfer_session_guards_zero_chunk_size`.
+- **Verified:** `cargo clippy -p spine-artifact --all-targets -- -D warnings` + `cargo test -p spine-artifact` (14 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).

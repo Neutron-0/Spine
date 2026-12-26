@@ -57,10 +57,11 @@ impl TransferSession {
         durability_policy: DurabilityPolicy,
         ttl_seconds: i64,
     ) -> Self {
+        let safe_chunk_size = chunk_size.max(1);
         let expected_chunks = if total_size == 0 {
             1
         } else {
-            total_size.div_ceil(chunk_size as u64) as u32
+            u32::try_from(total_size.div_ceil(safe_chunk_size as u64)).unwrap_or(u32::MAX)
         };
 
         let now_nanos = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
@@ -71,7 +72,7 @@ impl TransferSession {
             artifact_id,
             state: TransferState::Created,
             total_size,
-            chunk_size,
+            chunk_size: safe_chunk_size,
             expected_chunks,
             uploaded_chunks: HashSet::new(),
             durability_policy,
@@ -196,5 +197,19 @@ mod tests {
         session.transition_to(TransferState::Complete).unwrap();
 
         assert_eq!(session.state, TransferState::Complete);
+    }
+
+    #[test]
+    fn test_transfer_session_guards_zero_chunk_size() {
+        let session = TransferSession::new(
+            "sess_zero".into(),
+            "art_zero".into(),
+            1024,
+            0,
+            DurabilityPolicy::SingleCopy,
+            60,
+        );
+        assert_eq!(session.chunk_size, 1);
+        assert_eq!(session.expected_chunks, 1024);
     }
 }
