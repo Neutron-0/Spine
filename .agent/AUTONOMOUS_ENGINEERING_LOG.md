@@ -813,10 +813,28 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 139 — Atomic Metadata, Pack & Chunk Writes in `spine-storage-node` (`backend.rs`)
-- **Commit:** `Spine` (`<pending>`)
+- **Commit:** `Spine` (`f4c51fe`)
 - **Files:** `git-alternative/apps/spine-storage-node/src/backend.rs`
 - Switched `ensure_repo_dirs`, `set_epoch`, `set_generation`, `replicate_pack`, `store_chunk`, `store_manifest`, and `restore_volume` (`.spine_storage_generation`) writes to `spine_core::atomic_write_file`.
 - **Verified:** `cargo clippy -p spine-storage-node --all-targets -- -D warnings` + `cargo test -p spine-storage-node` (12 passed, 0 failed).
+
+### Iteration 140 — Repo `PATCH` Validation & Slug-Rewrite Deduplication (`api/v1/repos/[owner]/[name]`)
+- **Commit:** `spine-web` (`22d3f32`)
+- **Files:** `spine-web/src/app/api/v1/repos/[owner]/[name]/route.ts`
+- Validated `PATCH` JSON body is a non-null, non-array object, enforced dot/traversal/`isSafeRecordKey` checks on `nextName`, extracted shared `rewriteRepoSlugReferences` helper across rename and ownership transfer, preserved `actor.username` star/watch state in `toPublicRepoItem`, and sanitized parse errors.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0), plus full `Spine` workspace `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace` (exit 0).
+
+### Iteration 141 — Safe `decodeURIComponent` & `PATCH` Validation (`api/v1/users/[username]`)
+- **Commit:** `spine-web` (`07a163c`)
+- **Files:** `spine-web/src/app/api/v1/users/[username]/route.ts`, `spine-web/src/app/api/v1/users/[username]/follow/route.ts`
+- Wrapped `decodeURIComponent(username)` in `try/catch` (returning `400 Invalid username` on malformed percent-encoding instead of 500 `URIError`), validated `PATCH` JSON body is a non-null, non-array object, and sanitized parse errors.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 142 — `spine-daemon` TLS Handshake Timeout, Hex Key Decode & `max_connections` Guard
+- **Commit:** `Spine` (`<pending>`)
+- **Files:** `git-alternative/apps/spine-daemon/src/main.rs`
+- Added 15s `TLS_HANDSHAKE_TIMEOUT` around `SpineStream::upgrade_server` to prevent stalled TLS clients from exhausting `connection_semaphore` permits, rejected `--max-connections 0`, decoded 64-char hex `--secret-key` values via `ObjectId::from_hex` (with unit test), and preserved ASCII fallback.
+- **Verified:** `cargo clippy -p spine-daemon --all-targets -- -D warnings` + `cargo test -p spine-daemon` (1 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).

@@ -11,9 +11,26 @@ use std::fs;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 use tokio_rustls::TlsAcceptor;
+
+const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
+
+fn parse_secret_key(key_str: &str) -> [u8; 32] {
+    let trimmed = key_str.trim();
+    if trimmed.len() == 64 {
+        if let Ok(oid) = spine_core::ObjectId::from_hex(trimmed) {
+            return *oid.as_bytes();
+        }
+    }
+    let bytes = key_str.as_bytes();
+    let mut secret = [0u8; 32];
+    let copy_len = bytes.len().min(32);
+    secret[..copy_len].copy_from_slice(&bytes[..copy_len]);
+    secret
+}
 
 #[derive(Parser, Debug)]
 #[command(
@@ -68,16 +85,18 @@ struct DaemonArgs {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = DaemonArgs::parse();
 
+    if args.max_connections == 0 {
+        return Err("--max-connections must be at least 1".into());
+    }
+
     fs::create_dir_all(&args.repositories_dir)?;
     let canonical_root = fs::canonicalize(&args.repositories_dir)?;
 
-    let mut secret = *DEFAULT_SECRET_KEY;
-    if let Some(key_str) = args.secret_key {
-        let bytes = key_str.as_bytes();
-        secret = [0u8; 32];
-        let copy_len = bytes.len().min(32);
-        secret[..copy_len].copy_from_slice(&bytes[..copy_len]);
-    }
+    let secret = args
+        .secret_key
+        .as_deref()
+        .map(parse_secret_key)
+        .unwrap_or(*DEFAULT_SECRET_KEY);
 
     // Configure Key Registry
     let key_registry = Arc::new(KeyRegistry::new());
@@ -190,7 +209,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         tokio::spawn(async move {
                             let _permit = permit;
                             let stream_res = if let Some(acceptor) = acceptor_opt {
-                                SpineStream::upgrade_server(socket, acceptor).await
+                                match tokio::time::timeout(
+                                    TLS_HANDSHAKE_TIMEOUT,
+                                    SpineStream::upgrade_server(socket, acceptor),
+                                )
+                                .await
+                                {
+                                    Ok(res) => res,
+                                    Err(_) => {
+                                        eprintln!("[{}] TLS handshake timed out", peer_addr);
+                                        return;
+                                    }
+                                }
                             } else {
                                 Ok(SpineStream::Plain(socket))
                             };
@@ -221,4 +251,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("Spine Daemon terminated cleanly.");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_secret_key;
+
+    #[test]
+    fn test_parse_secret_key_hex_and_ascii() {
+        let hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let decoded = parse_secret_key(hex);
+        assert_eq!(decoded[0], 0x01);
+        assert_eq!(decoded[1], 0x23);
+        assert_eq!(decoded[31], 0xef);
+
+        let ascii = parse_secret_key("my-secret");
+        assert_eq!(&ascii[..9], b"my-secret");
+        assert_eq!(&ascii[9..], &[0u8; 23]);
+    }
 }
