@@ -180,18 +180,21 @@ pub fn add_worktree<P: AsRef<Path>, S: ObjectStore>(
             if let Some(parent) = branch_ref_path.parent() {
                 fs::create_dir_all(parent)?;
             }
-            fs::write(&branch_ref_path, format!("{}\n", commit_id.to_hex()))?;
+            spine_core::atomic_write_file(
+                &branch_ref_path,
+                format!("{}\n", commit_id.to_hex()).as_bytes(),
+            )?;
         }
         format!("ref: refs/heads/{}\n", b)
     } else {
         format!("{}\n", commit_id.to_hex())
     };
-    fs::write(wt_spine_dir.join("HEAD"), &head_content)?;
+    spine_core::atomic_write_file(&wt_spine_dir.join("HEAD"), head_content.as_bytes())?;
 
     // Write empty or clean index
     let mut index = Index::new();
     let index_bytes = index.serialize();
-    fs::write(wt_spine_dir.join("index"), &index_bytes)?;
+    spine_core::atomic_write_file(&wt_spine_dir.join("index"), &index_bytes)?;
 
     // Write worktree.json metadata
     let canonical_target = if target.exists() {
@@ -228,7 +231,7 @@ pub fn add_worktree<P: AsRef<Path>, S: ObjectStore>(
             .unwrap_or_else(|_| wt_spine_dir.clone()),
     );
     let pointer_content = format!("gitdir: {}\n", canonical_wt_spine.to_string_lossy());
-    fs::write(canonical_target.join(".spine"), pointer_content)?;
+    spine_core::atomic_write_file(&canonical_target.join(".spine"), pointer_content.as_bytes())?;
 
     // Populate worktree with files from commit_id root tree
     let (_, c_bytes) = store.read_object(commit_id)?;

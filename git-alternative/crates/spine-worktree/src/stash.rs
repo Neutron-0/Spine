@@ -259,14 +259,21 @@ pub fn stash_push<P: AsRef<Path>, Q: AsRef<Path>, S: ObjectStore>(
     list.push_entry(entry.clone());
     list.save_to_dir(spine_path)?;
 
-    // Update ref .spine/refs/stash
-    let refs_stash = spine_path.join("refs").join("stash");
-    if let Some(parent) = refs_stash.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let _ = fs::write(refs_stash, stash_commit_id.to_hex());
+    sync_stash_ref(spine_path, &list);
 
     Ok(Some(entry))
+}
+
+fn sync_stash_ref(spine_dir: &Path, list: &StashList) {
+    let refs_stash = spine_dir.join("refs").join("stash");
+    if let Some(top) = list.entries.first() {
+        if let Some(parent) = refs_stash.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = spine_core::atomic_write_file(&refs_stash, top.commit_id.to_hex().as_bytes());
+    } else if refs_stash.exists() {
+        let _ = fs::remove_file(refs_stash);
+    }
 }
 
 /// Applies a stash entry to the working directory and staging index.
@@ -517,13 +524,7 @@ pub fn stash_pop<P: AsRef<Path>, Q: AsRef<Path>, S: ObjectStore>(
     list.remove_entry(stash_idx);
     list.save_to_dir(spine_dir.as_ref())?;
 
-    // Update ref .spine/refs/stash to top of stack or remove if empty
-    let refs_stash = spine_dir.as_ref().join("refs").join("stash");
-    if let Some(top) = list.entries.first() {
-        let _ = fs::write(refs_stash, top.commit_id.to_hex());
-    } else if refs_stash.exists() {
-        let _ = fs::remove_file(refs_stash);
-    }
+    sync_stash_ref(spine_dir.as_ref(), &list);
 
     Ok(entry)
 }
@@ -539,12 +540,7 @@ pub fn stash_drop<P: AsRef<Path>>(
         .ok_or_else(|| WorktreeError::FileNotFound(format!("stash@{{{}}}", stash_idx)))?;
     list.save_to_dir(spine_dir.as_ref())?;
 
-    let refs_stash = spine_dir.as_ref().join("refs").join("stash");
-    if let Some(top) = list.entries.first() {
-        let _ = fs::write(refs_stash, top.commit_id.to_hex());
-    } else if refs_stash.exists() {
-        let _ = fs::remove_file(refs_stash);
-    }
+    sync_stash_ref(spine_dir.as_ref(), &list);
 
     Ok(entry)
 }

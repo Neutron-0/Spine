@@ -764,6 +764,30 @@
 - Added `ObjectType::Tag` peeling and target validation (`Commit`, `Tag`, `Tree`, `Blob`) in `validate_push_object_closure` so annotated tag pushes pass closure verification.
 - **Verified:** `cargo clippy -p spine-net --all-targets -- -D warnings` + `cargo test -p spine-net` (15 passed, 0 failed).
 
+### Iteration 131 — `SettingsPage` Async, Timer & Clipboard Hardening
+- **Commit:** `spine-web` (`931b7b1`)
+- **Files:** `spine-web/src/app/settings/page.tsx`
+- Added `passwordBusy` double-submit guard, per-token `revokingIds` guard, `useRef` timer tracking + unmount cleanup for `savedBanner`/`copiedToken`, `cancelled` flag on token fetch `useEffect`, and guarded `navigator.clipboard.writeText` with error feedback.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 132 — Atomic `HEAD` Writes in `spine-cli` `ops_history.rs`
+- **Commit:** `Spine` (`2b9d37b`)
+- **Files:** `git-alternative/apps/spine-cli/src/ops_history.rs`
+- Extracted `write_head` helper backed by `spine_core::atomic_write_file` and replaced all 13 raw `fs::write(spine_dir.join("HEAD"), ...)` calls across `cmd_reset`, `cmd_revert`, `cmd_cherry_pick`, `cmd_rebase`, `cmd_bisect`, and `step_bisect`.
+- **Verified:** `cargo clippy -p spine-cli --all-targets -- -D warnings` + `cargo test -p spine-cli` (exit 0).
+
+### Iteration 133 — Token Creation Payload Validation & Entropy (`api/v1/tokens`)
+- **Commit:** `spine-web` (`cc7fecb`)
+- **Files:** `spine-web/src/app/api/v1/tokens/route.ts`
+- Validated `POST` JSON body is a non-null, non-array object and `name` (when provided) is a string; switched token `id` to `tok_${crypto.randomUUID()}`; replaced raw `err.message` leak on parse error with `"Invalid request payload"`.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 134 — Atomic Metadata Writes in `spine-worktree` (`multi.rs`, `stash.rs`)
+- **Commit:** `Spine` (`<pending>`)
+- **Files:** `git-alternative/crates/spine-worktree/src/multi.rs`, `git-alternative/crates/spine-worktree/src/stash.rs`
+- Switched linked-worktree `branch_ref_path`, `HEAD`, `index`, and `.spine` pointer writes in `add_worktree` to `spine_core::atomic_write_file`; extracted `sync_stash_ref` in `stash.rs` using `atomic_write_file` across `stash_push`, `stash_pop`, and `stash_drop`.
+- **Verified:** `cargo clippy -p spine-worktree --all-targets -- -D warnings` + `cargo test -p spine-worktree` (7 passed, 0 failed).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
 - **P1:** `spine-web` transactional DB (`better-sqlite3`/Postgres) & content-addressed blob deduplication.
