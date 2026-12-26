@@ -421,8 +421,14 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 76 — `Navbar` Notification Cache Scoping
-- **Commit:** `spine-web` (`32eb218`), `Spine` (log commit)
+- **Commit:** `spine-web` (`32eb218`), `Spine` (`5d2ea6a`)
 - Scoped `cachedNavbarNotifs` by `cachedNavbarNotifUser` and cleared cached/state notifications on logout in `src/components/navbar.tsx` to prevent cross-user notification cache leakage.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 77 — `RepoCard` Real Timestamps & Dead Code Removal
+- **Commit:** `spine-web` (`0d88a59`), `Spine` (log commit)
+- Updated `updatedDateStr` in `src/components/repo-card.tsx` to prefer `latest.full_date` (`formatRelativeTime`) and fall back to `repo.updatedAt` instead of stale `"just now"` strings or `getDeterministicCommitDate`.
+- Removed dead `getLanguageInfo` helper and unused `getRepoStarKey` import.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
