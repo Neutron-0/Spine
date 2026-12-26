@@ -531,9 +531,15 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 94 — Files API `hasOwn` Prefix Check & Commit SHA Entropy
-- **Commit:** `spine-web` (`18cbca3`)
+- **Commit:** `spine-web` (`18cbca3`), `Spine` (`e788b9f`)
 - **Files:** `spine-web/src/app/api/v1/repos/[owner]/[name]/files/route.ts`
 - Used `hasOwn(branch.fileContents, prefix)` for file/directory collision checks in `PUT` and added `crypto.randomUUID()` entropy to `makeCommitSha` in `PUT` and `DELETE`.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 95 — `CommandPalette` Unmount Cleanup & User Sync Listener
+- **Commit:** `spine-web` (`e4ae790`)
+- **Files:** `spine-web/src/components/command-palette.tsx`
+- Added `cancelled` cleanup to the `Promise.all([syncUsersFromServer(), syncRepositoriesFromServer()])` effect and listened to `spine_users_change` alongside `spine_repos_change`.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
