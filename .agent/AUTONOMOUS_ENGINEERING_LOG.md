@@ -399,8 +399,14 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 72 — PR ID Regex & `mutated` `repo.updatedAt` in `pulls/[id]`
-- **Commit:** `spine-web` (`309f23b`), `Spine` (log commit)
+- **Commit:** `spine-web` (`309f23b`), `Spine` (`203b5b4`)
 - Tightened `prId` validation to `/^[1-9]\d*$/` and tracked `mutated` in `PATCH /api/v1/repos/[owner]/[name]/pulls/[id]` (`src/app/api/v1/repos/[owner]/[name]/pulls/[id]/route.ts`) so `repo.updatedAt` updates on actual PR changes.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 73 — `EditProfileModal` & `FileSearchModal` Guards
+- **Commit:** `spine-web` (`1debf7f`), `Spine` (log commit)
+- Wrapped `updateUserProfileAsync` in `try/catch/finally` in `src/components/edit-profile-modal.tsx` so `saving` resets on network error.
+- Clamped `ArrowDown` selection index to `>= 0` in `src/components/file-search-modal.tsx` when filtered results are empty.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
