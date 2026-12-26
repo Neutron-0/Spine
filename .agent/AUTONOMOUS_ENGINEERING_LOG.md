@@ -696,9 +696,16 @@
 - **Verified:** `cargo clippy -p spine-object-store --all-targets -- -D warnings` + `cargo test -p spine-object-store` (7 passed, 0 failed).
 
 ### Iteration 120 — Filter Empty `parent()` Before `create_dir_all` in `PackIndexWriter`
+- **Commit:** `Spine` (`c54bfc9`)
 - **Files:** `git-alternative/crates/spine-object-store/src/pack_index.rs`
 - Filtered empty `path.parent()` (`!p.as_os_str().is_empty()`) before calling `create_dir_all` in `PackIndexWriter::write_index`.
 - **Verified:** `cargo clippy -p spine-object-store --all-targets -- -D warnings` + `cargo test -p spine-object-store` (7 passed, 0 failed).
+
+### Iteration 121 — `CommitDiffView` Clipboard Error Guard & Timer Cleanup
+- **Commit:** `spine-web` (`02434df`)
+- **Files:** `spine-web/src/components/commit-diff-view.tsx`
+- Wrapped `navigator.clipboard.writeText(commit.id)` in `try/catch` and cleared `copyTimerRef` on re-copy and unmount.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
