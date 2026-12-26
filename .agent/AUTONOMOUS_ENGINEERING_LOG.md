@@ -938,6 +938,12 @@
 - Extracted shared `syncRepoMetrics` helper used by both `setRepositoriesCache` and `upsertRepositoryCache` to eliminate duplicate star/fork/watch cache synchronization logic.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
+### Iteration 160 — Atomic `HEAD` & Ref Writes in `spine-cli` (`lib.rs`)
+- **Commit:** `Spine` (`<pending>`)
+- **Files:** `git-alternative/apps/spine-cli/src/lib.rs`
+- Switched all 18 `HEAD`, local branch ref, and remote tracking-ref writes across `init`, `commit`, `branch`, `switch`, `merge`, `clone`, `fetch`, `push`, `pull`, and `restore_snapshot` to `spine_core::atomic_write_file`.
+- **Verified:** `cargo clippy -p spine-cli --all-targets -- -D warnings` + `cargo test -p spine-cli` (exit 0).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
 - **P1:** `spine-web` transactional DB (`better-sqlite3`/Postgres) & content-addressed blob deduplication.

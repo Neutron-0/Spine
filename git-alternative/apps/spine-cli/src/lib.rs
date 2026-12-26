@@ -1245,22 +1245,25 @@ fn restore_snapshot(
 
     // 3. Restore HEAD & branch ref
     if let Some(ref branch) = snapshot.branch_name {
-        fs::write(
-            head_spine_dir.join("HEAD"),
-            format!("ref: refs/heads/{}\n", branch),
+        spine_core::atomic_write_file(
+            &head_spine_dir.join("HEAD"),
+            format!("ref: refs/heads/{}\n", branch).as_bytes(),
         )?;
         if let Some(tip) = snapshot.branch_tip {
             let ref_path = spine_dir.join("refs").join("heads").join(branch);
             if let Some(p) = ref_path.parent() {
                 fs::create_dir_all(p)?;
             }
-            fs::write(ref_path, format!("{}\n", tip.to_hex()))?;
+            spine_core::atomic_write_file(&ref_path, format!("{}\n", tip.to_hex()).as_bytes())?;
         } else {
             let ref_path = spine_dir.join("refs").join("heads").join(branch);
             let _ = fs::remove_file(ref_path);
         }
     } else if let Some(tip) = snapshot.branch_tip {
-        fs::write(head_spine_dir.join("HEAD"), format!("{}\n", tip.to_hex()))?;
+        spine_core::atomic_write_file(
+            &head_spine_dir.join("HEAD"),
+            format!("{}\n", tip.to_hex()).as_bytes(),
+        )?;
     }
 
     Ok(())
@@ -1426,7 +1429,7 @@ pub async fn cli_main() -> Result<()> {
             let config = SpineConfig::default();
             config.save_to_file(spine_dir.join("spine.toml"))?;
 
-            fs::write(spine_dir.join("HEAD"), "ref: refs/heads/main\n")?;
+            spine_core::atomic_write_file(&spine_dir.join("HEAD"), b"ref: refs/heads/main\n")?;
 
             println!(
                 "Initialized empty Spine repository in {}",
@@ -1791,7 +1794,10 @@ pub async fn cli_main() -> Result<()> {
                 };
                 println!("[{} {}{}] {}", branch, desc, short_id, commit.message);
             } else {
-                fs::write(head_spine_dir.join("HEAD"), format!("{}\n", commit_id.to_hex()))?;
+                spine_core::atomic_write_file(
+                    &head_spine_dir.join("HEAD"),
+                    format!("{}\n", commit_id.to_hex()).as_bytes(),
+                )?;
                 let short_id = &commit_id.to_hex()[..7];
                 println!("[detached HEAD {}] {}", short_id, commit.message);
             }
@@ -2122,9 +2128,9 @@ pub async fn cli_main() -> Result<()> {
                     fs::rename(&old_ref_path, &new_ref_path)?;
 
                     if Some(&old_name) == state.head_ref_name.as_ref() {
-                        fs::write(
-                            ctx.spine_dir.join("HEAD"),
-                            format!("ref: refs/heads/{}\n", new_name),
+                        spine_core::atomic_write_file(
+                            &ctx.spine_dir.join("HEAD"),
+                            format!("ref: refs/heads/{}\n", new_name).as_bytes(),
                         )?;
                     }
 
@@ -2188,7 +2194,10 @@ pub async fn cli_main() -> Result<()> {
                     &target_commit.root_tree,
                 )?;
                 index.save_to_file(&index_path)?;
-                fs::write(spine_dir.join("HEAD"), format!("{}\n", target_cid.to_hex()))?;
+                spine_core::atomic_write_file(
+                    &spine_dir.join("HEAD"),
+                    format!("{}\n", target_cid.to_hex()).as_bytes(),
+                )?;
                 let new_state = resolve_head(&spine_dir)?;
                 let after_snap = capture_snapshot(&spine_dir, &new_state, &store)?;
                 journal.commit_transaction(&tx.id, after_snap)?;
@@ -2221,9 +2230,9 @@ pub async fn cli_main() -> Result<()> {
                     }
                     None => {
                         // Unborn HEAD: simply point symbolic HEAD to the new branch
-                        fs::write(
-                            spine_dir.join("HEAD"),
-                            format!("ref: refs/heads/{}\n", branch),
+                        spine_core::atomic_write_file(
+                            &spine_dir.join("HEAD"),
+                            format!("ref: refs/heads/{}\n", branch).as_bytes(),
                         )?;
                         println!("Switched to a new branch '{}'", branch);
                         return Ok(());
@@ -2276,9 +2285,9 @@ pub async fn cli_main() -> Result<()> {
             index.save_to_file(&index_path)?;
 
             // Update HEAD
-            fs::write(
-                spine_dir.join("HEAD"),
-                format!("ref: refs/heads/{}\n", branch),
+            spine_core::atomic_write_file(
+                &spine_dir.join("HEAD"),
+                format!("ref: refs/heads/{}\n", branch).as_bytes(),
             )?;
 
             let new_state = resolve_head(&spine_dir)?;
@@ -2659,7 +2668,10 @@ pub async fn cli_main() -> Result<()> {
                         commit_msg
                     );
                 } else {
-                    fs::write(head_spine_dir.join("HEAD"), format!("{}\n", cid.to_hex()))?;
+                    spine_core::atomic_write_file(
+                        &head_spine_dir.join("HEAD"),
+                        format!("{}\n", cid.to_hex()).as_bytes(),
+                    )?;
                     println!("[detached HEAD {}] {}", &cid.to_hex()[..7], commit_msg);
                 }
 
@@ -2718,7 +2730,10 @@ pub async fn cli_main() -> Result<()> {
                     if let Some(ref b) = state.head_ref_name {
                         update_ref(&spine_dir, &format!("refs/heads/{}", b), &theirs_cid)?;
                     } else {
-                        fs::write(head_spine_dir.join("HEAD"), format!("{}\n", theirs_cid.to_hex()))?;
+                        spine_core::atomic_write_file(
+                            &head_spine_dir.join("HEAD"),
+                            format!("{}\n", theirs_cid.to_hex()).as_bytes(),
+                        )?;
                     }
 
                     let after_snap =
@@ -2918,7 +2933,10 @@ pub async fn cli_main() -> Result<()> {
                     commit_msg
                 );
             } else {
-                fs::write(head_spine_dir.join("HEAD"), format!("{}\n", cid.to_hex()))?;
+                spine_core::atomic_write_file(
+                    &head_spine_dir.join("HEAD"),
+                    format!("{}\n", cid.to_hex()).as_bytes(),
+                )?;
                 println!("Merge made by the 'three-way' strategy.");
                 println!("[detached HEAD {}] {}", &cid.to_hex()[..7], commit_msg);
             }
@@ -3618,9 +3636,9 @@ pub async fn cli_main() -> Result<()> {
                 Some(oid) => *oid,
                 None => {
                     println!("warning: You appear to have cloned an empty repository.");
-                    fs::write(
-                        spine_dir.join("HEAD"),
-                        format!("ref: refs/heads/{}\n", default_branch),
+                    spine_core::atomic_write_file(
+                        &spine_dir.join("HEAD"),
+                        format!("ref: refs/heads/{}\n", default_branch).as_bytes(),
                     )?;
                     return Ok(());
                 }
@@ -3633,21 +3651,21 @@ pub async fn cli_main() -> Result<()> {
                 .context("Failed to stream pack during clone")?;
 
             // 5. Update local references
-            fs::write(
-                spine_dir.join("refs").join("heads").join(&default_branch),
-                format!("{}\n", target_oid.to_hex()),
+            spine_core::atomic_write_file(
+                &spine_dir.join("refs").join("heads").join(&default_branch),
+                format!("{}\n", target_oid.to_hex()).as_bytes(),
             )?;
-            fs::write(
-                spine_dir
+            spine_core::atomic_write_file(
+                &spine_dir
                     .join("refs")
                     .join("remotes")
                     .join("origin")
                     .join(&default_branch),
-                format!("{}\n", target_oid.to_hex()),
+                format!("{}\n", target_oid.to_hex()).as_bytes(),
             )?;
-            fs::write(
-                spine_dir.join("HEAD"),
-                format!("ref: refs/heads/{}\n", default_branch),
+            spine_core::atomic_write_file(
+                &spine_dir.join("HEAD"),
+                format!("ref: refs/heads/{}\n", default_branch).as_bytes(),
             )?;
 
             // 6. Check out working tree
@@ -3750,7 +3768,10 @@ pub async fn cli_main() -> Result<()> {
                     if let Some(parent) = tracking_file.parent() {
                         fs::create_dir_all(parent)?;
                     }
-                    fs::write(&tracking_file, format!("{}\n", new_oid.to_hex()))?;
+                    spine_core::atomic_write_file(
+                        &tracking_file,
+                        format!("{}\n", new_oid.to_hex()).as_bytes(),
+                    )?;
 
                     let old_short = old_oid
                         .map(|o| o.to_hex()[..7].to_string())
@@ -3878,7 +3899,10 @@ pub async fn cli_main() -> Result<()> {
                     if let Some(parent) = tracking_file.parent() {
                         fs::create_dir_all(parent)?;
                     }
-                    fs::write(&tracking_file, format!("{}\n", local_oid.to_hex()))?;
+                    spine_core::atomic_write_file(
+                        &tracking_file,
+                        format!("{}\n", local_oid.to_hex()).as_bytes(),
+                    )?;
 
                     let old_short = remote_oid
                         .map(|o| o.to_hex()[..7].to_string())
@@ -4032,11 +4056,17 @@ pub async fn cli_main() -> Result<()> {
             if let Some(parent) = tracking_file.parent() {
                 fs::create_dir_all(parent)?;
             }
-            fs::write(&tracking_file, format!("{}\n", remote_oid.to_hex()))?;
+            spine_core::atomic_write_file(
+                &tracking_file,
+                format!("{}\n", remote_oid.to_hex()).as_bytes(),
+            )?;
 
             let can_ff = is_ancestor(&store, &local_oid, &remote_oid)?;
             if can_ff {
-                fs::write(&local_ref_file, format!("{}\n", remote_oid.to_hex()))?;
+                spine_core::atomic_write_file(
+                    &local_ref_file,
+                    format!("{}\n", remote_oid.to_hex()).as_bytes(),
+                )?;
 
                 let commit_record = get_commit(&store, &remote_oid)?;
                 let mut index = Index::load_from_file(head_spine_dir.join("index"))
