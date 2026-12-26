@@ -629,9 +629,15 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 109 — Guard Clipboard Writes & Clean Up Copy Timers
-- **Commit:** `spine-web` (`abcc030`)
+- **Commit:** `spine-web` (`abcc030`), `Spine` (`e32657d`)
 - **Files:** `spine-web/src/app/cli/page.tsx`, `spine-web/src/components/home-feed.tsx`
 - Wrapped `navigator.clipboard.writeText` in `try/catch` and cleared `copyTimerRef` on re-copy and unmount.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 110 — Prevent Conflicting Visibility Tags on Repo Creation
+- **Commit:** `spine-web` (`3278978`)
+- **Files:** `spine-web/src/app/api/v1/repos/route.ts`
+- Stripped `"public"`/`"private"` from user-supplied `body.tags` on `POST /api/v1/repos` before appending the authoritative `isPrivate ? "private" : "public"` tag.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
