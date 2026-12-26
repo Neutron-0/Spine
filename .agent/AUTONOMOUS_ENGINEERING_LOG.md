@@ -426,9 +426,15 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 77 — `RepoCard` Real Timestamps & Dead Code Removal
-- **Commit:** `spine-web` (`0d88a59`), `Spine` (log commit)
+- **Commit:** `spine-web` (`0d88a59`), `Spine` (`4e8b600`)
 - Updated `updatedDateStr` in `src/components/repo-card.tsx` to prefer `latest.full_date` (`formatRelativeTime`) and fall back to `repo.updatedAt` instead of stale `"just now"` strings or `getDeterministicCommitDate`.
 - Removed dead `getLanguageInfo` helper and unused `getRepoStarKey` import.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 78 — Remove Remaining Fake Commit Dates & Dead `getLanguageInfo`
+- **Commit:** `spine-web` (`dfb4c00`), `Spine` (log commit)
+- Replaced remaining `getDeterministicCommitDate` fallbacks in `src/components/repo-grid.tsx` and `src/app/repo/[owner]/[name]/repo-view.tsx` with real `full_date` / `repo.updatedAt` timestamps.
+- Removed dead `getLanguageInfo` helper from `src/components/home-feed.tsx`.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
