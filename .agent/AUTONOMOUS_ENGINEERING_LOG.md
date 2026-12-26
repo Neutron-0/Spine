@@ -497,10 +497,19 @@
 - **Verified:** `cargo clippy -p spine-net --all-targets -- -D warnings` + `cargo test -p spine-net` (14 passed, 0 failed).
 
 ### Iteration 89 — P0 Path Traversal Fix in `spine-net` `RefUpdateReq`
+- **Commit:** `Spine` (`a866a69`)
 - **Files:** `git-alternative/crates/spine-net/src/server.rs`
 - Added `validate_ref_update_name` to enforce `refs/heads/...` or `refs/tags/...` prefixes and reject `..`, `.`, `\`, `:`, `.lock`, hidden segments, whitespace, and control characters before joining `.spine/refs/` in `RefUpdateReq`.
 - Added `test_validate_ref_update_name_rejects_traversal_and_allows_nested_refs`.
 - **Verified:** `cargo clippy -p spine-net --all-targets -- -D warnings` + `cargo test -p spine-net` (15 passed, 0 failed).
+
+### Iteration 90 — `/explore` Direct-Load Sync & Cache Consistency
+- **Commit:** `spine-web` (`838eb4f`)
+- **Files:** `spine-web/src/app/explore/page.tsx`, `spine-web/src/lib/repo-store.ts`
+- Added `syncRepositoriesFromServer()` with unmount `cancelled` guard on `/explore` mount so direct navigation always populates repositories.
+- Cleared `search` when `searchParams` `q`/`topic` becomes empty instead of leaving stale filter text.
+- Updated `upsertRepositoryCache` to sync `isStarred` and `isWatched` caches when present.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
