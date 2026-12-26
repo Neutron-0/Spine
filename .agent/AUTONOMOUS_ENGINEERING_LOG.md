@@ -537,10 +537,16 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 95 — `CommandPalette` Unmount Cleanup & User Sync Listener
-- **Commit:** `spine-web` (`e4ae790`)
+- **Commit:** `spine-web` (`e4ae790`), `Spine` (`95e0dc7`)
 - **Files:** `spine-web/src/components/command-palette.tsx`
 - Added `cancelled` cleanup to the `Promise.all([syncUsersFromServer(), syncRepositoriesFromServer()])` effect and listened to `spine_users_change` alongside `spine_repos_change`.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 96 — `spine-coordinator` RPC Timeouts & Enrollment Token Enforcement
+- **Files:** `git-alternative/apps/spine-coordinator/src/server.rs`
+- Added 30-second `tokio::time::timeout` guards (`RPC_IO_TIMEOUT`) around coordinator RPC header/payload reads and response writes/flushes to prevent slowloris connection leaks.
+- Propagated `store.consume_token(&enroll_req.token)` failures instead of ignoring them during node enrollment.
+- **Verified:** `cargo clippy -p spine-coordinator --all-targets -- -D warnings` + `cargo test -p spine-coordinator` (4 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).

@@ -15,7 +15,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::time::{sleep, Duration};
+use tokio::time::{sleep, timeout, Duration};
+
+const RPC_IO_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub struct CoordinatorServer {
     cluster_id: String,
@@ -149,7 +151,9 @@ async fn handle_coordinator_connection(
     cluster_id: String,
 ) -> Result<()> {
     let mut len_buf = [0u8; 4];
-    stream.read_exact(&mut len_buf).await?;
+    timeout(RPC_IO_TIMEOUT, stream.read_exact(&mut len_buf))
+        .await
+        .context("Timed out reading coordinator RPC frame header")??;
     let len = u32::from_be_bytes(len_buf) as usize;
     if len == 0 || len > MAX_CLUSTER_RPC_FRAME_BYTES {
         anyhow::bail!(
@@ -160,7 +164,9 @@ async fn handle_coordinator_connection(
     }
 
     let mut body = vec![0u8; len];
-    stream.read_exact(&mut body).await?;
+    timeout(RPC_IO_TIMEOUT, stream.read_exact(&mut body))
+        .await
+        .context("Timed out reading coordinator RPC frame payload")??;
 
     let req = ClusterRpcRequest::from_bytes(&body)?;
     let now = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
@@ -170,36 +176,42 @@ async fn handle_coordinator_connection(
             Ok(_) => match store.get_token(&enroll_req.token) {
                 Ok(Some(token)) => match token.validate(&cluster_id, now) {
                     Ok(_) => {
-                        let _ = store.consume_token(&enroll_req.token);
-                        let node_id = format!("node-{}", &enroll_req.public_key_hex[..8]);
-                        let fingerprint = format!("fp:{}", &enroll_req.public_key_hex[..12]);
-
-                        let mut info = StorageNodeInfo::new(
-                            node_id.clone(),
-                            enroll_req.public_key_hex.clone(),
-                            fingerprint,
-                            enroll_req.listen_addr,
-                            enroll_req.storage_root,
-                            FailureDomain {
-                                region: enroll_req.region,
-                                zone: enroll_req.zone,
-                                host: enroll_req.host,
-                            },
-                            enroll_req.total_capacity_bytes,
-                            now,
-                        );
-                        info.status = NodeStatus::Healthy;
-
-                        if let Err(e) = store.register_node(info) {
-                            ClusterRpcResponse::Error(e.to_string())
+                        if let Err(e) = store.consume_token(&enroll_req.token) {
+                            ClusterRpcResponse::Error(format!(
+                                "Enrollment token consumption failed: {}",
+                                e
+                            ))
                         } else {
-                            ClusterRpcResponse::EnrollSuccess(
-                                spine_cluster::enrollment::EnrollmentResponse {
-                                    node_id,
-                                    cluster_id,
-                                    enrolled_at_nanos: now,
+                            let node_id = format!("node-{}", &enroll_req.public_key_hex[..8]);
+                            let fingerprint = format!("fp:{}", &enroll_req.public_key_hex[..12]);
+
+                            let mut info = StorageNodeInfo::new(
+                                node_id.clone(),
+                                enroll_req.public_key_hex.clone(),
+                                fingerprint,
+                                enroll_req.listen_addr,
+                                enroll_req.storage_root,
+                                FailureDomain {
+                                    region: enroll_req.region,
+                                    zone: enroll_req.zone,
+                                    host: enroll_req.host,
                                 },
-                            )
+                                enroll_req.total_capacity_bytes,
+                                now,
+                            );
+                            info.status = NodeStatus::Healthy;
+
+                            if let Err(e) = store.register_node(info) {
+                                ClusterRpcResponse::Error(e.to_string())
+                            } else {
+                                ClusterRpcResponse::EnrollSuccess(
+                                    spine_cluster::enrollment::EnrollmentResponse {
+                                        node_id,
+                                        cluster_id,
+                                        enrolled_at_nanos: now,
+                                    },
+                                )
+                            }
                         }
                     }
                     Err(e) => ClusterRpcResponse::Error(e.to_string()),
@@ -451,9 +463,13 @@ async fn handle_coordinator_connection(
         );
     }
     let resp_len = (resp_bytes.len() as u32).to_be_bytes();
-    stream.write_all(&resp_len).await?;
-    stream.write_all(&resp_bytes).await?;
-    stream.flush().await?;
+    timeout(RPC_IO_TIMEOUT, async {
+        stream.write_all(&resp_len).await?;
+        stream.write_all(&resp_bytes).await?;
+        stream.flush().await
+    })
+    .await
+    .context("Timed out writing coordinator RPC response")??;
 
     Ok(())
 }
