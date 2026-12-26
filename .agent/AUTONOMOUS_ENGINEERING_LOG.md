@@ -926,6 +926,12 @@
 - Replaced direct bracket lookup on `record.branches` in `toPublicRepoItem` with `hasOwn(record.branches, ...)` to prevent prototype property collisions (e.g. `toString`, `constructor`), and switched `makeCommitSha` salt from `Math.random()` to `crypto.randomUUID()`.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
+### Iteration 158 — Symbolic `HEAD` Ref Path Validation in `spine-integrity` (`run_fsck`)
+- **Commit:** `Spine` (`<pending>`)
+- **Files:** `git-alternative/crates/spine-integrity/src/lib.rs`
+- Validated symbolic `HEAD` targets in `run_fsck` start with `refs/` and contain no `..`, `\\`, or NUL bytes before joining onto `.spine`, reporting malformed targets in `invalid_refs`.
+- **Verified:** `cargo clippy -p spine-integrity --all-targets -- -D warnings` + `cargo test -p spine-integrity` (1 passed, 0 failed).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
 - **P1:** `spine-web` transactional DB (`better-sqlite3`/Postgres) & content-addressed blob deduplication.

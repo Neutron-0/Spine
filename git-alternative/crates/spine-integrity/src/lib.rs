@@ -96,14 +96,25 @@ pub fn run_fsck<S: ObjectStore, P: AsRef<Path>>(
         report.refs_checked += 1;
         let head_content = fs::read_to_string(&head_path)?.trim().to_string();
         if let Some(target_ref) = head_content.strip_prefix("ref: ") {
-            let target_ref_path = spine_path.join(target_ref);
-            if !target_ref_path.exists() {
-                // Symbolic HEAD pointing to unborn branch is allowed initially if no commits exist
-                if !ref_commit_ids.is_empty() {
-                    report.invalid_refs.push((
-                        "HEAD".into(),
-                        format!("Target ref '{}' does not exist", target_ref),
-                    ));
+            if !target_ref.starts_with("refs/")
+                || target_ref.contains("..")
+                || target_ref.contains('\\')
+                || target_ref.contains('\0')
+            {
+                report.invalid_refs.push((
+                    "HEAD".into(),
+                    format!("Unsafe symbolic HEAD target '{}'", target_ref),
+                ));
+            } else {
+                let target_ref_path = spine_path.join(target_ref);
+                if !target_ref_path.exists() {
+                    // Symbolic HEAD pointing to unborn branch is allowed initially if no commits exist
+                    if !ref_commit_ids.is_empty() {
+                        report.invalid_refs.push((
+                            "HEAD".into(),
+                            format!("Target ref '{}' does not exist", target_ref),
+                        ));
+                    }
                 }
             }
         } else if let Ok(direct_oid) = ObjectId::from_hex(&head_content) {
