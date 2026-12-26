@@ -6,11 +6,10 @@ use blake3::Hasher;
 use spine_core::{FileMode, ObjectId};
 use std::collections::BTreeMap;
 use std::convert::TryInto;
-use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::fs::File;
+use std::io::{self, Read};
 use std::path::Path;
 use thiserror::Error;
-use uuid::Uuid;
 
 pub const INDEX_MAGIC: &[u8; 8] = b"SPININDX";
 pub const INDEX_VERSION: u16 = 1;
@@ -236,22 +235,8 @@ impl Index {
 
     /// Atomically writes the index to disk using a temporary file.
     pub fn save_to_file<P: AsRef<Path>>(&self, path: P) -> Result<(), IndexError> {
-        let dest = path.as_ref();
-        let parent = dest.parent().unwrap_or_else(|| Path::new("."));
-        let temp_path = parent.join(format!("idx-{}", Uuid::new_v4()));
-
         let data = self.serialize();
-        {
-            let mut f = File::create(&temp_path)?;
-            f.write_all(&data)?;
-            f.sync_all()?;
-        }
-
-        spine_core::atomic_replace_file(&temp_path, dest).map_err(|e| {
-            let _ = fs::remove_file(&temp_path);
-            IndexError::Io(e)
-        })?;
-
+        spine_core::atomic_write_file(path.as_ref(), &data)?;
         Ok(())
     }
 

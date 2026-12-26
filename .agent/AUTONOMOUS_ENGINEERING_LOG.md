@@ -351,10 +351,15 @@
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-core` (3 passed, 0 failed).
 
 ### Iteration 62 — Login Password Length Cap & PAT Expiry `NaN` Guard
-- **Commit:** `spine-web` (`eb013a2`), `Spine` (log commit)
+- **Commit:** `spine-web` (`eb013a2`), `Spine` (`bda2b97`)
 - Rejected passwords > 512 chars in `POST /api/v1/auth/login` (`src/app/api/v1/auth/login/route.ts`) before `scrypt` verification to prevent CPU DoS.
 - Guarded `record.expiresAt` in `verifyToken` (`src/lib/server-auth.ts`) with `Number.isFinite(expMs)` so invalid/NaN expiration dates are treated as expired.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 63 — Deduplicated `Index::save_to_file` via `atomic_write_file`
+- **Commit:** `Spine` (local commit)
+- Replaced duplicated temp-file/fsync/rename logic in `Index::save_to_file` (`crates/spine-index/src/lib.rs`) with `spine_core::atomic_write_file`, gaining empty-parent handling and write-error temp cleanup.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-index` (2 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
