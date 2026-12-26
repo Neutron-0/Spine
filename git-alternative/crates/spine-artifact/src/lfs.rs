@@ -132,6 +132,9 @@ impl LfsTrackingRules {
 
     pub fn track_pattern(&mut self, pattern: &str) -> bool {
         let pat = pattern.trim().to_string();
+        if pat.is_empty() {
+            return false;
+        }
         if !self.patterns.contains(&pat) {
             self.patterns.push(pat);
             true
@@ -191,7 +194,8 @@ impl LfsTrackingRules {
         for pat in &self.patterns {
             lines.push(pat.clone());
         }
-        fs::write(path, lines.join("\n") + "\n")
+        let body = lines.join("\n") + "\n";
+        spine_core::atomic_write_file(path.as_ref(), body.as_bytes())
     }
 
     pub fn load_from_file<P: AsRef<Path>>(path: P) -> Result<Self, std::io::Error> {

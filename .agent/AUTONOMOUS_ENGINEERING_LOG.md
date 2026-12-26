@@ -438,9 +438,14 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 79 — Remove Dead `getDeterministicCommitDate`
-- **Commit:** `spine-web` (`66cf8b7`), `Spine` (log commit)
+- **Commit:** `spine-web` (`66cf8b7`), `Spine` (`9ff4aff`)
 - Removed unused `getDeterministicCommitDate` from `src/lib/date-utils.ts`.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 80 — `LfsTrackingRules` Empty Pattern Guard & Atomic Save
+- **Commit:** `Spine` (local commit)
+- Rejected empty/whitespace patterns in `LfsTrackingRules::track_pattern` and switched `LfsTrackingRules::save_to_file` (`crates/spine-artifact/src/lfs.rs`) to `spine_core::atomic_write_file`.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-artifact` (13 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
