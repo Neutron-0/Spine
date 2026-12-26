@@ -524,10 +524,16 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 93 — Rollback API `isSafeRecordKey` / `hasOwn` Guards & Unique SHA
-- **Commit:** `spine-web` (`a536a93`)
+- **Commit:** `spine-web` (`a536a93`), `Spine` (`2586b1a`)
 - **Files:** `spine-web/src/app/api/v1/repos/[owner]/[name]/rollback/route.ts`
 - Guarded `diff.path` mutations with `isSafeRecordKey` and `hasOwn` when reconstructing rollback snapshots and computing rollback diffs.
 - Added `crypto.randomUUID()` entropy to `makeCommitSha` for rollback commits.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 94 — Files API `hasOwn` Prefix Check & Commit SHA Entropy
+- **Commit:** `spine-web` (`18cbca3`)
+- **Files:** `spine-web/src/app/api/v1/repos/[owner]/[name]/files/route.ts`
+- Used `hasOwn(branch.fileContents, prefix)` for file/directory collision checks in `PUT` and added `crypto.randomUUID()` entropy to `makeCommitSha` in `PUT` and `DELETE`.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
