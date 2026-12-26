@@ -394,8 +394,13 @@
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-config` (2 passed, 0 failed).
 
 ### Iteration 71 — `hasOwn` Branch Guards & Tag Caps in Repo `PATCH`
-- **Commit:** `spine-web` (`acfd729`), `Spine` (log commit)
+- **Commit:** `spine-web` (`acfd729`), `Spine` (`358571a`)
 - Added `hasOwn` guards for `defaultBranch` and `protectedBranches` and capped `tags` to 15 items (32 chars each) in `PATCH /api/v1/repos/[owner]/[name]` (`src/app/api/v1/repos/[owner]/[name]/route.ts`).
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 72 — PR ID Regex & `mutated` `repo.updatedAt` in `pulls/[id]`
+- **Commit:** `spine-web` (`309f23b`), `Spine` (log commit)
+- Tightened `prId` validation to `/^[1-9]\d*$/` and tracked `mutated` in `PATCH /api/v1/repos/[owner]/[name]/pulls/[id]` (`src/app/api/v1/repos/[owner]/[name]/pulls/[id]/route.ts`) so `repo.updatedAt` updates on actual PR changes.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
