@@ -659,9 +659,15 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 114 — Guard `chunk_size == 0` & `u32` Overflow in `spine-artifact` `TransferSession`
+- **Commit:** `Spine` (`90c44a3`)
 - **Files:** `git-alternative/crates/spine-artifact/src/transfer.rs`
 - Clamped `chunk_size` to `>= 1` and used `u32::try_from(...).unwrap_or(u32::MAX)` in `TransferSession::new` to prevent divide-by-zero panics and silent `u32` truncation.
 - Added `test_transfer_session_guards_zero_chunk_size`.
+- **Verified:** `cargo clippy -p spine-artifact --all-targets -- -D warnings` + `cargo test -p spine-artifact` (14 passed, 0 failed).
+
+### Iteration 115 — Guard `StreamChunker::new(Some(0))` Infinite Loop
+- **Files:** `git-alternative/crates/spine-artifact/src/chunker.rs`
+- Clamped `StreamChunker::new` `chunk_size` to `.max(1)` so `Some(0)` cannot trigger an infinite 0-byte chunk loop.
 - **Verified:** `cargo clippy -p spine-artifact --all-targets -- -D warnings` + `cargo test -p spine-artifact` (14 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)

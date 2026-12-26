@@ -38,7 +38,7 @@ pub struct ChunkingResult {
 impl StreamChunker {
     pub fn new(chunk_size: Option<u32>) -> Self {
         Self {
-            chunk_size: chunk_size.unwrap_or(DEFAULT_CHUNK_SIZE),
+            chunk_size: chunk_size.unwrap_or(DEFAULT_CHUNK_SIZE).max(1),
         }
     }
 
