@@ -368,10 +368,15 @@
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-cli --lib` (6 passed, 0 failed); full `cargo test --workspace` (exit 0).
 
 ### Iteration 65 — Tag Ref Validation, Recursive Listing, & Atomic Writes in `ops_tag`
-- **Commit:** `Spine` (local commit)
+- **Commit:** `Spine` (`d0dba70`)
 - Added `validate_tag_ref_name` across `cmd_tag_create`, `cmd_tag_show`, `cmd_tag_verify`, and `cmd_tag_delete` (`apps/spine-cli/src/ops_tag.rs`) to block tag-ref path traversal (`..`, `\`, leading `/`, empty components).
 - Updated `cmd_tag_list` with recursive `collect_tag_names` (`is_file()`), switched `cmd_tag_create` to `atomic_write_file`, and cleaned empty parent directories in `cmd_tag_delete`.
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-cli --test branch_switch_test` (5 passed, 0 failed).
+
+### Iteration 66 — Atomic Fallback Keyring Persistence
+- **Commit:** `Spine` (local commit)
+- Updated `SecureFallbackStorage::save` (`apps/spine-cli/src/ops_credentials.rs`) to use a UUID-suffixed temp file, clean up on write failure, and replace atomically via `spine_core::atomic_replace_file` (preserving `0o600` permissions on Unix).
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-cli --lib` (6 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).

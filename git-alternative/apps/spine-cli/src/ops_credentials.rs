@@ -250,16 +250,28 @@ impl SecureFallbackStorage {
     fn save(&self, map: &BTreeMap<String, HostCredentials>) -> Result<()> {
         let json_str = serde_json::to_string_pretty(map)?;
         if let Some(parent) = self.path.parent() {
-            fs::create_dir_all(parent)?;
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)?;
+            }
         }
-        let tmp = self.path.with_extension("json.tmp");
-        fs::write(&tmp, json_str)?;
+        let parent = match self.path.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p,
+            _ => std::path::Path::new("."),
+        };
+        let tmp = parent.join(format!(
+            ".tmp-keyring-{}",
+            uuid::Uuid::new_v4()
+        ));
+        if let Err(e) = fs::write(&tmp, &json_str) {
+            let _ = fs::remove_file(&tmp);
+            return Err(e.into());
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
         }
-        fs::rename(&tmp, &self.path)?;
+        spine_core::atomic_replace_file(&tmp, &self.path)?;
         Ok(())
     }
 }
