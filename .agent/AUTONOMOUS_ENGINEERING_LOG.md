@@ -511,9 +511,16 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 91 — `/pulls` and `/issues` Direct-Load Repo & Item Sync
-- **Commit:** `spine-web` (`641d0b0`)
+- **Commit:** `spine-web` (`641d0b0`), `Spine` (`02adc4d`)
 - **Files:** `spine-web/src/app/pulls/page.tsx`, `spine-web/src/app/issues/page.tsx`
 - Added `syncRepositoriesFromServer()` and `cancelled`-guarded `syncGlobalPRsFromServer()` / `syncGlobalIssuesFromServer()` refreshes on mount so direct navigation populates both lists and the New PR / New Issue repo picker modal.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 92 — Issue/PR Creation `repo.updatedAt` & `hasOwn` Diff Guards
+- **Commit:** `spine-web` (`84466ea`)
+- **Files:** `spine-web/src/app/api/v1/repos/[owner]/[name]/issues/route.ts`, `spine-web/src/app/api/v1/repos/[owner]/[name]/pulls/route.ts`
+- Updated `repo.updatedAt` when opening a new issue or pull request so repository timestamps and `repo-store` cache invalidation stay consistent.
+- Guarded `src.fileContents`/`tgt.fileContents` lookups with `hasOwn` and stored canonical `src.name` on created PRs.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
