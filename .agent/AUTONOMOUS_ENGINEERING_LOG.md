@@ -752,6 +752,12 @@
 - Checked replay detection before eviction and evicted the oldest entry if `BoundedReplayCache` remains at `MAX_REPLAY_CACHE_ENTRIES` after pruning expired nonces, preventing unbounded growth under burst traffic.
 - **Verified:** `cargo clippy -p spine-net --all-targets -- -D warnings` + `cargo test -p spine-net` (15 passed, 0 failed).
 
+### Iteration 129 — `ContributionGraph` Commit Author Attribution
+- **Commit:** `spine-web` (`018d3f2`)
+- **Files:** `spine-web/src/components/contribution-graph.tsx`
+- Credited commits based on `c.author_name` when present (falling back to `isOwner` only if `author_name` is missing) so collaborator commits on another user's repo are not misattributed to the repository owner.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
 - **P1:** `spine-web` transactional DB (`better-sqlite3`/Postgres) & content-addressed blob deduplication.
