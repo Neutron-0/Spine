@@ -19,6 +19,11 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+fn write_head(spine_dir: &Path, content: &str) -> Result<()> {
+    spine_core::atomic_write_file(&spine_dir.join("HEAD"), content.as_bytes())?;
+    Ok(())
+}
+
 fn lexical_normalize_path(path: &Path) -> PathBuf {
     use std::path::Component;
     let mut out = PathBuf::new();
@@ -257,7 +262,7 @@ pub fn cmd_reset(
             target_oid,
         )?;
     } else {
-        fs::write(spine_dir.join("HEAD"), format!("{}\n", target_oid.to_hex()))?;
+        write_head(spine_dir, &format!("{}\n", target_oid.to_hex()))?;
     }
 
     let new_state = crate::resolve_head(spine_dir)?;
@@ -438,10 +443,7 @@ pub fn cmd_revert(
                 &state.orig_head,
             )?;
         } else {
-            fs::write(
-                spine_dir.join("HEAD"),
-                format!("{}\n", state.orig_head.to_hex()),
-            )?;
+            write_head(spine_dir, &format!("{}\n", state.orig_head.to_hex()))?;
         }
 
         RevertState::clear(spine_dir)?;
@@ -491,7 +493,7 @@ pub fn cmd_revert(
                 &new_cid,
             )?;
         } else {
-            fs::write(spine_dir.join("HEAD"), format!("{}\n", new_cid.to_hex()))?;
+            write_head(spine_dir, &format!("{}\n", new_cid.to_hex()))?;
         }
 
         RevertState::clear(spine_dir)?;
@@ -648,7 +650,7 @@ pub fn cmd_revert(
             &new_cid,
         )?;
     } else {
-        fs::write(spine_dir.join("HEAD"), format!("{}\n", new_cid.to_hex()))?;
+        write_head(spine_dir, &format!("{}\n", new_cid.to_hex()))?;
     }
 
     println!(
@@ -688,10 +690,7 @@ pub fn cmd_cherry_pick(
                 &state.orig_head,
             )?;
         } else {
-            fs::write(
-                spine_dir.join("HEAD"),
-                format!("{}\n", state.orig_head.to_hex()),
-            )?;
+            write_head(spine_dir, &format!("{}\n", state.orig_head.to_hex()))?;
         }
 
         CherryPickState::clear(spine_dir)?;
@@ -757,7 +756,7 @@ pub fn cmd_cherry_pick(
                 &new_cid,
             )?;
         } else {
-            fs::write(spine_dir.join("HEAD"), format!("{}\n", new_cid.to_hex()))?;
+            write_head(spine_dir, &format!("{}\n", new_cid.to_hex()))?;
         }
 
         CherryPickState::clear(spine_dir)?;
@@ -905,7 +904,7 @@ pub fn cmd_cherry_pick(
             &new_cid,
         )?;
     } else {
-        fs::write(spine_dir.join("HEAD"), format!("{}\n", new_cid.to_hex()))?;
+        write_head(spine_dir, &format!("{}\n", new_cid.to_hex()))?;
     }
 
     println!(
@@ -943,15 +942,9 @@ pub fn cmd_rebase(
                 &format!("refs/heads/{}", branch),
                 &state.orig_head,
             )?;
-            fs::write(
-                spine_dir.join("HEAD"),
-                format!("ref: refs/heads/{}\n", branch),
-            )?;
+            write_head(spine_dir, &format!("ref: refs/heads/{}\n", branch))?;
         } else {
-            fs::write(
-                spine_dir.join("HEAD"),
-                format!("{}\n", state.orig_head.to_hex()),
-            )?;
+            write_head(spine_dir, &format!("{}\n", state.orig_head.to_hex()))?;
         }
 
         RebaseState::clear(spine_dir)?;
@@ -1203,12 +1196,9 @@ fn replay_remaining_rebase(
             &format!("refs/heads/{}", branch),
             &state.onto,
         )?;
-        fs::write(
-            spine_dir.join("HEAD"),
-            format!("ref: refs/heads/{}\n", branch),
-        )?;
+        write_head(spine_dir, &format!("ref: refs/heads/{}\n", branch))?;
     } else {
-        fs::write(spine_dir.join("HEAD"), format!("{}\n", state.onto.to_hex()))?;
+        write_head(spine_dir, &format!("{}\n", state.onto.to_hex()))?;
     }
 
     RebaseState::clear(spine_dir)?;
@@ -1361,15 +1351,9 @@ pub fn cmd_bisect(
             index.save_to_file(spine_dir.join("index"))?;
 
             if let Some(ref branch) = state.orig_branch {
-                fs::write(
-                    spine_dir.join("HEAD"),
-                    format!("ref: refs/heads/{}\n", branch),
-                )?;
+                write_head(spine_dir, &format!("ref: refs/heads/{}\n", branch))?;
             } else {
-                fs::write(
-                    spine_dir.join("HEAD"),
-                    format!("{}\n", state.orig_head.to_hex()),
-                )?;
+                write_head(spine_dir, &format!("{}\n", state.orig_head.to_hex()))?;
             }
 
             BisectState::clear(spine_dir)?;
@@ -1415,7 +1399,7 @@ fn step_bisect(
             let mid_commit = get_commit(store, &mid)?;
             execute_switch(worktree_root, index, store, None, &mid_commit.root_tree)?;
             index.save_to_file(spine_dir.join("index"))?;
-            fs::write(spine_dir.join("HEAD"), format!("{}\n", mid.to_hex()))?;
+            write_head(spine_dir, &format!("{}\n", mid.to_hex()))?;
 
             println!(
                 "Bisecting: checking out candidate {} (detached HEAD)",
