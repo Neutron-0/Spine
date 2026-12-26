@@ -293,9 +293,14 @@
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-net` (13 passed, 0 failed).
 
 ### Iteration 50 — PR Merge File/Directory Collision Guard & Full Workspace Verification
-- **Commit:** `spine-web` (`d1c707a`), `Spine` (log commit)
+- **Commit:** `spine-web` (`d1c707a`), `Spine` (`e67501d`)
 - Staged PR merge changes into `nextContents` (deletes before upserts) and added `O(1)` file/directory collision checks (`409 Conflict`) in `POST /api/v1/repos/[owner]/[name]/pulls/[id]/merge` (`src/app/api/v1/repos/[owner]/[name]/pulls/[id]/merge/route.ts`).
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0); full `cargo test --workspace` (exit 0).
+
+### Iteration 51 — PR Merge JSON Body & `hasOwn` Polish
+- **Commit:** `spine-web` (local commit)
+- Distinguished empty body from malformed/non-object JSON (`400`) and added `hasOwn` guards for `tgt.fileContents[p]`, `src.fileContents[p]`, and `nextContents[p]` in `POST /api/v1/repos/[owner]/[name]/pulls/[id]/merge`.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
