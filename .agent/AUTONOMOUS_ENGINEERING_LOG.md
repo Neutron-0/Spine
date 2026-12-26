@@ -783,10 +783,28 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 134 — Atomic Metadata Writes in `spine-worktree` (`multi.rs`, `stash.rs`)
-- **Commit:** `Spine` (`<pending>`)
+- **Commit:** `Spine` (`ee013b9`)
 - **Files:** `git-alternative/crates/spine-worktree/src/multi.rs`, `git-alternative/crates/spine-worktree/src/stash.rs`
 - Switched linked-worktree `branch_ref_path`, `HEAD`, `index`, and `.spine` pointer writes in `add_worktree` to `spine_core::atomic_write_file`; extracted `sync_stash_ref` in `stash.rs` using `atomic_write_file` across `stash_push`, `stash_pop`, and `stash_drop`.
 - **Verified:** `cargo clippy -p spine-worktree --all-targets -- -D warnings` + `cargo test -p spine-worktree` (7 passed, 0 failed).
+
+### Iteration 135 — Branch API Input Validation (`api/v1/repos/[owner]/[name]/branches`)
+- **Commit:** `spine-web` (`7dd4fda`)
+- **Files:** `spine-web/src/app/api/v1/repos/[owner]/[name]/branches/route.ts`
+- Validated `POST` and `DELETE` JSON payloads are non-null, non-array objects, `name` and optional `from` are strings, branch names are bounded (`<= 128` chars), and replaced raw `err.message` leaks with static `"Invalid request payload"`.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 136 — Collaborators API Validation & Archive Guard (`api/v1/repos/[owner]/[name]/collaborators`)
+- **Commit:** `spine-web` (`9b0fc82`)
+- **Files:** `spine-web/src/app/api/v1/repos/[owner]/[name]/collaborators/route.ts`
+- Validated `POST` and `DELETE` JSON bodies are non-null, non-array objects with a non-empty string `username`, enforced `repo.isArchived` read-only guard on both mutations, and replaced raw `err.message` error leaks with `"Invalid request payload"`.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 137 — Atomic Chunk & Manifest Writes in `spine-artifact` (`store.rs`)
+- **Commit:** `Spine` (`<pending>`)
+- **Files:** `git-alternative/crates/spine-artifact/src/store.rs`
+- Replaced shared `.tmp` + non-retried `fs::rename` in `LocalArtifactStore::store_chunk` and `LocalArtifactStore::store_manifest` with `spine_core::atomic_write_file` to prevent concurrent temp-file races and Windows rename contention.
+- **Verified:** `cargo clippy -p spine-artifact --all-targets -- -D warnings` + `cargo test -p spine-artifact` (14 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).

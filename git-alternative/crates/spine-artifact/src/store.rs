@@ -138,10 +138,7 @@ impl ArtifactStore for LocalArtifactStore {
         }
 
         if !p.exists() {
-            // Write atomically via temporary file
-            let tmp_p = p.with_extension("tmp");
-            fs::write(&tmp_p, bytes)?;
-            fs::rename(&tmp_p, &p)?;
+            spine_core::atomic_write_file(&p, bytes)?;
         }
 
         Ok(())
@@ -176,9 +173,7 @@ impl ArtifactStore for LocalArtifactStore {
 
         if !p.exists() {
             let json = manifest.to_json()?;
-            let tmp_p = p.with_extension("tmp");
-            fs::write(&tmp_p, json.as_bytes())?;
-            fs::rename(&tmp_p, &p)?;
+            spine_core::atomic_write_file(&p, json.as_bytes())?;
         }
 
         Ok(id)
