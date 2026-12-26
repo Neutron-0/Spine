@@ -7,14 +7,50 @@ use spine_object_store::{CompositeObjectStore, ObjectStore};
 use std::fs;
 use std::path::Path;
 
+fn validate_tag_ref_name(name: &str) -> Result<()> {
+    if name.is_empty()
+        || name.starts_with('/')
+        || name.ends_with('/')
+        || name.contains("//")
+        || name.contains('\\')
+        || name.contains("..")
+        || name.chars().any(|c| {
+            matches!(
+                c,
+                ' ' | '\t' | '\n' | '\r' | '~' | ':' | '*' | '?' | '"' | '<' | '>' | '|'
+            )
+        })
+    {
+        bail!("fatal: invalid tag name '{}'", name);
+    }
+    for comp in name.split('/') {
+        if comp.is_empty() || comp == "." || comp == ".." || comp.starts_with('.') || comp.ends_with('.') {
+            bail!("fatal: invalid tag name '{}'", name);
+        }
+    }
+    Ok(())
+}
+
+fn collect_tag_names(base: &Path, dir: &Path, out: &mut Vec<String>) -> Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.is_dir() {
+            collect_tag_names(base, &path, out)?;
+        } else if path.is_file() {
+            if let Ok(rel) = path.strip_prefix(base) {
+                out.push(rel.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn cmd_tag_list(primary_spine_dir: &Path) -> Result<()> {
     let tags_dir = primary_spine_dir.join("refs").join("tags");
     if tags_dir.exists() {
         let mut tag_names = Vec::new();
-        for entry in fs::read_dir(tags_dir)?.flatten() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            tag_names.push(name);
-        }
+        collect_tag_names(&tags_dir, &tags_dir, &mut tag_names)?;
         tag_names.sort();
         for name in tag_names {
             println!("{}", name);
@@ -32,21 +68,7 @@ pub fn cmd_tag_create(
     annotate: bool,
     message: Option<String>,
 ) -> Result<()> {
-    if name.is_empty()
-        || name == "."
-        || name == ".."
-        || name.starts_with('.')
-        || name.ends_with('.')
-        || name.contains("..")
-        || name.chars().any(|c| {
-            matches!(
-                c,
-                ' ' | '/' | '\\' | '~' | ':' | '*' | '?' | '"' | '<' | '>' | '|'
-            )
-        })
-    {
-        bail!("fatal: invalid tag name '{}'", name);
-    }
+    validate_tag_ref_name(name)?;
 
     let tag_file = primary_spine_dir.join("refs").join("tags").join(name);
     if tag_file.exists() {
@@ -91,7 +113,7 @@ pub fn cmd_tag_create(
             .write_object(ObjectType::Tag, &serialized)
             .context("Failed to write annotated tag object")?;
 
-        fs::write(&tag_file, format!("{}\n", tag_oid.to_hex()))?;
+        spine_core::atomic_write_file(&tag_file, format!("{}\n", tag_oid.to_hex()).as_bytes())?;
         println!(
             "Created annotated tag '{}' (tag object {}, points to {})",
             name,
@@ -99,7 +121,10 @@ pub fn cmd_tag_create(
             &target_oid.to_hex()[..7]
         );
     } else {
-        fs::write(&tag_file, format!("{}\n", target_oid.to_hex()))?;
+        spine_core::atomic_write_file(
+            &tag_file,
+            format!("{}\n", target_oid.to_hex()).as_bytes(),
+        )?;
         println!(
             "Created tag '{}' (Created lightweight tag) pointing to {}",
             name,
@@ -115,6 +140,7 @@ pub fn cmd_tag_show(
     store: &CompositeObjectStore,
     name: &str,
 ) -> Result<()> {
+    validate_tag_ref_name(name)?;
     let tag_file = primary_spine_dir.join("refs").join("tags").join(name);
     if !tag_file.exists() {
         bail!("fatal: tag '{}' not found", name);
@@ -156,6 +182,7 @@ pub fn cmd_tag_verify(
     store: &CompositeObjectStore,
     name: &str,
 ) -> Result<()> {
+    validate_tag_ref_name(name)?;
     let tag_file = primary_spine_dir.join("refs").join("tags").join(name);
     if !tag_file.exists() {
         bail!("fatal: tag '{}' not found", name);
@@ -202,9 +229,12 @@ pub fn cmd_tag_verify(
 }
 
 pub fn cmd_tag_delete(primary_spine_dir: &Path, name: &str) -> Result<()> {
-    let tag_file = primary_spine_dir.join("refs").join("tags").join(name);
-    if tag_file.exists() {
+    validate_tag_ref_name(name)?;
+    let tags_dir = primary_spine_dir.join("refs").join("tags");
+    let tag_file = tags_dir.join(name);
+    if tag_file.is_file() {
         fs::remove_file(&tag_file)?;
+        let _ = spine_core::clean_empty_parent_dirs(&tags_dir, name);
         println!("Deleted tag '{}'", name);
         Ok(())
     } else {
