@@ -389,9 +389,14 @@
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-worktree` (7 passed, 0 failed).
 
 ### Iteration 70 — Atomic `SpineConfig::save_to_file`
-- **Commit:** `Spine` (local commit)
+- **Commit:** `Spine` (`4f5394f`)
 - Added `spine-core` dependency to `crates/spine-config/Cargo.toml` and switched `SpineConfig::save_to_file` (`crates/spine-config/src/lib.rs`) to `spine_core::atomic_write_file`.
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-config` (2 passed, 0 failed).
+
+### Iteration 71 — `hasOwn` Branch Guards & Tag Caps in Repo `PATCH`
+- **Commit:** `spine-web` (`acfd729`), `Spine` (log commit)
+- Added `hasOwn` guards for `defaultBranch` and `protectedBranches` and capped `tags` to 15 items (32 chars each) in `PATCH /api/v1/repos/[owner]/[name]` (`src/app/api/v1/repos/[owner]/[name]/route.ts`).
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
