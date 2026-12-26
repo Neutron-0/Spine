@@ -443,9 +443,19 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 80 — `LfsTrackingRules` Empty Pattern Guard & Atomic Save
-- **Commit:** `Spine` (local commit)
+- **Commit:** `Spine` (`7fa33f8`)
 - Rejected empty/whitespace patterns in `LfsTrackingRules::track_pattern` and switched `LfsTrackingRules::save_to_file` (`crates/spine-artifact/src/lfs.rs`) to `spine_core::atomic_write_file`.
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-artifact` (13 passed, 0 failed).
+
+### Iteration 81 — `IssuesView` Duplicate Submission Guards
+- **Commit:** `spine-web` (`f487a02`), `Spine` (`7fa33f8`)
+- Added `isCreating` and `isSubmittingComment` guards (`try/catch/finally` + disabled buttons) in `src/components/issues-view.tsx` to prevent duplicate issue/comment creation on double-click.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 82 — `PullRequestsView` Duplicate Submission Guards
+- **Commit:** `spine-web` (`fa3d87a`), `Spine` (log commit)
+- Added `isCreating` and `isSubmittingReview` guards (`try/catch/finally` + disabled buttons) in `src/components/pull-requests-view.tsx` to prevent duplicate PR/review submissions.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
