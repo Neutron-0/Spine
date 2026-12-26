@@ -33,11 +33,19 @@ pub fn mask_token(token: &str) -> String {
     if trimmed.is_empty() {
         return "[NONE]".to_string();
     }
-    if trimmed.len() <= 10 {
+    let char_count = trimmed.chars().count();
+    if char_count <= 10 {
         return "[PROTECTED]".to_string();
     }
-    let prefix = &trimmed[..6.min(trimmed.len())];
-    let suffix = &trimmed[trimmed.len().saturating_sub(4)..];
+    let prefix: String = trimmed.chars().take(6).collect();
+    let suffix: String = trimmed
+        .chars()
+        .rev()
+        .take(4)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
     format!("{}...****...{}", prefix, suffix)
 }
 
@@ -380,6 +388,10 @@ mod tests {
         assert_eq!(
             mask_token("sp_sess_abcdef1234567890"),
             "sp_ses...****...7890"
+        );
+        assert_eq!(
+            mask_token("αβγδεζηθικλμν"),
+            "αβγδεζ...****...κλμν"
         );
     }
 

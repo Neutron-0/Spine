@@ -702,10 +702,16 @@
 - **Verified:** `cargo clippy -p spine-object-store --all-targets -- -D warnings` + `cargo test -p spine-object-store` (7 passed, 0 failed).
 
 ### Iteration 121 — `CommitDiffView` Clipboard Error Guard & Timer Cleanup
-- **Commit:** `spine-web` (`02434df`)
+- **Commit:** `spine-web` (`02434df`), `Spine` (`6f1a820`)
 - **Files:** `spine-web/src/components/commit-diff-view.tsx`
 - Wrapped `navigator.clipboard.writeText(commit.id)` in `try/catch` and cleared `copyTimerRef` on re-copy and unmount.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 122 — UTF-8 Char-Boundary Safe `mask_token`
+- **Files:** `git-alternative/apps/spine-cli/src/ops_credentials.rs`
+- Replaced byte-offset slicing (`&trimmed[..6]`, `&trimmed[len - 4..]`) in `mask_token` with `.chars().take(6)` / `.chars().rev().take(4)` so non-ASCII multi-byte inputs never panic.
+- Added multi-byte UTF-8 case to `test_token_masking_redaction`.
+- **Verified:** `cargo clippy -p spine-cli --all-targets -- -D warnings` + `cargo test -p spine-cli --lib` (6 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
