@@ -92,7 +92,7 @@ pub struct MergeState {
 impl MergeState {
     pub fn save_to_file<P: AsRef<Path>>(&self, path: P) -> Result<(), MergeError> {
         let serialized = toml::to_string_pretty(self)?;
-        fs::write(path, serialized)?;
+        spine_core::atomic_write_file(path.as_ref(), serialized.as_bytes())?;
         Ok(())
     }
 

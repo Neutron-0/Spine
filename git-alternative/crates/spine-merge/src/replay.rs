@@ -21,7 +21,7 @@ impl RebaseState {
         fs::create_dir_all(&dir)?;
         let content = serde_json::to_string_pretty(self)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e.to_string()))?;
-        fs::write(dir.join("state.json"), content)?;
+        spine_core::atomic_write_file(&dir.join("state.json"), content.as_bytes())?;
         Ok(())
     }
 
@@ -57,7 +57,7 @@ impl CherryPickState {
     pub fn save_to_dir<P: AsRef<Path>>(&self, spine_dir: P) -> Result<(), MergeError> {
         let file = spine_dir.as_ref().join("CHERRY_PICK_STATE");
         let content = toml::to_string_pretty(self)?;
-        fs::write(file, content)?;
+        spine_core::atomic_write_file(&file, content.as_bytes())?;
         Ok(())
     }
 
@@ -92,7 +92,7 @@ impl RevertState {
     pub fn save_to_dir<P: AsRef<Path>>(&self, spine_dir: P) -> Result<(), MergeError> {
         let file = spine_dir.as_ref().join("REVERT_STATE");
         let content = toml::to_string_pretty(self)?;
-        fs::write(file, content)?;
+        spine_core::atomic_write_file(&file, content.as_bytes())?;
         Ok(())
     }
 

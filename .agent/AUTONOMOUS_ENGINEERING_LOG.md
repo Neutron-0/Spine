@@ -336,9 +336,14 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 58 — Deduplicated Commit Reads in `find_commits_between`
-- **Commit:** `Spine` (local commit)
+- **Commit:** `Spine` (`b6a868f`)
 - Cached commit parent lists in `parents_map` during the initial BFS of `find_commits_between` (`crates/spine-history/src/lib.rs`), avoiding a second `get_commit` read/deserialization pass for every commit in the range.
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-history` (6 passed, 0 failed).
+
+### Iterations 59–60 — Atomic State Persistence for `MergeState`, `RebaseState`, `CherryPickState`, & `RevertState`
+- **Commit:** `Spine` (local commit)
+- Switched `RebaseState::save_to_dir`, `CherryPickState::save_to_dir`, `RevertState::save_to_dir` (`crates/spine-merge/src/replay.rs`), and `MergeState::save_to_file` (`crates/spine-merge/src/lib.rs`) to `spine_core::atomic_write_file` so crash/interruption never leaves truncated merge/rebase state files.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
