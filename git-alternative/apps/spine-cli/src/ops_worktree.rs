@@ -1,4 +1,4 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
 use spine_core::ObjectId;
 use spine_diff::{compare_trees, format_diff_stat};
 use spine_index::{Index, IndexEntry, StageStatus};
@@ -244,10 +244,9 @@ pub fn cmd_mv(
         bail!("fatal: source '{}' does not exist", source.display());
     }
 
-    let rel_src = abs_src
-        .strip_prefix(worktree_root)
-        .context("Source path must be inside repository")?;
-    let norm_src = normalize_rel_path(rel_src)?;
+    let rel_src = crate::ops_history::strip_worktree_prefix(&abs_src, worktree_root)
+        .ok_or_else(|| anyhow::anyhow!("Source path must be inside repository"))?;
+    let norm_src = normalize_rel_path(&rel_src)?;
 
     let src_entry = index
         .get(&norm_src)
@@ -275,19 +274,19 @@ pub fn cmd_mv(
         );
     }
 
+    let rel_dst = crate::ops_history::strip_worktree_prefix(&final_dst, worktree_root)
+        .ok_or_else(|| anyhow::anyhow!("Destination path must be inside repository"))?;
+    let norm_dst = normalize_rel_path(&rel_dst)?;
+
     if let Some(parent) = final_dst.parent() {
         fs::create_dir_all(parent)?;
     }
 
     // Move on disk
     fs::rename(&abs_src, &final_dst)?;
+    let _ = spine_core::clean_empty_parent_dirs(worktree_root, &norm_src);
 
     // Move in index
-    let rel_dst = final_dst
-        .strip_prefix(worktree_root)
-        .context("Destination path must be inside repository")?;
-    let norm_dst = normalize_rel_path(rel_dst)?;
-
     index.remove(&norm_src);
     let meta = fs::metadata(&final_dst)?;
     let (mode, size, mtime_secs, mtime_nanos) = spine_worktree::metadata_to_stat(&meta);
@@ -325,11 +324,9 @@ pub fn cmd_rm(
             worktree_root.join(target)
         };
 
-        let rel = match abs_target.strip_prefix(worktree_root) {
-            Ok(r) => r,
-            Err(_) => bail!("fatal: path '{}' is outside repository", target.display()),
-        };
-        let norm = normalize_rel_path(rel)?;
+        let rel = crate::ops_history::strip_worktree_prefix(&abs_target, worktree_root)
+            .ok_or_else(|| anyhow::anyhow!("fatal: path '{}' is outside repository", target.display()))?;
+        let norm = normalize_rel_path(&rel)?;
 
         // Find all matching entries in index (support directory prefix or single file)
         let matching: Vec<String> = index
@@ -347,7 +344,6 @@ pub fn cmd_rm(
             if !cached && file_abs.exists() {
                 // Check if dirty unless force
                 if !force {
-                    let _disk_content = fs::read(&file_abs)?;
                     let (_mode, size, mtime_secs, mtime_nanos) =
                         spine_worktree::metadata_to_stat(&fs::metadata(&file_abs)?);
                     let cur_entry = index.get(&path).ok_or_else(|| {
@@ -364,6 +360,7 @@ pub fn cmd_rm(
                     }
                 }
                 fs::remove_file(&file_abs)?;
+                let _ = spine_core::clean_empty_parent_dirs(worktree_root, &path);
             }
             index.remove(&path);
             println!("rm '{}'", path);

@@ -357,9 +357,15 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 63 — Deduplicated `Index::save_to_file` via `atomic_write_file`
-- **Commit:** `Spine` (local commit)
+- **Commit:** `Spine` (`b497ef6`)
 - Replaced duplicated temp-file/fsync/rename logic in `Index::save_to_file` (`crates/spine-index/src/lib.rs`) with `spine_core::atomic_write_file`, gaining empty-parent handling and write-error temp cleanup.
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-index` (2 passed, 0 failed).
+
+### Iteration 64 — `cmd_mv` Out-of-Repo Guard & `cmd_rm` Path/Cleanup Fixes
+- **Commit:** `Spine` (local commit)
+- Validated destination path via `strip_worktree_prefix` **before** `fs::rename` in `cmd_mv` (`apps/spine-cli/src/ops_worktree.rs`) so moving a tracked file outside the repository fails cleanly without moving the file on disk.
+- Switched `cmd_mv` and `cmd_rm` to `strip_worktree_prefix` (for Windows case-insensitivity and `..` paths), removed the unused `fs::read` in `cmd_rm`, and cleaned empty parent directories after `mv`/`rm`.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-cli --lib` (6 passed, 0 failed); full `cargo test --workspace` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
