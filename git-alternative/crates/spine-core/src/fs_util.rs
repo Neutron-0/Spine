@@ -9,7 +9,10 @@ use uuid::Uuid;
 /// Atomically writes content to a file via a temporary file and atomic rename.
 /// Flushes and syncs data to physical storage before replacing the target.
 pub fn atomic_write_file(path: &Path, content: &[u8]) -> io::Result<()> {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
     if !parent.exists() {
         fs::create_dir_all(parent)?;
     }
@@ -21,10 +24,14 @@ pub fn atomic_write_file(path: &Path, content: &[u8]) -> io::Result<()> {
     );
     let temp_path = parent.join(temp_name);
 
-    {
+    let write_res = (|| {
         let mut file = File::create(&temp_path)?;
         file.write_all(content)?;
-        file.sync_all()?;
+        file.sync_all()
+    })();
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&temp_path);
+        return Err(e);
     }
 
     atomic_replace_file(&temp_path, path)

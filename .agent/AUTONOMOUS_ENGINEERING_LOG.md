@@ -341,9 +341,14 @@
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-history` (6 passed, 0 failed).
 
 ### Iterations 59–60 — Atomic State Persistence for `MergeState`, `RebaseState`, `CherryPickState`, & `RevertState`
-- **Commit:** `Spine` (local commit)
+- **Commit:** `Spine` (`dd3d325`)
 - Switched `RebaseState::save_to_dir`, `CherryPickState::save_to_dir`, `RevertState::save_to_dir` (`crates/spine-merge/src/replay.rs`), and `MergeState::save_to_file` (`crates/spine-merge/src/lib.rs`) to `spine_core::atomic_write_file` so crash/interruption never leaves truncated merge/rebase state files.
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace` (exit 0).
+
+### Iteration 61 — Relative Path & Temp Cleanup in `atomic_write_file`
+- **Commit:** `Spine` (local commit)
+- Handled empty `path.parent()` (`Some("")`) for relative single-segment filenames and cleaned up `.tmp-*` files if `write_all` or `sync_all` fails in `atomic_write_file` (`crates/spine-core/src/fs_util.rs`).
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-core` (3 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
