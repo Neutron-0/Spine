@@ -445,13 +445,18 @@ fn is_safe_rel_path(rel: &str) -> bool {
 fn decode_base64(input: &str) -> Result<Vec<u8>> {
     let mut buf = 0u32;
     let mut bits = 0u8;
+    let mut saw_padding = false;
     let mut out = Vec::with_capacity(input.len() * 3 / 4);
     for b in input.bytes() {
         if b.is_ascii_whitespace() {
             continue;
         }
         if b == b'=' {
-            break;
+            saw_padding = true;
+            continue;
+        }
+        if saw_padding {
+            bail!("Invalid base64 data after padding");
         }
         let val = match b {
             b'A'..=b'Z' => b - b'A',
@@ -468,7 +473,36 @@ fn decode_base64(input: &str) -> Result<Vec<u8>> {
             out.push(((buf >> bits) & 0xFF) as u8);
         }
     }
+    if bits >= 6 {
+        bail!("Truncated base64 input");
+    }
     Ok(out)
+}
+
+fn dir_has_non_deleted_files(
+    worktree_root: &Path,
+    dir: &Path,
+    delete_set: &std::collections::HashSet<&str>,
+) -> Result<bool> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.is_dir() {
+            if dir_has_non_deleted_files(worktree_root, &path, delete_set)? {
+                return Ok(true);
+            }
+        } else {
+            let rel = path
+                .strip_prefix(worktree_root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            if !delete_set.contains(rel.as_str()) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1098,31 +1132,20 @@ pub async fn cmd_forge_pull(
                                 to_delete.iter().map(|s| s.as_str()).collect();
                             for path in &to_fetch {
                                 let target = worktree_root.join(path);
-                                if target.exists() && !local_paths.contains(path) {
+                                if target.is_dir() {
+                                    if dir_has_non_deleted_files(worktree_root, &target, &delete_set)?
+                                    {
+                                        bail!(
+                                            "Directory '{}' blocks incoming file '{}'.",
+                                            path,
+                                            path
+                                        );
+                                    }
+                                } else if target.exists() && !local_paths.contains(path) {
                                     bail!(
                                         "Untracked working tree path '{}' would be overwritten by pull. Move/commit it or pass --force.",
                                         path
                                     );
-                                }
-                                if target.is_dir() {
-                                    let has_non_deleted_children = std::fs::read_dir(&target)
-                                        .map(|mut rd| rd.next().is_some())
-                                        .unwrap_or(true);
-                                    if has_non_deleted_children {
-                                        // Check if all children are in to_delete
-                                        let prefix = format!("{}/", path);
-                                        let all_children_deleted = !local_paths.iter().any(|lp| {
-                                            lp.starts_with(&prefix)
-                                                && !delete_set.contains(lp.as_str())
-                                        });
-                                        if !all_children_deleted {
-                                            bail!(
-                                                "Directory '{}' blocks incoming file '{}'.",
-                                                path,
-                                                path
-                                            );
-                                        }
-                                    }
                                 }
                                 // Check ancestor prefixes are not regular files unless scheduled for deletion
                                 let mut anc = PathBuf::new();

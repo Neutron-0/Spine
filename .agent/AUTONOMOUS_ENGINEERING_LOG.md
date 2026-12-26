@@ -242,10 +242,16 @@
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace` (exit 0).
 
 ### Iteration 41 — Code Review Hardening (Iterations 39–40)
-- **Commits:** `Spine` (local commit), `spine-web` (`de933c8`)
+- **Commits:** `Spine` (`59a2b5c`), `spine-web` (`de933c8`)
 - Hardened `cmd_forge_pull` (`apps/spine-cli/src/ops_forge.rs`): rejected `.spine` path-traversal prefixes and unsafe remote paths, added `decode_base64` for `contentBase64` binary responses, treated `store.read_object` misses as cache misses instead of aborting, preflight-checked untracked/dir/file collisions before mutating disk, staged only `remote_files` in `commit_worktree_snapshot` (preserving unrelated untracked files), updated `refs/remotes/<remote>/<branch>` on `"Already up to date."`, enabled delete-only incremental fast-path, and URL-encoded `branch` in `cmd_forge_push`.
 - Closed private-repo `403` vs `404` existence leak in `POST /api/v1/repos/[owner]/[name]/pulls/[id]/merge`, guarded `repo.updatedAt` in `PATCH /api/v1/repos/[owner]/[name]/issues/[id]` with `mutated`, and tightened ID regex validation (`/^[1-9]\d*$/`).
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace` (exit 0), `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 42 — Private-Repo Visibility Hardening & Dir-to-File Pull Preflight
+- **Commits:** `Spine` (local commit), `spine-web` (local commit)
+- Closed private-repo `403` vs `404` existence leaks across `spine-web` write endpoints (`collaborators` `POST`/`DELETE`, `branches` `POST`/`DELETE`, `actions` `POST`, `rollback` `POST`, `files` `PUT`/`DELETE`) by enforcing `canAccessRepo(repo, actor.username)` before `canWriteRepo`/owner checks, and updated `repo.updatedAt` on collaborator changes.
+- Fixed `target.is_dir()` check ordering in `cmd_forge_pull` (`apps/spine-cli/src/ops_forge.rs`) via `dir_has_non_deleted_files` so dir-to-file replacements succeed while untracked files inside directories are still caught before disk mutation, and tightened `decode_base64` padding/truncation checks.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0); `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test --workspace` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
