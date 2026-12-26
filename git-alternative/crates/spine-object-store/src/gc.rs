@@ -35,38 +35,41 @@ pub fn compute_reachable_set(
     }
 
     while let Some(current_id) = queue.pop_front() {
-        if let Ok((obj_type, payload)) = store.read_object(&current_id) {
-            match obj_type {
-                ObjectType::Commit => {
-                    if let Ok(commit) = deserialize_commit(&payload) {
-                        if reachable.insert(commit.root_tree) {
-                            queue.push_back(commit.root_tree);
-                        }
-                        for p in commit.parents {
-                            if reachable.insert(p) {
-                                queue.push_back(p);
-                            }
+        let (obj_type, payload) = match store.read_object(&current_id) {
+            Ok(pair) => pair,
+            Err(ObjectStoreError::NotFound(_)) => continue,
+            Err(e) => return Err(e),
+        };
+        match obj_type {
+            ObjectType::Commit => {
+                if let Ok(commit) = deserialize_commit(&payload) {
+                    if reachable.insert(commit.root_tree) {
+                        queue.push_back(commit.root_tree);
+                    }
+                    for p in commit.parents {
+                        if reachable.insert(p) {
+                            queue.push_back(p);
                         }
                     }
                 }
-                ObjectType::Tree => {
-                    if let Ok(entries) = deserialize_tree(&payload) {
-                        for e in entries {
-                            if reachable.insert(e.object_id) && e.mode == FileMode::Directory {
-                                queue.push_back(e.object_id);
-                            }
-                        }
-                    }
-                }
-                ObjectType::Tag => {
-                    if let Ok(tag) = spine_format::deserialize_annotated_tag(&payload) {
-                        if reachable.insert(tag.target_object) {
-                            queue.push_back(tag.target_object);
-                        }
-                    }
-                }
-                ObjectType::Blob => {}
             }
+            ObjectType::Tree => {
+                if let Ok(entries) = deserialize_tree(&payload) {
+                    for e in entries {
+                        if reachable.insert(e.object_id) && e.mode == FileMode::Directory {
+                            queue.push_back(e.object_id);
+                        }
+                    }
+                }
+            }
+            ObjectType::Tag => {
+                if let Ok(tag) = spine_format::deserialize_annotated_tag(&payload) {
+                    if reachable.insert(tag.target_object) {
+                        queue.push_back(tag.target_object);
+                    }
+                }
+            }
+            ObjectType::Blob => {}
         }
     }
 
@@ -119,10 +122,12 @@ pub fn collect_garbage(
             } else {
                 // Candidate for physical deletion
                 let size = meta.len();
-                summary.pruned_objects += 1;
-                summary.bytes_reclaimed += size;
-
-                if !dry_run && fs::remove_file(&p).is_ok() {
+                if dry_run {
+                    summary.pruned_objects += 1;
+                    summary.bytes_reclaimed += size;
+                } else if fs::remove_file(&p).is_ok() {
+                    summary.pruned_objects += 1;
+                    summary.bytes_reclaimed += size;
                     let rel = format!("{}/{}", &oid.to_hex()[0..2], &oid.to_hex()[2..]);
                     let _ = spine_core::clean_empty_parent_dirs(objects_root, &rel);
                 }
