@@ -56,19 +56,40 @@ impl SpineUrl {
             let end_bracket = host_port
                 .find(']')
                 .ok_or_else(|| UrlError::MissingHost(url_str.to_string()))?;
-            let h = &host_port[1..end_bracket];
+            let raw_h = &host_port[1..end_bracket];
+            if raw_h.is_empty() {
+                return Err(UrlError::MissingHost(url_str.to_string()));
+            }
+            let normalized_h = if let Some((addr_part, zone_part)) = raw_h.split_once('%') {
+                let decoded_zone = zone_part.strip_prefix("25").unwrap_or(zone_part);
+                if decoded_zone.is_empty() || addr_part.parse::<std::net::Ipv6Addr>().is_err() {
+                    return Err(UrlError::MissingHost(url_str.to_string()));
+                }
+                format!("{}%{}", addr_part, decoded_zone)
+            } else {
+                if raw_h.parse::<std::net::Ipv6Addr>().is_err() {
+                    return Err(UrlError::MissingHost(url_str.to_string()));
+                }
+                raw_h.to_string()
+            };
             let tail = &host_port[end_bracket + 1..];
             if tail.is_empty() {
-                (h.to_string(), DEFAULT_SPINE_PORT)
+                (normalized_h, DEFAULT_SPINE_PORT)
             } else if let Some(p_str) = tail.strip_prefix(':') {
                 let p = p_str
                     .parse::<u16>()
                     .map_err(|_| UrlError::InvalidPort(p_str.to_string()))?;
-                (h.to_string(), p)
+                if p == 0 {
+                    return Err(UrlError::InvalidPort(p_str.to_string()));
+                }
+                (normalized_h, p)
             } else {
                 return Err(UrlError::InvalidPort(tail.to_string()));
             }
         } else {
+            if host_port.matches(':').count() > 1 {
+                return Err(UrlError::MissingHost(url_str.to_string()));
+            }
             match host_port.rfind(':') {
                 Some(idx) => {
                     let h = &host_port[..idx];
@@ -76,6 +97,9 @@ impl SpineUrl {
                     let p = p_str
                         .parse::<u16>()
                         .map_err(|_| UrlError::InvalidPort(p_str.to_string()))?;
+                    if p == 0 {
+                        return Err(UrlError::InvalidPort(p_str.to_string()));
+                    }
                     (h.to_string(), p)
                 }
                 None => (host_port.to_string(), DEFAULT_SPINE_PORT),
@@ -165,5 +189,23 @@ mod tests {
             SpineUrl::parse("spine://127.0.0.1///"),
             Err(UrlError::MissingPath(_))
         ));
+        assert!(matches!(
+            SpineUrl::parse("spine://::1/repos/app"),
+            Err(UrlError::MissingHost(_))
+        ));
+        assert!(matches!(
+            SpineUrl::parse("spine://127.0.0.1:0/repos/app"),
+            Err(UrlError::InvalidPort(_))
+        ));
+        assert!(matches!(
+            SpineUrl::parse("spine://[::1]:0/repos/app"),
+            Err(UrlError::InvalidPort(_))
+        ));
+        assert!(matches!(
+            SpineUrl::parse("spine://[not-an-ip]/repos/app"),
+            Err(UrlError::MissingHost(_))
+        ));
+        let zoned = SpineUrl::parse("spine://[fe80::1%25eth0]:4434/repos/app").unwrap();
+        assert_eq!(zoned.host, "fe80::1%eth0");
     }
 }

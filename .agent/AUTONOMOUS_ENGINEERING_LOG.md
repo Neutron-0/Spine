@@ -286,6 +286,12 @@
 - Narrowed `gather_reachable_tree_objects` in `compute_missing_objects` (`crates/spine-net/src/negotiation.rs`) from all `have_ancestors` to `have` tips + `boundary_commits`, avoiding full historical tree re-traversal on deep histories.
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-net` (13 passed, 0 failed).
 
+### Iteration 49 — `SpineUrl` IPv6 Validation, Zone IDs, & Port `0` Rejection
+- **Commit:** `Spine` (local commit)
+- Hardened `SpineUrl::parse` (`crates/spine-net/src/url.rs`): rejected unbracketed IPv6 hosts (`spine://::1/...`), validated bracketed hosts as `Ipv6Addr` with optional `%zone`/`%25zone` normalization, and rejected port `0` (`UrlError::InvalidPort`).
+- Added regression unit tests in `url::tests`.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` + `cargo test -p spine-net` (13 passed, 0 failed).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
 - **P1:** `spine-web` transactional DB (`better-sqlite3`/Postgres) & content-addressed blob deduplication.
