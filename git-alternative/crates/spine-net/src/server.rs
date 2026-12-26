@@ -73,35 +73,45 @@ impl Default for ServerSessionConfig {
     }
 }
 
-/// Discovers all local branches and tags in a `.spine` repository.
-pub fn scan_repository_refs(spine_dir: &Path) -> BTreeMap<String, ObjectId> {
-    let mut refs = BTreeMap::new();
-    let heads_dir = spine_dir.join("refs").join("heads");
-    if heads_dir.exists() {
-        if let Ok(entries) = fs::read_dir(heads_dir) {
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().to_string();
-                if let Ok(content) = fs::read_to_string(entry.path()) {
-                    if let Ok(oid) = ObjectId::from_hex(content.trim()) {
-                        refs.insert(format!("refs/heads/{}", name), oid);
+fn collect_refs_recursive(
+    base_dir: &Path,
+    dir: &Path,
+    prefix: &str,
+    refs: &mut BTreeMap<String, ObjectId>,
+) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_refs_recursive(base_dir, &path, prefix, refs);
+        } else if path.is_file() {
+            if let Ok(rel) = path.strip_prefix(base_dir) {
+                let rel_str = rel.to_string_lossy().replace('\\', "/");
+                if !rel_str.is_empty() {
+                    if let Ok(content) = fs::read_to_string(&path) {
+                        if let Ok(oid) = ObjectId::from_hex(content.trim()) {
+                            refs.insert(format!("{}/{}", prefix, rel_str), oid);
+                        }
                     }
                 }
             }
         }
     }
+}
+
+/// Discovers all local branches and tags in a `.spine` repository.
+pub fn scan_repository_refs(spine_dir: &Path) -> BTreeMap<String, ObjectId> {
+    let mut refs = BTreeMap::new();
+    let heads_dir = spine_dir.join("refs").join("heads");
+    if heads_dir.is_dir() {
+        collect_refs_recursive(&heads_dir, &heads_dir, "refs/heads", &mut refs);
+    }
 
     let tags_dir = spine_dir.join("refs").join("tags");
-    if tags_dir.exists() {
-        if let Ok(entries) = fs::read_dir(tags_dir) {
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().to_string();
-                if let Ok(content) = fs::read_to_string(entry.path()) {
-                    if let Ok(oid) = ObjectId::from_hex(content.trim()) {
-                        refs.insert(format!("refs/tags/{}", name), oid);
-                    }
-                }
-            }
-        }
+    if tags_dir.is_dir() {
+        collect_refs_recursive(&tags_dir, &tags_dir, "refs/tags", &mut refs);
     }
 
     refs
@@ -628,4 +638,38 @@ pub async fn handle_server_session_stream<S: AsyncRead + AsyncWrite + Unpin + Se
 
     let _ = session_state;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_scan_repository_refs_includes_nested_branches_and_tags() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let spine_dir = dir.path().join(".spine");
+        let oid1 = ObjectId::from_bytes([1u8; 32]);
+        let oid2 = ObjectId::from_bytes([2u8; 32]);
+        let oid3 = ObjectId::from_bytes([3u8; 32]);
+
+        fs::create_dir_all(spine_dir.join("refs/heads/feature")).expect("mkdir heads");
+        fs::create_dir_all(spine_dir.join("refs/tags/v1.0")).expect("mkdir tags");
+        fs::write(spine_dir.join("refs/heads/main"), format!("{}\n", oid1.to_hex()))
+            .expect("write main");
+        fs::write(
+            spine_dir.join("refs/heads/feature/login"),
+            format!("{}\n", oid2.to_hex()),
+        )
+        .expect("write feature/login");
+        fs::write(
+            spine_dir.join("refs/tags/v1.0/rc1"),
+            format!("{}\n", oid3.to_hex()),
+        )
+        .expect("write tag");
+
+        let refs = scan_repository_refs(&spine_dir);
+        assert_eq!(refs.get("refs/heads/main"), Some(&oid1));
+        assert_eq!(refs.get("refs/heads/feature/login"), Some(&oid2));
+        assert_eq!(refs.get("refs/tags/v1.0/rc1"), Some(&oid3));
+    }
 }

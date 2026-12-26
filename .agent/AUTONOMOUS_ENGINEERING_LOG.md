@@ -489,6 +489,12 @@
 - Added `cancelled` cleanup to the `inviteRequired` fetch and cleared redirect/reload timers on unmount/close.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
+### Iteration 88 — Recursive Ref Discovery in `spine-net` `scan_repository_refs`
+- **Files:** `git-alternative/crates/spine-net/src/server.rs`
+- Replaced shallow `fs::read_dir` in `scan_repository_refs` with recursive `collect_refs_recursive` so nested branch/tag refs (e.g. `refs/heads/feature/login`, `refs/tags/v1.0/rc1`) are advertised by `spine-daemon`.
+- Added `test_scan_repository_refs_includes_nested_branches_and_tags`.
+- **Verified:** `cargo clippy -p spine-net --all-targets -- -D warnings` + `cargo test -p spine-net` (14 passed, 0 failed).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
 - **P1:** `spine-web` transactional DB (`better-sqlite3`/Postgres) & content-addressed blob deduplication.
