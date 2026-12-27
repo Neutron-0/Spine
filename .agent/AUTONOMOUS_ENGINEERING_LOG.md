@@ -1228,6 +1228,13 @@
 - Added regression tests for executable mode checkout/clean status, staged mode changes, Unix unstaged executable-bit changes, symlink roundtrip staging/checkout, and no write-through on symlink replacement.
 - **Verified:** `cargo clippy -p spine-worktree --all-targets -- -D warnings` + `cargo test -p spine-worktree` (14 passed, 0 failed) + `cargo test --workspace` (78 suites, 0 failed).
 
+### Iteration 206 - Reject Trailing Bytes & Malformed Tree Entries on Decode (`spine-format`)
+- **Commit:** `Spine` (`1ff06b0`)
+- **Files:** `git-alternative/crates/spine-format/src/lib.rs`, `git-alternative/crates/spine-worktree/src/lib.rs`
+- Hardened `deserialize_tree` to reject trailing payload bytes, duplicate or unsorted entry names, and invalid names (empty, `.`, `..`, or containing `/`, `\`, or NUL); `deserialize_commit` (v1/v2) and `deserialize_annotated_tag` now reject trailing bytes instead of silently ignoring them, and magic-prefixed short commit payloads are routed to the v2 parser.
+- Added regression tests for all malformed decode cases; updated the worktree traversal test to expect the earlier format rejection while confirming no entries leak into the flattened map.
+- **Verified:** `cargo clippy -p spine-format -p spine-worktree --all-targets -- -D warnings` + `cargo test -p spine-format -p spine-worktree` (12 + 14 passed, 0 failed) + `cargo test --workspace` (78 suites, 0 failed).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
 - **P1:** `spine-web` transactional DB (`better-sqlite3`/Postgres) & content-addressed blob deduplication.
