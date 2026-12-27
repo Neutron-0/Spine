@@ -1165,6 +1165,12 @@
 - Replaced unchecked `chunks.len() as u32` and `i as u32` casts with `u32::try_from` and used `checked_add` for `expected_offset` accumulation in `ArtifactManifest::validate`.
 - **Verified:** `cargo clippy -p spine-artifact --all-targets -- -D warnings` + `cargo test -p spine-artifact` (14 passed, 0 failed).
 
+### Iteration 197 — Artifact ID Path-Traversal & UTF-8 Safety (`spine-artifact/src/store.rs`)
+- **Commit:** `Spine` (committed)
+- **Files:** `git-alternative/crates/spine-artifact/src/store.rs`
+- Added `LocalArtifactStore::is_safe_artifact_id` (`len >= 2`, ASCII alphanumeric/`-`/`_`) and changed `chunk_path` / `manifest_path` to return `Option<PathBuf>`, blocking path traversal and non-ASCII `[0..2]` slice panics across `store_chunk`, `get_chunk`, `has_chunk`, `store_manifest`, `get_manifest`, `has_manifest`, and `get_chunk_mtime_secs`.
+- **Verified:** `cargo clippy -p spine-artifact --all-targets -- -D warnings` + `cargo test -p spine-artifact` (14 passed, 0 failed).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
 - **P1:** `spine-web` transactional DB (`better-sqlite3`/Postgres) & content-addressed blob deduplication.

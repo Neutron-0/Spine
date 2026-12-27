@@ -100,25 +100,32 @@ impl LocalArtifactStore {
         self.root_dir.join("in_flight_leases")
     }
 
-    fn chunk_path(&self, chunk_hash: &str) -> PathBuf {
-        let prefix = if chunk_hash.len() >= 2 {
-            &chunk_hash[0..2]
-        } else {
-            "xx"
-        };
-        self.root_dir.join("chunks").join(prefix).join(chunk_hash)
+    fn is_safe_artifact_id(id: &str) -> bool {
+        id.len() >= 2
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
     }
 
-    fn manifest_path(&self, manifest_id: &str) -> PathBuf {
-        let prefix = if manifest_id.len() >= 2 {
-            &manifest_id[0..2]
-        } else {
-            "xx"
-        };
-        self.root_dir
-            .join("manifests")
-            .join(prefix)
-            .join(format!("{}.json", manifest_id))
+    fn chunk_path(&self, chunk_hash: &str) -> Option<PathBuf> {
+        if !Self::is_safe_artifact_id(chunk_hash) {
+            return None;
+        }
+        let prefix = &chunk_hash[0..2];
+        Some(self.root_dir.join("chunks").join(prefix).join(chunk_hash))
+    }
+
+    fn manifest_path(&self, manifest_id: &str) -> Option<PathBuf> {
+        if !Self::is_safe_artifact_id(manifest_id) {
+            return None;
+        }
+        let prefix = &manifest_id[0..2];
+        Some(
+            self.root_dir
+                .join("manifests")
+                .join(prefix)
+                .join(format!("{}.json", manifest_id)),
+        )
     }
 }
 
@@ -132,7 +139,9 @@ impl ArtifactStore for LocalArtifactStore {
             });
         }
 
-        let p = self.chunk_path(chunk_hash);
+        let p = self.chunk_path(chunk_hash).ok_or_else(|| {
+            StoreError::Other(format!("Invalid chunk hash identifier: {}", chunk_hash))
+        })?;
         if let Some(parent) = p.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -145,7 +154,9 @@ impl ArtifactStore for LocalArtifactStore {
     }
 
     fn get_chunk(&self, chunk_hash: &str) -> Result<Option<Vec<u8>>, StoreError> {
-        let p = self.chunk_path(chunk_hash);
+        let Some(p) = self.chunk_path(chunk_hash) else {
+            return Ok(None);
+        };
         if !p.exists() {
             return Ok(None);
         }
@@ -161,12 +172,14 @@ impl ArtifactStore for LocalArtifactStore {
     }
 
     fn has_chunk(&self, chunk_hash: &str) -> bool {
-        self.chunk_path(chunk_hash).is_file()
+        self.chunk_path(chunk_hash).is_some_and(|p| p.is_file())
     }
 
     fn store_manifest(&self, manifest: &ArtifactManifest) -> Result<String, StoreError> {
         let id = manifest.manifest_id();
-        let p = self.manifest_path(&id);
+        let p = self.manifest_path(&id).ok_or_else(|| {
+            StoreError::Other(format!("Invalid manifest identifier: {}", id))
+        })?;
         if let Some(parent) = p.parent() {
             fs::create_dir_all(parent)?;
         }
@@ -180,7 +193,9 @@ impl ArtifactStore for LocalArtifactStore {
     }
 
     fn get_manifest(&self, manifest_id: &str) -> Result<Option<ArtifactManifest>, StoreError> {
-        let p = self.manifest_path(manifest_id);
+        let Some(p) = self.manifest_path(manifest_id) else {
+            return Ok(None);
+        };
         if !p.exists() {
             return Ok(None);
         }
@@ -190,7 +205,7 @@ impl ArtifactStore for LocalArtifactStore {
     }
 
     fn has_manifest(&self, manifest_id: &str) -> bool {
-        self.manifest_path(manifest_id).is_file()
+        self.manifest_path(manifest_id).is_some_and(|p| p.is_file())
     }
 
     fn verify_artifact_durability(
@@ -222,7 +237,9 @@ impl ArtifactStore for LocalArtifactStore {
     }
 
     fn get_chunk_mtime_secs(&self, chunk_hash: &str) -> Result<Option<i64>, StoreError> {
-        let p = self.chunk_path(chunk_hash);
+        let Some(p) = self.chunk_path(chunk_hash) else {
+            return Ok(None);
+        };
         if !p.exists() {
             return Ok(None);
         }
