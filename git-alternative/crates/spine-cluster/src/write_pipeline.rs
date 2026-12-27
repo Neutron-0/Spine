@@ -358,6 +358,23 @@ impl LocalBackendStorageDispatcher {
     }
 }
 
+fn validate_local_storage_segment(label: &str, value: &str) -> Result<(), WritePipelineError> {
+    if value.is_empty()
+        || value == "."
+        || value == ".."
+        || value.contains('/')
+        || value.contains('\\')
+        || value.contains('\0')
+        || value.contains("..")
+    {
+        return Err(WritePipelineError::StorageNodeError(format!(
+            "Invalid {} '{}'",
+            label, value
+        )));
+    }
+    Ok(())
+}
+
 impl StorageDispatcher for LocalBackendStorageDispatcher {
     fn prepare_push<'a>(
         &'a self,
@@ -372,6 +389,10 @@ impl StorageDispatcher for LocalBackendStorageDispatcher {
         index_bytes: Vec<u8>,
     ) -> Pin<Box<dyn Future<Output = Result<bool, WritePipelineError>> + Send + 'a>> {
         Box::pin(async move {
+            validate_local_storage_segment("tx_id", tx_id)?;
+            validate_local_storage_segment("repo_id", repo_id)?;
+            validate_local_storage_segment("pack_id", pack_id)?;
+
             let root = {
                 let map = self.node_roots.read().unwrap();
                 map.get(node_id).cloned().ok_or_else(|| {
@@ -423,6 +444,9 @@ impl StorageDispatcher for LocalBackendStorageDispatcher {
         _ref_updates: Vec<(String, String)>,
     ) -> Pin<Box<dyn Future<Output = Result<(), WritePipelineError>> + Send + 'a>> {
         Box::pin(async move {
+            validate_local_storage_segment("tx_id", tx_id)?;
+            validate_local_storage_segment("repo_id", repo_id)?;
+
             let root = {
                 let map = self.node_roots.read().unwrap();
                 map.get(node_id).cloned().ok_or_else(|| {
@@ -442,16 +466,7 @@ impl StorageDispatcher for LocalBackendStorageDispatcher {
                 .unwrap_or_default()
                 .trim()
                 .to_string();
-            if pack_id.is_empty()
-                || pack_id.contains('/')
-                || pack_id.contains('\\')
-                || pack_id.contains("..")
-            {
-                return Err(WritePipelineError::StorageNodeError(format!(
-                    "Invalid staged pack_id '{}'",
-                    pack_id
-                )));
-            }
+            validate_local_storage_segment("pack_id", &pack_id)?;
 
             let spine_dir = root.join("repos").join(repo_id).join(".spine");
             let pack_dir = spine_dir.join("pack");
@@ -464,15 +479,11 @@ impl StorageDispatcher for LocalBackendStorageDispatcher {
             let dst_spidx = pack_dir.join(format!("{}.spidx", pack_id));
 
             if src_spk.exists() {
-                let bytes = std::fs::read(&src_spk)
-                    .map_err(|e| WritePipelineError::StorageNodeError(e.to_string()))?;
-                spine_core::atomic_write_file(&dst_spk, &bytes)
+                spine_core::atomic_replace_file(&src_spk, &dst_spk)
                     .map_err(|e| WritePipelineError::StorageNodeError(e.to_string()))?;
             }
             if src_spidx.exists() {
-                let bytes = std::fs::read(&src_spidx)
-                    .map_err(|e| WritePipelineError::StorageNodeError(e.to_string()))?;
-                spine_core::atomic_write_file(&dst_spidx, &bytes)
+                spine_core::atomic_replace_file(&src_spidx, &dst_spidx)
                     .map_err(|e| WritePipelineError::StorageNodeError(e.to_string()))?;
             }
 
@@ -496,6 +507,7 @@ impl StorageDispatcher for LocalBackendStorageDispatcher {
         _reason: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<(), WritePipelineError>> + Send + 'a>> {
         Box::pin(async move {
+            validate_local_storage_segment("tx_id", tx_id)?;
             let root = {
                 let map = self.node_roots.read().unwrap();
                 map.get(node_id).cloned()

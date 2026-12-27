@@ -348,8 +348,12 @@ impl PackReader {
 
         let uncompressed = match compression_mode {
             0 => stored_payload,
-            1 => crate::zstd_decompress(&stored_payload, Some(orig_len as usize))
-                .map_err(PackError::Decompression)?,
+            1 => {
+                let orig_len_usize =
+                    usize::try_from(orig_len).map_err(|_| PackError::ObjectTooLarge(orig_len))?;
+                crate::zstd_decompress(&stored_payload, Some(orig_len_usize))
+                    .map_err(PackError::Decompression)?
+            }
             other => {
                 return Err(PackError::Decompression(format!(
                     "Unknown compression mode: {}",
