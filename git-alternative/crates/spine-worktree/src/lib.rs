@@ -287,7 +287,7 @@ fn scan_dir_recursive_meta(
 
 /// Reads the blob payload for a working tree path. For symlinks the blob content
 /// is the link target path itself, matching Git/Spine object semantics.
-fn read_worktree_blob(path: &Path, meta: &Metadata) -> io::Result<Vec<u8>> {
+pub(crate) fn read_worktree_blob(path: &Path, meta: &Metadata) -> io::Result<Vec<u8>> {
     if meta.file_type().is_symlink() {
         let target = fs::read_link(path)?;
         #[cfg(unix)]
@@ -304,7 +304,7 @@ fn read_worktree_blob(path: &Path, meta: &Metadata) -> io::Result<Vec<u8>> {
     }
 }
 
-fn disk_mode_matches(expected: FileMode, disk: FileMode) -> bool {
+pub(crate) fn disk_mode_matches(expected: FileMode, disk: FileMode) -> bool {
     if expected == disk {
         return true;
     }
@@ -329,7 +329,7 @@ fn disk_mode_matches(expected: FileMode, disk: FileMode) -> bool {
 /// Computes the mode to record when staging a disk file. On filesystems that
 /// cannot represent executable bits or symlinks as such, preserve the tracked
 /// mode so merely re-staging a checked-out file does not drop its mode.
-fn effective_stage_mode(existing: Option<FileMode>, disk: FileMode) -> FileMode {
+pub(crate) fn effective_stage_mode(existing: Option<FileMode>, disk: FileMode) -> FileMode {
     #[cfg(not(unix))]
     {
         if disk == FileMode::Regular {
@@ -891,7 +891,7 @@ pub fn execute_switch<P: AsRef<Path>, S: ObjectStore>(
     Ok(())
 }
 
-fn remove_worktree_entry(path: &Path) -> io::Result<()> {
+pub(crate) fn remove_worktree_entry(path: &Path) -> io::Result<()> {
     if let Ok(meta) = fs::symlink_metadata(path) {
         if meta.file_type().is_symlink() {
             return match fs::remove_file(path) {
@@ -907,7 +907,11 @@ fn remove_worktree_entry(path: &Path) -> io::Result<()> {
 /// executable bits on Unix and symlinks whose content is the link target on Unix.
 /// On platforms that cannot represent symlinks/exec bits the content is written
 /// as a regular file while the index retains the committed tree mode.
-fn write_checked_out_file(path: &Path, mode: FileMode, content: &[u8]) -> io::Result<()> {
+pub(crate) fn write_checked_out_file(
+    path: &Path,
+    mode: FileMode,
+    content: &[u8],
+) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -1831,5 +1835,110 @@ mod tests {
         assert!(!meta.file_type().is_symlink());
         assert_eq!(fs::read_to_string(root.join("link")).unwrap(), "replacement");
         assert_eq!(index.get("link").unwrap().mode, FileMode::Regular);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_stash_roundtrip_preserves_symlink_and_executable_modes() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        let tmp = tempdir().unwrap();
+        let root = tmp.path().join("repo");
+        let spine_dir = root.join(".spine");
+        fs::create_dir_all(&spine_dir).unwrap();
+        let store = MemoryObjectStore::new(HashAlgorithm::Blake3);
+        let ignore = IgnoreRules::default();
+
+        let b_a = store.write_object(ObjectType::Blob, b"base-a").unwrap();
+        let b_tool = store.write_object(ObjectType::Blob, b"v1").unwrap();
+        let b_link = store.write_object(ObjectType::Blob, b"a.txt").unwrap();
+        let tree = store
+            .write_object(
+                ObjectType::Tree,
+                &spine_format::serialize_tree(&[
+                    TreeEntry {
+                        mode: FileMode::Regular,
+                        name: "a.txt".into(),
+                        object_id: b_a,
+                    },
+                    TreeEntry {
+                        mode: FileMode::Symlink,
+                        name: "link".into(),
+                        object_id: b_link,
+                    },
+                    TreeEntry {
+                        mode: FileMode::Regular,
+                        name: "tool.sh".into(),
+                        object_id: b_tool,
+                    },
+                ]),
+            )
+            .unwrap();
+        let commit = Commit::new_simple(
+            tree,
+            vec![],
+            "Author".into(),
+            "a@b.com".into(),
+            100,
+            "base".into(),
+        );
+        let commit_id = store
+            .write_object(ObjectType::Commit, &serialize_commit(&commit))
+            .unwrap();
+
+        let mut index = Index::new();
+        execute_switch(&root, &mut index, &store, None, &tree).unwrap();
+
+        // Dirty the worktree: executable content change and retargeted symlink.
+        fs::write(root.join("tool.sh"), b"v2").unwrap();
+        fs::set_permissions(root.join("tool.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::remove_file(root.join("link")).unwrap();
+        symlink("b-target.txt", root.join("link")).unwrap();
+        fs::write(root.join("b-target.txt"), b"untracked").unwrap();
+
+        let stashed = stash_push(
+            &root,
+            &spine_dir,
+            &mut index,
+            &store,
+            Some(&commit_id),
+            "main",
+            None,
+            false,
+            &ignore,
+        )
+        .unwrap();
+        assert!(stashed.is_some());
+
+        // Worktree reset to base commit state (except untracked file).
+        assert_eq!(fs::read_to_string(root.join("tool.sh")).unwrap(), "v1");
+        assert_eq!(
+            fs::read_link(root.join("link")).unwrap(),
+            PathBuf::from("a.txt")
+        );
+        let base_perms = fs::metadata(root.join("tool.sh"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(base_perms & 0o111, 0);
+        assert_eq!(fs::read_to_string(root.join("b-target.txt")).unwrap(), "untracked");
+
+        stash_pop(&root, &spine_dir, &mut index, &store, 0, false).unwrap();
+
+        assert_eq!(fs::read_to_string(root.join("tool.sh")).unwrap(), "v2");
+        let perms = fs::metadata(root.join("tool.sh"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_ne!(perms & 0o111, 0);
+        let link_meta = fs::symlink_metadata(root.join("link")).unwrap();
+        assert!(link_meta.file_type().is_symlink());
+        assert_eq!(
+            fs::read_link(root.join("link")).unwrap(),
+            PathBuf::from("b-target.txt")
+        );
+        assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "base-a");
+        assert_eq!(index.get("tool.sh").unwrap().mode, FileMode::Executable);
+        assert_eq!(index.get("link").unwrap().mode, FileMode::Symlink);
     }
 }

@@ -121,12 +121,13 @@ pub fn stash_push<P: AsRef<Path>, Q: AsRef<Path>, S: ObjectStore>(
     let mut dirty_index = index.clone();
     let disk_files = scan_worktree(root_path, ignore)?;
     for (rel_path, abs_path) in &disk_files {
-        if dirty_index.get(rel_path).is_some() {
+        if let Some(existing) = dirty_index.get(rel_path).cloned() {
             // Update blob in dirty_index with current disk content
-            let content = fs::read(abs_path)?;
+            let meta = fs::symlink_metadata(abs_path)?;
+            let content = crate::read_worktree_blob(abs_path, &meta)?;
             let blob_id = store.write_object(ObjectType::Blob, &content)?;
-            let meta = fs::metadata(abs_path)?;
-            let (mode, size, mtime_secs, mtime_nanos) = crate::metadata_to_stat(&meta);
+            let (disk_mode, size, mtime_secs, mtime_nanos) = crate::metadata_to_stat(&meta);
+            let mode = crate::effective_stage_mode(Some(existing.mode), disk_mode);
             dirty_index.add_or_update(IndexEntry {
                 path: rel_path.clone(),
                 mode,
@@ -150,9 +151,9 @@ pub fn stash_push<P: AsRef<Path>, Q: AsRef<Path>, S: ObjectStore>(
         let mut untracked_index = Index::new();
         for rel_untracked in &status.untracked {
             if let Some(abs_path) = disk_files.get(rel_untracked) {
-                let content = fs::read(abs_path)?;
+                let meta = fs::symlink_metadata(abs_path)?;
+                let content = crate::read_worktree_blob(abs_path, &meta)?;
                 let blob_id = store.write_object(ObjectType::Blob, &content)?;
-                let meta = fs::metadata(abs_path)?;
                 let (mode, size, mtime_secs, mtime_nanos) = crate::metadata_to_stat(&meta);
                 untracked_index.add_or_update(IndexEntry {
                     path: rel_untracked.clone(),
@@ -226,8 +227,8 @@ pub fn stash_push<P: AsRef<Path>, Q: AsRef<Path>, S: ObjectStore>(
         // Clean all files if no HEAD commit
         for entry in index.iter() {
             let p = root_path.join(&entry.path);
-            if p.exists() {
-                let _ = fs::remove_file(p);
+            if fs::symlink_metadata(&p).is_ok() {
+                let _ = crate::remove_worktree_entry(&p);
             }
         }
         index.clear();
@@ -237,8 +238,8 @@ pub fn stash_push<P: AsRef<Path>, Q: AsRef<Path>, S: ObjectStore>(
     if has_untracked {
         for untracked in &status.untracked {
             let p = root_path.join(untracked);
-            if p.exists() {
-                let _ = fs::remove_file(&p);
+            if fs::symlink_metadata(&p).is_ok() {
+                let _ = crate::remove_worktree_entry(&p);
                 let _ = crate::remove_empty_parent_dirs(root_path, untracked);
             }
         }
@@ -334,20 +335,24 @@ pub fn stash_apply<P: AsRef<Path>, Q: AsRef<Path>, S: ObjectStore>(
         let abs_path = root_path.join(rel_path);
         let base_entry = base_files.get(rel_path).copied();
         let base_oid = base_entry.map(|(_, oid)| oid);
-        if abs_path.exists() {
+        if fs::symlink_metadata(&abs_path).is_ok() {
             if let Some(idx_entry) = index.get(rel_path) {
-                if let Ok(meta) = fs::metadata(&abs_path) {
-                    let (_, size, mtime_secs, mtime_nanos) = crate::metadata_to_stat(&meta);
+                if let Ok(meta) = fs::symlink_metadata(&abs_path) {
+                    let (disk_mode, size, mtime_secs, mtime_nanos) =
+                        crate::metadata_to_stat(&meta);
                     if size != idx_entry.file_size
                         || mtime_secs != idx_entry.mtime_secs
                         || mtime_nanos != idx_entry.mtime_nanos
+                        || !crate::disk_mode_matches(idx_entry.mode, disk_mode)
                     {
                         return Err(WorktreeError::LocalChangesWouldBeOverwritten(
                             rel_path.clone(),
                         ));
                     }
                 }
-                if base_oid != Some(idx_entry.object_id) {
+                let base_mode_changed =
+                    base_entry.is_some_and(|(base_mode, _)| base_mode != idx_entry.mode);
+                if base_oid != Some(idx_entry.object_id) || base_mode_changed {
                     // Attempt clean 3-way text merge for regular files with matching mode and non-binary UTF-8 content
                     if let (Some((b_mode, b_oid)), Some((t_mode, t_oid))) =
                         (base_entry, to_write.get(rel_path))
@@ -401,7 +406,7 @@ pub fn stash_apply<P: AsRef<Path>, Q: AsRef<Path>, S: ObjectStore>(
         flatten_tree(store, &utree_id, "", &mut untracked_files)?;
         for rel_path in untracked_files.keys() {
             let abs_path = root_path.join(rel_path);
-            if abs_path.exists() {
+            if fs::symlink_metadata(&abs_path).is_ok() {
                 return Err(WorktreeError::UntrackedWouldBeOverwritten(
                     rel_path.clone(),
                 ));
@@ -413,9 +418,6 @@ pub fn stash_apply<P: AsRef<Path>, Q: AsRef<Path>, S: ObjectStore>(
 
     for (rel_path, (mode, oid)) in to_write {
         let abs_path = root_path.join(&rel_path);
-        if let Some(parent) = abs_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
         let (final_oid, content) = if let Some((_m, m_bytes)) = merged_contents.remove(&rel_path) {
             let m_oid = store.write_object(ObjectType::Blob, &m_bytes)?;
             merged_entries.insert(rel_path.clone(), (mode, m_oid));
@@ -424,9 +426,9 @@ pub fn stash_apply<P: AsRef<Path>, Q: AsRef<Path>, S: ObjectStore>(
             let (_, bytes) = store.read_object(&oid)?;
             (oid, bytes)
         };
-        fs::write(&abs_path, &content)?;
+        crate::write_checked_out_file(&abs_path, mode, &content)?;
 
-        let meta = fs::metadata(&abs_path)?;
+        let meta = fs::symlink_metadata(&abs_path)?;
         let (_, size, mtime_secs, mtime_nanos) = crate::metadata_to_stat(&meta);
 
         index.add_or_update(IndexEntry {
@@ -443,21 +445,18 @@ pub fn stash_apply<P: AsRef<Path>, Q: AsRef<Path>, S: ObjectStore>(
 
     for rel_path in to_delete {
         let abs_path = root_path.join(&rel_path);
-        if abs_path.exists() {
-            fs::remove_file(&abs_path)?;
-            let _ = spine_core::clean_empty_parent_dirs(root_path, &rel_path);
+        if fs::symlink_metadata(&abs_path).is_ok() {
+            crate::remove_worktree_entry(&abs_path)?;
+            let _ = crate::remove_empty_parent_dirs(root_path, &rel_path);
         }
         index.remove(&rel_path);
     }
 
     // Restore untracked files if present
-    for (rel_path, (_, oid)) in untracked_files {
+    for (rel_path, (mode, oid)) in untracked_files {
         let abs_path = root_path.join(&rel_path);
-        if let Some(parent) = abs_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
         let (_, content) = store.read_object(&oid)?;
-        fs::write(&abs_path, &content)?;
+        crate::write_checked_out_file(&abs_path, mode, &content)?;
     }
 
     // If reinstate_index: restore staging index to match entry.index_tree
@@ -468,7 +467,7 @@ pub fn stash_apply<P: AsRef<Path>, Q: AsRef<Path>, S: ObjectStore>(
         for (rel_path, (mode, oid)) in index_files {
             if let Some((merged_mode, merged_oid)) = merged_entries.get(&rel_path) {
                 let abs_path = root_path.join(&rel_path);
-                if let Ok(meta) = fs::metadata(&abs_path) {
+                if let Ok(meta) = fs::symlink_metadata(&abs_path) {
                     let (_, size, mtime_secs, mtime_nanos) = crate::metadata_to_stat(&meta);
                     index.add_or_update(IndexEntry {
                         path: rel_path,
@@ -484,7 +483,7 @@ pub fn stash_apply<P: AsRef<Path>, Q: AsRef<Path>, S: ObjectStore>(
                 continue;
             }
             let abs_path = root_path.join(&rel_path);
-            if let Ok(meta) = fs::metadata(&abs_path) {
+            if let Ok(meta) = fs::symlink_metadata(&abs_path) {
                 let (_, size, mtime_secs, mtime_nanos) = crate::metadata_to_stat(&meta);
                 index.add_or_update(IndexEntry {
                     path: rel_path,
