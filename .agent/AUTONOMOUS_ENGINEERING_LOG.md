@@ -1030,10 +1030,16 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 175 — Bounded Pack Record Allocation (`pack.rs`)
-- **Commit:** `Spine` (committed)
+- **Commit:** `Spine` (`2a7548a`)
 - **Files:** `git-alternative/crates/spine-object-store/src/pack.rs`
 - Checked `offset + RECORD_HEADER_SIZE + stored_len <= file_len - PACK_TRAILER_SIZE` via `checked_add` in `PackReader::read_object_at` before allocating `stored_payload`, preventing multi-GB OOM allocations from corrupt `.spk` record headers.
 - **Verified:** `cargo clippy -p spine-object-store --all-targets -- -D warnings` + `cargo test -p spine-object-store` (7 passed, 0 failed).
+
+### Iteration 176 — Archive Filename/Path Sanitization & ZIP32 Bounds (`archive/route.ts`)
+- **Commit:** `spine-web` (`3119813`)
+- **Files:** `spine-web/src/app/api/v1/repos/[owner]/[name]/archive/route.ts`
+- Sanitized `repo.name` alongside `branch.name` in archive root directory and `Content-Disposition` filename, filtered out entries with backslashes/null bytes/`.`/`..` traversal segments, and guarded ZIP32 entry count (`<= 65535`) and offset/central-directory (`<= 4 GiB`) limits with HTTP 413 instead of throwing `RangeError`.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0) + full `Spine` workspace `cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
