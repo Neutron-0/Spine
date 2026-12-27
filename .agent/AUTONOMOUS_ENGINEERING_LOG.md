@@ -1048,12 +1048,24 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 178 — Independent Review Fixes: Early Segment Validation & Zero-Copy Atomic Pack Move (`spine-cluster`, `spine-object-store`)
-- **Commit:** `Spine` (committed)
+- **Commit:** `Spine` (`43d32d2`)
 - **Files:** `git-alternative/crates/spine-cluster/src/write_pipeline.rs`, `git-alternative/crates/spine-object-store/src/pack.rs`
 - Extracted `validate_local_storage_segment` in `write_pipeline.rs` and enforced it on `tx_id`, `repo_id`, and `pack_id` in `prepare_push`, `commit_push`, and `abort_push`.
 - Replaced full-pack `fs::read` + `atomic_write_file` buffering in `LocalBackendStorageDispatcher::commit_push` with zero-copy `spine_core::atomic_replace_file` from staging to `pack_dir`.
 - Replaced `orig_len as usize` with `usize::try_from(orig_len)` in `PackReader::read_object_at` (`pack.rs`).
 - **Verified:** `cargo clippy -p spine-cluster -p spine-object-store --all-targets -- -D warnings` + `cargo test -p spine-cluster -p spine-object-store` (20 passed, 0 failed).
+
+### Iteration 179 — Atomic & Mode-Safe Keyring Persistence (`ops_credentials.rs`)
+- **Commit:** `Spine` (`6feb674`)
+- **Files:** `git-alternative/apps/spine-cli/src/ops_credentials.rs`
+- Updated `SecureFallbackStorage::save` to open the temp keyring file with `create_new(true)` (and `0o600` mode at creation on Unix), write and `sync_all()` before calling `spine_core::atomic_replace_file`, removing the umask permission window and ensuring crash durability.
+- **Verified:** `cargo clippy -p spine-cli --all-targets -- -D warnings` + `cargo test -p spine-cli` (exit 0).
+
+### Iteration 180 — Lease ID Validation & Atomic Disk Lease Persistence (`spine-artifact`)
+- **Commit:** `Spine` (committed)
+- **Files:** `git-alternative/crates/spine-artifact/src/gc.rs`
+- Added `is_safe_lease_id` validation to `write_disk_lease` and `remove_disk_lease` to block empty/traversal `lease_id`s, and switched `write_disk_lease` from `fs::write` + `fs::rename` to `spine_core::atomic_write_file`.
+- **Verified:** `cargo clippy -p spine-artifact --all-targets -- -D warnings` + `cargo test -p spine-artifact` (14 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).

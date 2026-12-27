@@ -22,19 +22,30 @@ pub struct InFlightUploadLease {
     pub pinned_chunks: HashSet<String>,
 }
 
+fn is_safe_lease_id(lease_id: &str) -> bool {
+    !lease_id.is_empty()
+        && lease_id != "."
+        && lease_id != ".."
+        && !lease_id.contains('/')
+        && !lease_id.contains('\\')
+        && !lease_id.contains('\0')
+        && !lease_id.contains("..")
+}
+
 fn write_disk_lease(dir: &Path, lease: &InFlightUploadLease) {
-    if std::fs::create_dir_all(dir).is_ok() {
-        let tmp_path = dir.join(format!("{}.lease.tmp", lease.lease_id));
-        let final_path = dir.join(format!("{}.lease", lease.lease_id));
-        if let Ok(bytes) = serde_json::to_vec(lease) {
-            if std::fs::write(&tmp_path, bytes).is_ok() {
-                let _ = std::fs::rename(&tmp_path, &final_path);
-            }
-        }
+    if !is_safe_lease_id(&lease.lease_id) {
+        return;
+    }
+    let final_path = dir.join(format!("{}.lease", lease.lease_id));
+    if let Ok(bytes) = serde_json::to_vec(lease) {
+        let _ = spine_core::atomic_write_file(&final_path, &bytes);
     }
 }
 
 fn remove_disk_lease(dir: &Path, lease_id: &str) {
+    if !is_safe_lease_id(lease_id) {
+        return;
+    }
     let final_path = dir.join(format!("{}.lease", lease_id));
     let tmp_path = dir.join(format!("{}.lease.tmp", lease_id));
     let _ = std::fs::remove_file(final_path);
