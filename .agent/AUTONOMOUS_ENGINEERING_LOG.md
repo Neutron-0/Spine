@@ -1154,10 +1154,16 @@
 - **Verified:** `cargo clippy -p spine-object-store -p spine-cli --all-targets -- -D warnings` + `cargo test -p spine-object-store` (7 passed) + `cargo test -p spine-cli --lib` (6 passed).
 
 ### Iteration 195 — NetworkModal Fallback Cleanup & RepoCard URL Encoding (`spine-web`)
-- **Commit:** `spine-web` (committed)
+- **Commit:** `spine-web` (`28dfdf7`)
 - **Files:** `spine-web/src/components/network-modal.tsx`, `spine-web/src/components/repo-card.tsx`
 - Removed stale `password` and fabricated `@spine.internal` email from `NetworkModal`'s fallback user record, guarded `followers`/`following` array accesses, and encoded `repo.owner`/`repo.name` in `RepoCard` links.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 196 — Checked Chunk Count & Offset Arithmetic (`spine-artifact`)
+- **Commit:** `Spine` (`195ab6e`)
+- **Files:** `git-alternative/crates/spine-artifact/src/manifest.rs`
+- Replaced unchecked `chunks.len() as u32` and `i as u32` casts with `u32::try_from` and used `checked_add` for `expected_offset` accumulation in `ArtifactManifest::validate`.
+- **Verified:** `cargo clippy -p spine-artifact --all-targets -- -D warnings` + `cargo test -p spine-artifact` (14 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
