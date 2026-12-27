@@ -993,10 +993,16 @@
 - **Verified:** `cargo clippy -p spine-net --all-targets -- -D warnings` + `cargo test -p spine-net` (15 passed, 0 failed).
 
 ### Iteration 169 — Pack Transfer Frame Timeouts & Checked Count (`pack_transfer.rs`)
-- **Commit:** `Spine` (`<pending>`)
+- **Commit:** `Spine` (`18f13a3`)
 - **Files:** `git-alternative/crates/spine-net/src/pack_transfer.rs`
 - Added 30s `PACK_FRAME_TIMEOUT` around frame writes in `send_pack_file` and frame reads in `receive_and_ingest_pack`, and checked `u32::try_from(objects.len())` in `create_pack_file`.
 - **Verified:** `cargo clippy -p spine-net --all-targets -- -D warnings` + `cargo test -p spine-net` (15 passed, 0 failed).
+
+### Iteration 170 — Installer Host Validation & Streaming PE Magic Check (`install.ps1`, `install.sh`)
+- **Commit:** `spine-web` (`ba4b2d5`)
+- **Files:** `spine-web/src/app/install.ps1/route.ts`, `spine-web/src/app/install.sh/route.ts`
+- Tightened forwarded host validation to reject `..` and leading/trailing `.` or `-`, and updated `Download-NerveBinary` in `install.ps1` to read only 2 bytes for the PE `MZ` header check and remove invalid files immediately.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
