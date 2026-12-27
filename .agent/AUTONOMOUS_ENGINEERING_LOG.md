@@ -1199,6 +1199,13 @@
 - Hardened `Index::deserialize` to reject trailing content bytes, duplicate entry paths, and invalid `StageStatus` bytes instead of ignoring/coercing malformed data; updated callers, tests, and benchmarks.
 - **Verified:** `cargo fmt -p spine-index -- --check` + `cargo clippy -p spine-index -p spine-worktree --all-targets -- -D warnings` + `cargo test -p spine-index` (6 passed) + `cargo test --workspace` (78 suites, 0 failed) + `cargo check -p spine-cli --all-targets`.
 
+### Iteration 202 - Correct Blame Line Tracking Across File Layout Changes (`spine-history`)
+- **Commit:** `Spine` (`7a4e317`)
+- **Files:** `git-alternative/crates/spine-history/src/blame.rs`
+- Fixed `compute_blame` incorrectly matching parent file line indices directly against target line indices; it now carries a per-commit map from that commit's line indices to the corresponding target line indices through each diff, so insertions/deletions in intermediate commits no longer misattribute lines. Merge commits now pass eligible lines to each parent independently rather than stopping at the first parent.
+- Added regression tests for intermediate line-count changes, insertions above attributed lines, and merge attribution to each parent.
+- **Verified:** `cargo fmt` on `blame.rs` + `cargo clippy -p spine-history --all-targets -- -D warnings` + `cargo test -p spine-history` (9 passed, 0 failed) + `cargo test --workspace` (78 suites, 0 failed).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
 - **P1:** `spine-web` transactional DB (`better-sqlite3`/Postgres) & content-addressed blob deduplication.
