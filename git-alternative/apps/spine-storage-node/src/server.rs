@@ -10,7 +10,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::time::{sleep, Duration};
+use tokio::sync::Semaphore;
+use tokio::time::{sleep, timeout, Duration};
+
+const RPC_IO_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_STORAGE_CONNECTIONS: usize = 512;
 
 pub struct StorageNodeServer {
     node_id: String,
@@ -79,14 +83,24 @@ impl StorageNodeServer {
             });
         }
 
+        let connection_semaphore = Arc::new(Semaphore::new(MAX_STORAGE_CONNECTIONS));
+
         while self.running.load(Ordering::SeqCst) {
             tokio::select! {
                 res = listener.accept() => {
                     match res {
                         Ok((stream, _peer)) => {
+                            let permit = match connection_semaphore.clone().try_acquire_owned() {
+                                Ok(p) => p,
+                                Err(_) => {
+                                    eprintln!("Storage node connection rejected: max concurrent connections ({}) reached", MAX_STORAGE_CONNECTIONS);
+                                    continue;
+                                }
+                            };
                             let backend = Arc::clone(&self.backend);
                             let node_id = self.node_id.clone();
                             tokio::spawn(async move {
+                                let _permit = permit;
                                 let _ = handle_connection(stream, backend, node_id).await;
                             });
                         }
@@ -115,7 +129,9 @@ async fn handle_connection(
 ) -> Result<()> {
     // Read length-delimited frame: 4 bytes big-endian length + JSON
     let mut len_buf = [0u8; 4];
-    stream.read_exact(&mut len_buf).await?;
+    timeout(RPC_IO_TIMEOUT, stream.read_exact(&mut len_buf))
+        .await
+        .context("Timed out reading storage RPC frame header")??;
     let len = u32::from_be_bytes(len_buf) as usize;
     if len == 0 || len > MAX_CLUSTER_RPC_FRAME_BYTES {
         anyhow::bail!(
@@ -126,7 +142,9 @@ async fn handle_connection(
     }
 
     let mut body = vec![0u8; len];
-    stream.read_exact(&mut body).await?;
+    timeout(RPC_IO_TIMEOUT, stream.read_exact(&mut body))
+        .await
+        .context("Timed out reading storage RPC frame body")??;
 
     let req = ClusterRpcRequest::from_bytes(&body)?;
     let resp = match req {
@@ -393,37 +411,47 @@ async fn handle_connection(
         );
     }
     let resp_len = (resp_bytes.len() as u32).to_be_bytes();
-    stream.write_all(&resp_len).await?;
-    stream.write_all(&resp_bytes).await?;
-    stream.flush().await?;
+    timeout(RPC_IO_TIMEOUT, async {
+        stream.write_all(&resp_len).await?;
+        stream.write_all(&resp_bytes).await?;
+        stream.flush().await
+    })
+    .await
+    .context("Timed out writing storage RPC response")??;
 
     Ok(())
 }
 
 pub async fn send_rpc_request(addr: &str, req: &ClusterRpcRequest) -> Result<ClusterRpcResponse> {
-    let mut stream = TcpStream::connect(addr)
+    let mut stream = timeout(RPC_IO_TIMEOUT, TcpStream::connect(addr))
         .await
+        .with_context(|| format!("Timed out connecting to {}", addr))?
         .with_context(|| format!("Connecting to {}", addr))?;
 
     let req_bytes = req.to_bytes()?;
     let req_len = (req_bytes.len() as u32).to_be_bytes();
-    stream.write_all(&req_len).await?;
-    stream.write_all(&req_bytes).await?;
-    stream.flush().await?;
+    let resp_body = timeout(RPC_IO_TIMEOUT, async {
+        stream.write_all(&req_len).await?;
+        stream.write_all(&req_bytes).await?;
+        stream.flush().await?;
 
-    let mut len_buf = [0u8; 4];
-    stream.read_exact(&mut len_buf).await?;
-    let resp_len = u32::from_be_bytes(len_buf) as usize;
-    if resp_len == 0 || resp_len > MAX_CLUSTER_RPC_FRAME_BYTES {
-        anyhow::bail!(
-            "Storage RPC response frame size {} bytes exceeds bound {}",
-            resp_len,
-            MAX_CLUSTER_RPC_FRAME_BYTES
-        );
-    }
+        let mut len_buf = [0u8; 4];
+        stream.read_exact(&mut len_buf).await?;
+        let resp_len = u32::from_be_bytes(len_buf) as usize;
+        if resp_len == 0 || resp_len > MAX_CLUSTER_RPC_FRAME_BYTES {
+            anyhow::bail!(
+                "Storage RPC response frame size {} bytes exceeds bound {}",
+                resp_len,
+                MAX_CLUSTER_RPC_FRAME_BYTES
+            );
+        }
 
-    let mut resp_body = vec![0u8; resp_len];
-    stream.read_exact(&mut resp_body).await?;
+        let mut resp_body = vec![0u8; resp_len];
+        stream.read_exact(&mut resp_body).await?;
+        Ok::<Vec<u8>, anyhow::Error>(resp_body)
+    })
+    .await
+    .with_context(|| format!("Timed out waiting for storage RPC response from {}", addr))??;
 
     let resp = ClusterRpcResponse::from_bytes(&resp_body)?;
     Ok(resp)
