@@ -59,12 +59,33 @@ pub fn repack_loose_objects(
         });
     }
 
+    let object_count = u32::try_from(loose_ids.len())
+        .map_err(|_| ObjectStoreError::Io(std::io::Error::other("Too many objects for single pack")))?;
+
     let pack_dir = store.pack_dir();
     let pack_uuid = Uuid::new_v4().to_string();
     let pack_id = format!("pack-{}", pack_uuid);
 
     let tmp_spk = pack_dir.join(format!(".tmp-{}.spk", pack_id));
     let tmp_spidx = pack_dir.join(format!(".tmp-{}.spidx", pack_id));
+
+    struct TempPackCleanup<'a> {
+        paths: [&'a std::path::Path; 2],
+        active: bool,
+    }
+    impl Drop for TempPackCleanup<'_> {
+        fn drop(&mut self) {
+            if self.active {
+                for p in &self.paths {
+                    let _ = fs::remove_file(p);
+                }
+            }
+        }
+    }
+    let mut temp_guard = TempPackCleanup {
+        paths: [&tmp_spk, &tmp_spidx],
+        active: true,
+    };
 
     let final_spk = pack_dir.join(format!("{}.spk", pack_id));
     let final_spidx = pack_dir.join(format!("{}.spidx", pack_id));
@@ -73,7 +94,7 @@ pub fn repack_loose_objects(
     let mut writer = PackWriter::new(
         &tmp_spk,
         loose.algorithm,
-        loose_ids.len() as u32,
+        object_count,
         compression_level,
     )
     .map_err(|e| ObjectStoreError::Io(std::io::Error::other(e)))?;
@@ -116,6 +137,7 @@ pub fn repack_loose_objects(
     // 4. Atomic rename into place
     spine_core::atomic_replace_file(&tmp_spk, &final_spk)?;
     spine_core::atomic_replace_file(&tmp_spidx, &final_spidx)?;
+    temp_guard.active = false;
 
     let pack_size_bytes = fs::metadata(&final_spk)?.len();
     let index_size_bytes = fs::metadata(&final_spidx)?.len();
@@ -130,7 +152,7 @@ pub fn repack_loose_objects(
         let mut catalog = store.catalog.write().unwrap();
         catalog.add_pack(PackMetadata {
             id: pack_id.clone(),
-            object_count: loose_ids.len() as u32,
+            object_count,
             pack_size_bytes,
             index_size_bytes,
             pack_checksum: hex_checksum,

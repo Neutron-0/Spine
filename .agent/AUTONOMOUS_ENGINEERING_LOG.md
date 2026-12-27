@@ -1100,10 +1100,22 @@
 - **Verified:** `cargo clippy -p spine-storage-node -p spine-cluster -p spine-artifact --all-targets -- -D warnings` + `cargo test -p spine-storage-node -p spine-cluster -p spine-artifact` (39 passed, 0 failed).
 
 ### Iteration 186 — IPv4-Mapped Loopback Check (`spine-net/src/tls.rs`)
-- **Commit:** `Spine` (committed)
+- **Commit:** `Spine` (`895e304`)
 - **Files:** `git-alternative/crates/spine-net/src/tls.rs`
 - Updated `is_loopback_addr` to treat IPv4-mapped IPv6 loopback addresses (`::ffff:127.0.0.0/8`) consistently with `127.0.0.1` and `::1`, with unit test coverage.
 - **Verified:** `cargo clippy -p spine-net --all-targets -- -D warnings` + `cargo test -p spine-net` (15 passed, 0 failed).
+
+### Iteration 187 — File Deletion Commit Activity (`files/route.ts`)
+- **Commit:** `spine-web` (`1f125a8`)
+- **Files:** `spine-web/src/app/api/v1/repos/[owner]/[name]/files/route.ts`
+- Added `pushActivity` on public-repository file `DELETE` commits to match `PUT` commit behavior.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 188 — Repack Temp-File Cleanup & Checked Count (`spine-object-store`)
+- **Commit:** `Spine` (committed)
+- **Files:** `git-alternative/crates/spine-object-store/src/repack.rs`
+- Added a `TempPackCleanup` Drop guard in `repack_loose_objects` to clean up `.tmp-*.spk` / `.tmp-*.spidx` if repacking fails before atomic publication, and checked `u32::try_from(loose_ids.len())`.
+- **Verified:** `cargo clippy -p spine-object-store --all-targets -- -D warnings` + `cargo test -p spine-object-store` (7 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
