@@ -100,29 +100,35 @@ pub fn compute_blame<S: ObjectStore>(
         });
     }
 
-    // Line indices 0..N are initially attributed to target_commit_id
+    // Line indices 0..N are initially attributed to target_commit_id.
     let mut line_commits: Vec<ObjectId> = vec![*target_commit_id; lines.len()];
 
-    // Commits that currently own at least one line and need their parents inspected
+    // For each queued commit, map its own file line indices to the corresponding target
+    // line indices. File layouts change between commits, so parent line indices cannot be
+    // matched directly against target line indices.
+    let mut pending: HashMap<ObjectId, HashMap<usize, Vec<usize>>> = HashMap::new();
+    let mut target_map = HashMap::new();
+    for idx in 0..lines.len() {
+        target_map.insert(idx, vec![idx]);
+    }
+    pending.insert(*target_commit_id, target_map);
+
+    // Commits that currently own at least one line and need their parents inspected.
     let mut queue = VecDeque::new();
-    let mut queued = HashSet::new();
+    let mut scheduled = HashSet::new();
     queue.push_back(*target_commit_id);
-    queued.insert(*target_commit_id);
+    scheduled.insert(*target_commit_id);
 
     // Cache of file text per commit to avoid re-reading and re-diffing
     let mut commit_text_cache: HashMap<ObjectId, Option<String>> = HashMap::new();
-    commit_text_cache.insert(*target_commit_id, Some(file_text.clone()));
+    commit_text_cache.insert(*target_commit_id, Some(file_text));
 
     while let Some(current_commit_id) = queue.pop_front() {
-        // Collect line indices currently attributed to current_commit_id
-        let owned_indices: Vec<usize> = line_commits
-            .iter()
-            .enumerate()
-            .filter(|(_, &cid)| cid == current_commit_id)
-            .map(|(idx, _)| idx)
-            .collect();
-
-        if owned_indices.is_empty() {
+        scheduled.remove(&current_commit_id);
+        let Some(current_line_map) = pending.remove(&current_commit_id) else {
+            continue;
+        };
+        if current_line_map.is_empty() {
             continue;
         }
 
@@ -134,9 +140,9 @@ pub fn compute_blame<S: ObjectStore>(
 
         let current_text = match commit_text_cache.get(&current_commit_id) {
             Some(Some(t)) => t.clone(),
-            _ => {
-                let blob_opt = find_path_in_tree(store, &current_commit.root_tree, path)?;
-                if let Some(bid) = blob_opt {
+            Some(None) => continue,
+            None => {
+                if let Some(bid) = find_path_in_tree(store, &current_commit.root_tree, path)? {
                     let (_, bytes) = store.read_object(&bid)?;
                     let t = String::from_utf8_lossy(&bytes).to_string();
                     commit_text_cache.insert(current_commit_id, Some(t.clone()));
@@ -168,44 +174,62 @@ pub fn compute_blame<S: ObjectStore>(
                 }
             };
 
-            // Fast path: identical content
+            let mut passed: Vec<(usize, usize)> = Vec::new();
+
             if parent_text == current_text {
-                for &idx in &owned_indices {
-                    line_commits[idx] = *parent_id;
+                // Fast path: identical content, so line indices are unchanged
+                for (&current_line_idx, target_indices) in &current_line_map {
+                    for &target_line_idx in target_indices {
+                        if line_commits[target_line_idx] == current_commit_id {
+                            line_commits[target_line_idx] = *parent_id;
+                            passed.push((current_line_idx, target_line_idx));
+                        }
+                    }
                 }
-                if queued.insert(*parent_id) {
+            } else {
+                // Line-by-line diff between parent_text and current_text
+                let ops = compute_line_diff(&parent_text, &current_text);
+                let mut current_line_idx = 0usize;
+                let mut parent_line_idx = 0usize;
+
+                for op in ops {
+                    match op {
+                        DiffOp::Context(_) => {
+                            // This line existed unchanged in both parent and current
+                            if let Some(target_indices) = current_line_map.get(&current_line_idx) {
+                                for &target_line_idx in target_indices {
+                                    if line_commits[target_line_idx] == current_commit_id {
+                                        line_commits[target_line_idx] = *parent_id;
+                                        passed.push((parent_line_idx, target_line_idx));
+                                    }
+                                }
+                            }
+                            current_line_idx += 1;
+                            parent_line_idx += 1;
+                        }
+                        DiffOp::Addition(_) => {
+                            // Introduced in current; keep current
+                            current_line_idx += 1;
+                        }
+                        DiffOp::Deletion(_) => {
+                            // Present in parent, deleted in current; ignored
+                            parent_line_idx += 1;
+                        }
+                    }
+                }
+            }
+
+            if !passed.is_empty() {
+                let parent_entry = pending.entry(*parent_id).or_default();
+                for (parent_line_idx, target_line_idx) in passed {
+                    let target_indices = parent_entry.entry(parent_line_idx).or_default();
+                    if !target_indices.contains(&target_line_idx) {
+                        target_indices.push(target_line_idx);
+                    }
+                }
+                if scheduled.insert(*parent_id) {
                     queue.push_back(*parent_id);
                 }
-                break;
-            }
-
-            // Line-by-line diff between parent_text and current_text
-            let ops = compute_line_diff(&parent_text, &current_text);
-            let mut curr_line_idx = 0;
-            let mut any_passed = false;
-
-            for op in ops {
-                match op {
-                    DiffOp::Context(_) => {
-                        // This line existed unchanged in both parent and current
-                        if line_commits[curr_line_idx] == current_commit_id {
-                            line_commits[curr_line_idx] = *parent_id;
-                            any_passed = true;
-                        }
-                        curr_line_idx += 1;
-                    }
-                    DiffOp::Addition(_) => {
-                        // Introduced in current; keep current
-                        curr_line_idx += 1;
-                    }
-                    DiffOp::Deletion(_) => {
-                        // Present in parent, deleted in current; ignored
-                    }
-                }
-            }
-
-            if any_passed && queued.insert(*parent_id) {
-                queue.push_back(*parent_id);
             }
         }
     }
@@ -256,6 +280,102 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    fn test_repo(name: &str) -> (TempDirGuard, FileSystemObjectStore) {
+        let dir = std::env::temp_dir().join(format!(
+            "spine-blame-{}-{}-{}",
+            name,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let guard = TempDirGuard(dir.clone());
+        let store = FileSystemObjectStore::new(&dir, HashAlgorithm::Blake3, 3).unwrap();
+        (guard, store)
+    }
+
+    fn commit_file(
+        store: &FileSystemObjectStore,
+        author: &str,
+        content: &str,
+        parents: Vec<ObjectId>,
+        timestamp: i64,
+    ) -> ObjectId {
+        let blob_id = store
+            .write_object(ObjectType::Blob, content.as_bytes())
+            .unwrap();
+        let tree_bytes = serialize_tree(&[TreeEntry {
+            mode: FileMode::Regular,
+            name: "file.txt".into(),
+            object_id: blob_id,
+        }]);
+        let tree_id = store.write_object(ObjectType::Tree, &tree_bytes).unwrap();
+        let commit = Commit::new_simple(
+            tree_id,
+            parents,
+            author.into(),
+            format!("{}@spine.local", author),
+            timestamp,
+            format!("commit by {}", author),
+        );
+        store
+            .write_object(ObjectType::Commit, &serialize_commit(&commit))
+            .unwrap()
+    }
+
+    #[test]
+    fn test_compute_blame_intermediate_line_count_change() {
+        let (_guard, store) = test_repo("line-count");
+        let g = commit_file(&store, "root", "a\nb\nc\n", vec![], 1);
+        let p = commit_file(&store, "parent", "a\nB\nc\n", vec![g], 2);
+        let t = commit_file(&store, "target", "a\nB\n", vec![p], 3);
+
+        let blame = compute_blame(&store, &t, "file.txt").unwrap();
+        let authors: Vec<&str> = blame
+            .lines
+            .iter()
+            .map(|line| line.author_name.as_str())
+            .collect();
+        assert_eq!(authors, vec!["root", "parent"]);
+        assert_eq!(blame.lines[0].content, "a");
+        assert_eq!(blame.lines[1].content, "B");
+    }
+
+    #[test]
+    fn test_compute_blame_tracks_lines_across_insertions() {
+        let (_guard, store) = test_repo("insertions");
+        let g = commit_file(&store, "root", "a\nb\n", vec![], 1);
+        let p = commit_file(&store, "parent", "a\nB\n", vec![g], 2);
+        let t = commit_file(&store, "target", "top\na\nB\n", vec![p], 3);
+
+        let blame = compute_blame(&store, &t, "file.txt").unwrap();
+        let authors: Vec<&str> = blame
+            .lines
+            .iter()
+            .map(|line| line.author_name.as_str())
+            .collect();
+        assert_eq!(authors, vec!["target", "root", "parent"]);
+    }
+
+    #[test]
+    fn test_compute_blame_attributes_merge_lines_to_each_parent() {
+        let (_guard, store) = test_repo("merge");
+        let g = commit_file(&store, "root", "a\nb\n", vec![], 1);
+        let p1 = commit_file(&store, "ours", "A\nb\n", vec![g], 2);
+        let p2 = commit_file(&store, "theirs", "a\nB\n", vec![g], 2);
+        let m = commit_file(&store, "merge", "A\nB\n", vec![p1, p2], 3);
+
+        let blame = compute_blame(&store, &m, "file.txt").unwrap();
+        let authors: Vec<&str> = blame
+            .lines
+            .iter()
+            .map(|line| line.author_name.as_str())
+            .collect();
+        assert_eq!(authors, vec!["ours", "theirs"]);
     }
 
     #[test]
