@@ -1074,10 +1074,23 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 182 — Clipboard Availability Guards (`code-viewer.tsx`, `commit-diff-view.tsx`, `cli/page.tsx`)
-- **Commit:** `spine-web` (committed)
+- **Commit:** `spine-web` (`c0b2840`)
 - **Files:** `spine-web/src/components/code-viewer.tsx`, `spine-web/src/components/commit-diff-view.tsx`, `spine-web/src/app/cli/page.tsx`
 - Guarded `navigator.clipboard?.writeText` across `copyCode`, `copySha`, and `copyText` when running outside secure/clipboard-enabled contexts.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 183 — Safe Prefix Slicing for Keys & Journal IDs (`spine-coordinator`, `spine-cli`)
+- **Commit:** `Spine` (`feadab7`)
+- **Files:** `git-alternative/apps/spine-coordinator/src/server.rs`, `git-alternative/apps/spine-cli/src/lib.rs`
+- Replaced unchecked `[..8]` / `[..12]` byte slicing on `enroll_req.public_key_hex` and journal `TransactionRecord::id` strings with `.chars().take(N).collect::<String>()` so short or non-ASCII strings cannot panic.
+- **Verified:** `cargo clippy -p spine-coordinator -p spine-cli --all-targets -- -D warnings` + `cargo test -p spine-coordinator` (4 passed) + `cargo test -p spine-cli --lib` (6 passed).
+
+### Iteration 184 — Atomic Fencing Init & Staged Pack Validation (`spine-storage-node`)
+- **Commit:** `Spine` (committed)
+- **Files:** `git-alternative/apps/spine-storage-node/src/backend.rs`
+- Switched `.spine_storage_generation` initialization in `LocalStorageBackend::new` to `spine_core::atomic_write_file` with error propagation instead of silent `let _ = fs::write(...)`.
+- Validated `tx_id`, `repo_id`, and `pack_id` against traversal in `LocalStorageBackend::stage_pack` and switched staging writes to `spine_core::atomic_write_file`.
+- **Verified:** `cargo clippy -p spine-storage-node --all-targets -- -D warnings` + `cargo test -p spine-storage-node` (12 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).

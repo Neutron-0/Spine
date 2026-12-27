@@ -475,7 +475,12 @@ impl FileSystemStorageBackend {
                 fencing_path.display()
             );
         } else {
-            let _ = fs::write(&fencing_path, "1\n");
+            spine_core::atomic_write_file(&fencing_path, b"1\n").with_context(|| {
+                format!(
+                    "Failed to initialize fencing generation at {}",
+                    fencing_path.display()
+                )
+            })?;
             1
         };
 
@@ -653,13 +658,26 @@ impl StorageBackend for FileSystemStorageBackend {
             );
         }
 
+        let is_safe_segment = |s: &str| {
+            !s.is_empty()
+                && s != "."
+                && s != ".."
+                && !s.contains('/')
+                && !s.contains('\\')
+                && !s.contains('\0')
+                && !s.contains("..")
+        };
+        if !is_safe_segment(tx_id) || !is_safe_segment(pack_id) || !is_safe_segment(repo_id) {
+            bail!("Invalid tx_id, repo_id, or pack_id in stage_pack");
+        }
+
         let stage = self.staging_dir(tx_id);
         fs::create_dir_all(&stage)?;
-        fs::write(stage.join("repo_id"), repo_id)?;
-        fs::write(stage.join("pack_id"), pack_id)?;
-        fs::write(stage.join("epoch"), format!("{}\n", epoch))?;
-        fs::write(stage.join(format!("{}.spk", pack_id)), pack_bytes)?;
-        fs::write(stage.join(format!("{}.spidx", pack_id)), index_bytes)?;
+        spine_core::atomic_write_file(&stage.join("repo_id"), repo_id.as_bytes())?;
+        spine_core::atomic_write_file(&stage.join("pack_id"), pack_id.as_bytes())?;
+        spine_core::atomic_write_file(&stage.join("epoch"), format!("{}\n", epoch).as_bytes())?;
+        spine_core::atomic_write_file(&stage.join(format!("{}.spk", pack_id)), pack_bytes)?;
+        spine_core::atomic_write_file(&stage.join(format!("{}.spidx", pack_id)), index_bytes)?;
 
         Ok(())
     }
