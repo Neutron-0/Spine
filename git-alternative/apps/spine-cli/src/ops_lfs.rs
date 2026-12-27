@@ -520,11 +520,26 @@ pub fn hydrate_pointer_file(repo_root: &Path, target_path: &Path, content: &[u8]
         }
     }
 
-    // Reconstruct directly into target file
-    let tmp_path = target_path.with_extension("tmp_lfs");
-    let mut out_file = File::create(&tmp_path)?;
+    // Reconstruct directly into a unique temp file, sync, and atomically replace target
+    let parent = match target_path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    let tmp_name = format!(
+        ".tmp-lfs-{}-{}",
+        target_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("blob"),
+        uuid::Uuid::new_v4()
+    );
+    let tmp_path = parent.join(tmp_name);
+    let mut out_file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp_path)?;
 
-    ObjectReconstructor::reconstruct(
+    let recon_res = ObjectReconstructor::reconstruct(
         &manifest,
         |idx| {
             let entry = manifest
@@ -540,10 +555,20 @@ pub fn hydrate_pointer_file(repo_root: &Path, target_path: &Path, content: &[u8]
             Ok(bytes)
         },
         &mut out_file,
-    )
-    .map_err(|e| anyhow::anyhow!("LFS reconstruction failed: {}", e))?;
+    );
+    if let Err(e) = recon_res {
+        drop(out_file);
+        let _ = fs::remove_file(&tmp_path);
+        return Err(anyhow::anyhow!("LFS reconstruction failed: {}", e));
+    }
+    if let Err(e) = out_file.sync_all() {
+        drop(out_file);
+        let _ = fs::remove_file(&tmp_path);
+        return Err(e.into());
+    }
+    drop(out_file);
 
-    fs::rename(tmp_path, target_path)?;
+    spine_core::atomic_replace_file(&tmp_path, target_path)?;
     Ok(true)
 }
 
