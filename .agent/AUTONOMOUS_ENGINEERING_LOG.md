@@ -1206,6 +1206,13 @@
 - Added regression tests for intermediate line-count changes, insertions above attributed lines, and merge attribution to each parent.
 - **Verified:** `cargo fmt` on `blame.rs` + `cargo clippy -p spine-history --all-targets -- -D warnings` + `cargo test -p spine-history` (9 passed, 0 failed) + `cargo test --workspace` (78 suites, 0 failed).
 
+### Iteration 203 - Directory Staging Deletions & Root-Relative Ignores (`spine-worktree`)
+- **Commit:** `Spine` (`43eba34`)
+- **Files:** `git-alternative/crates/spine-worktree/src/lib.rs`
+- Fixed `stage_path` directory staging to scan with paths relative to the repository root so `.spineignore` patterns with directory prefixes are enforced when staging a subdirectory; tracked entries deleted under the staged directory are now removed from the index (while existing ignored tracked files are preserved), and staging a deleted directory removes all tracked entries under its prefix instead of failing with `FileNotFound`.
+- Added regression tests for root-relative ignore matching during subdirectory staging and for deletion cleanup scoped to the staged directory.
+- **Verified:** `cargo clippy -p spine-worktree --all-targets -- -D warnings` + `cargo test -p spine-worktree` (9 passed, 0 failed) + `cargo test --workspace` (78 suites, 0 failed).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
 - **P1:** `spine-web` transactional DB (`better-sqlite3`/Postgres) & content-addressed blob deduplication.
