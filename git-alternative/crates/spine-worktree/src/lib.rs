@@ -209,8 +209,16 @@ fn scan_worktree_with_meta(
     root: &Path,
     ignore: &IgnoreRules,
 ) -> Result<BTreeMap<String, (PathBuf, Option<Metadata>)>, WorktreeError> {
+    scan_worktree_from_with_meta(root, root, ignore)
+}
+
+fn scan_worktree_from_with_meta(
+    root: &Path,
+    current: &Path,
+    ignore: &IgnoreRules,
+) -> Result<BTreeMap<String, (PathBuf, Option<Metadata>)>, WorktreeError> {
     let mut files = BTreeMap::new();
-    scan_dir_recursive_meta(root, root, ignore, &mut files)?;
+    scan_dir_recursive_meta(root, current, ignore, &mut files)?;
     Ok(files)
 }
 
@@ -318,35 +326,49 @@ pub fn stage_path<P: AsRef<Path>, S: ObjectStore>(
         root_path.join(target.as_ref())
     };
 
+    let rel_target = abs_target
+        .strip_prefix(root_path)
+        .map_err(|_| WorktreeError::UnsafePath("Path not within repository root".into()))?;
+    let norm_target = normalize_rel_path(rel_target)?;
+
     if !abs_target.exists() {
         // Check if it was deleted from working copy but present in index
-        let rel_target = abs_target
-            .strip_prefix(root_path)
-            .map_err(|_| WorktreeError::UnsafePath("Path not within repository root".into()))?;
-        let norm_path = normalize_rel_path(rel_target)?;
-        if index.get(&norm_path).is_some() {
-            index.remove(&norm_path);
-            return Ok(1);
+        let dir_prefix = if norm_target.is_empty() {
+            String::new()
+        } else {
+            format!("{}/", norm_target)
+        };
+        let paths_to_remove: Vec<String> = index
+            .iter()
+            .filter(|e| {
+                e.path == norm_target || (!dir_prefix.is_empty() && e.path.starts_with(&dir_prefix))
+            })
+            .map(|e| e.path.clone())
+            .collect();
+        if paths_to_remove.is_empty() {
+            return Err(WorktreeError::FileNotFound(norm_target));
         }
-        return Err(WorktreeError::FileNotFound(norm_path));
+        let removed = paths_to_remove.len();
+        for path in paths_to_remove {
+            index.remove(&path);
+        }
+        return Ok(removed);
     }
 
     let meta = fs::symlink_metadata(&abs_target)?;
     let mut staged_count = 0;
 
     if meta.is_dir() {
-        let files = scan_worktree_with_meta(&abs_target, ignore)?;
+        // Paths in `files` are relative to the repository root so ignore
+        // rules match the same way regardless of the directory being staged.
+        let files = scan_worktree_from_with_meta(root_path, &abs_target, ignore)?;
         let entries_to_stage: Vec<(String, PathBuf, Option<Metadata>, Option<IndexEntry>)> = files
             .into_iter()
-            .map(|(_, (full_file_path, cached_meta))| {
-                let rel = full_file_path
-                    .strip_prefix(root_path)
-                    .map_err(|_| WorktreeError::UnsafePath("File outside repo root".into()))?;
-                let norm = normalize_rel_path(rel)?;
+            .map(|(norm, (full_file_path, cached_meta))| {
                 let existing = index.get(&norm).cloned();
-                Ok((norm, full_file_path, cached_meta, existing))
+                (norm, full_file_path, cached_meta, existing)
             })
-            .collect::<Result<Vec<_>, WorktreeError>>()?;
+            .collect();
 
         let results: Vec<Result<IndexEntry, WorktreeError>> = entries_to_stage
             .into_par_iter()
@@ -387,9 +409,36 @@ pub fn stage_path<P: AsRef<Path>, S: ObjectStore>(
             })
             .collect();
 
+        let mut present_paths = std::collections::BTreeSet::new();
         for res in results {
             let entry = res?;
+            present_paths.insert(entry.path.clone());
             index.add_or_update(entry);
+            staged_count += 1;
+        }
+
+        // Remove tracked entries under the staged directory that no longer
+        // exist on disk (deleted files or files replaced by directories).
+        // Existing but ignored tracked files are left untouched.
+        let dir_prefix = if norm_target.is_empty() {
+            String::new()
+        } else {
+            format!("{}/", norm_target)
+        };
+        let missing_paths: Vec<String> = index
+            .iter()
+            .filter(|e| {
+                (norm_target.is_empty() || e.path == norm_target || e.path.starts_with(&dir_prefix))
+                    && !present_paths.contains(&e.path)
+            })
+            .filter(|e| {
+                let abs = root_path.join(&e.path);
+                !fs::symlink_metadata(abs).is_ok_and(|m| !m.is_dir())
+            })
+            .map(|e| e.path.clone())
+            .collect();
+        for path in missing_paths {
+            index.remove(&path);
             staged_count += 1;
         }
     } else {
@@ -1379,5 +1428,67 @@ mod tests {
             err,
             WorktreeError::LocalChangesWouldBeOverwritten(ref p) if p == "bin.dat"
         ));
+    }
+
+    #[test]
+    fn test_stage_directory_respects_root_relative_ignore_rules() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path().join("repo");
+        fs::create_dir_all(root.join("src").join("ignored")).unwrap();
+        fs::write(root.join(".spineignore"), "src/ignored/\n*.log\n").unwrap();
+        fs::write(root.join("src").join("keep.txt"), "keep").unwrap();
+        fs::write(root.join("src").join("ignored").join("skip.txt"), "skip").unwrap();
+        fs::write(root.join("src").join("debug.log"), "log").unwrap();
+
+        let store = MemoryObjectStore::new(HashAlgorithm::Blake3);
+        let mut index = Index::new();
+        let ignore = IgnoreRules::load_from_dir(&root);
+
+        stage_path(&root, &root.join("src"), &mut index, &store, &ignore).unwrap();
+
+        assert!(index.get("src/keep.txt").is_some());
+        assert!(index.get("src/ignored/skip.txt").is_none());
+        assert!(index.get("src/debug.log").is_none());
+    }
+
+    #[test]
+    fn test_stage_directory_removes_deleted_tracked_entries_in_scope() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path().join("repo");
+        fs::create_dir_all(root.join("dir").join("sub")).unwrap();
+        fs::write(root.join("dir").join("keep.txt"), "keep").unwrap();
+        fs::write(root.join("dir").join("sub").join("gone.txt"), "gone").unwrap();
+        fs::write(root.join("outside.txt"), "outside").unwrap();
+
+        let store = MemoryObjectStore::new(HashAlgorithm::Blake3);
+        let mut index = Index::new();
+        let ignore = IgnoreRules::default();
+
+        stage_path(&root, &root, &mut index, &store, &ignore).unwrap();
+        assert!(index.get("dir/keep.txt").is_some());
+        assert!(index.get("dir/sub/gone.txt").is_some());
+        assert!(index.get("outside.txt").is_some());
+
+        fs::remove_file(root.join("dir").join("sub").join("gone.txt")).unwrap();
+        stage_path(&root, &root.join("dir"), &mut index, &store, &ignore).unwrap();
+        assert!(index.get("dir/keep.txt").is_some());
+        assert!(index.get("dir/sub/gone.txt").is_none());
+        assert!(index.get("outside.txt").is_some());
+
+        fs::remove_dir_all(root.join("dir")).unwrap();
+        let removed = stage_path(&root, &root.join("dir"), &mut index, &store, &ignore).unwrap();
+        assert_eq!(removed, 1);
+        assert!(index.get("dir/keep.txt").is_none());
+        assert!(index.get("outside.txt").is_some());
+
+        let err = stage_path(
+            &root,
+            &root.join("does-not-exist.txt"),
+            &mut index,
+            &store,
+            &ignore,
+        )
+        .unwrap_err();
+        assert!(matches!(err, WorktreeError::FileNotFound(ref p) if p == "does-not-exist.txt"));
     }
 }
