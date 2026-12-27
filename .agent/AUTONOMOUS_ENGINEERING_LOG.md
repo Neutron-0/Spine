@@ -1018,10 +1018,22 @@
 - **Verified:** `cargo clippy -p spine-cluster --all-targets -- -D warnings` + `cargo test -p spine-cluster` (13 passed, 0 failed).
 
 ### Iteration 173 — Atomic Git Map & Raw Object Persistence (`spine-migration`)
-- **Commit:** `Spine` (committed)
+- **Commit:** `Spine` (`3f808af`)
 - **Files:** `git-alternative/crates/spine-migration/src/git_transport.rs`
 - Switched `save_git_map` (from predictable `.tmp` + `fs::rename`) and `save_raw_git_object` (from raw `fs::write`) to `spine_core::atomic_write_file`.
 - **Verified:** `cargo clippy -p spine-migration --all-targets -- -D warnings` + `cargo test -p spine-migration` (17 passed, 0 failed).
+
+### Iteration 174 — Navbar Slash-Focus Timer & rAF Cleanup (`navbar.tsx`)
+- **Commit:** `spine-web` (`0c868bb`)
+- **Files:** `spine-web/src/components/navbar.tsx`
+- Tracked `requestAnimationFrame` and `setTimeout` IDs for the `/` search-focus shortcut in refs and cancelled both on unmount or re-trigger.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 175 — Bounded Pack Record Allocation (`pack.rs`)
+- **Commit:** `Spine` (committed)
+- **Files:** `git-alternative/crates/spine-object-store/src/pack.rs`
+- Checked `offset + RECORD_HEADER_SIZE + stored_len <= file_len - PACK_TRAILER_SIZE` via `checked_add` in `PackReader::read_object_at` before allocating `stored_payload`, preventing multi-GB OOM allocations from corrupt `.spk` record headers.
+- **Verified:** `cargo clippy -p spine-object-store --all-targets -- -D warnings` + `cargo test -p spine-object-store` (7 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).

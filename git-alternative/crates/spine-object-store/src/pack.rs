@@ -318,10 +318,22 @@ impl PackReader {
             return Err(PackError::ObjectTooLarge(stored_len));
         }
 
+        let file_len = self.file.metadata()?.len();
+        let max_record_end = file_len.saturating_sub(PACK_TRAILER_SIZE as u64);
+        let record_end = offset
+            .checked_add(RECORD_HEADER_SIZE as u64)
+            .and_then(|end| end.checked_add(stored_len))
+            .ok_or(PackError::UnexpectedEof)?;
+        if record_end > max_record_end {
+            return Err(PackError::UnexpectedEof);
+        }
+
         let expected_oid = ObjectId::from_bytes(rec_hdr[20..52].try_into().unwrap());
         let expected_payload_check = &rec_hdr[52..68];
 
-        let mut stored_payload = vec![0u8; stored_len as usize];
+        let stored_len_usize =
+            usize::try_from(stored_len).map_err(|_| PackError::ObjectTooLarge(stored_len))?;
+        let mut stored_payload = vec![0u8; stored_len_usize];
         read_exact_at_pos(
             &self.file,
             &mut stored_payload,
