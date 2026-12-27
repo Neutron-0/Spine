@@ -270,14 +270,22 @@ impl SecureFallbackStorage {
             ".tmp-keyring-{}",
             uuid::Uuid::new_v4()
         ));
-        if let Err(e) = fs::write(&tmp, &json_str) {
+        let write_res = (|| -> std::io::Result<()> {
+            use std::io::Write;
+            let mut opts = fs::OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            let mut file = opts.open(&tmp)?;
+            file.write_all(json_str.as_bytes())?;
+            file.sync_all()
+        })();
+        if let Err(e) = write_res {
             let _ = fs::remove_file(&tmp);
             return Err(e.into());
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
         }
         spine_core::atomic_replace_file(&tmp, &self.path)?;
         Ok(())
