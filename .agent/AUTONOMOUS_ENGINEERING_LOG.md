@@ -1166,9 +1166,15 @@
 - **Verified:** `cargo clippy -p spine-artifact --all-targets -- -D warnings` + `cargo test -p spine-artifact` (14 passed, 0 failed).
 
 ### Iteration 197 — Artifact ID Path-Traversal & UTF-8 Safety (`spine-artifact/src/store.rs`)
-- **Commit:** `Spine` (committed)
+- **Commit:** `Spine` (`5aae3a1`)
 - **Files:** `git-alternative/crates/spine-artifact/src/store.rs`
 - Added `LocalArtifactStore::is_safe_artifact_id` (`len >= 2`, ASCII alphanumeric/`-`/`_`) and changed `chunk_path` / `manifest_path` to return `Option<PathBuf>`, blocking path traversal and non-ASCII `[0..2]` slice panics across `store_chunk`, `get_chunk`, `has_chunk`, `store_manifest`, `get_manifest`, `has_manifest`, and `get_chunk_mtime_secs`.
+- **Verified:** `cargo clippy -p spine-artifact --all-targets -- -D warnings` + `cargo test -p spine-artifact` (14 passed, 0 failed).
+
+### Iteration 198 — Saturating Expiry Arithmetic (`spine-artifact/src/transfer.rs`)
+- **Commit:** `Spine` (`623e724`)
+- **Files:** `git-alternative/crates/spine-artifact/src/transfer.rs`
+- Used `saturating_add` and `saturating_mul` when computing `expires_at_nanos` from `ttl_seconds` in `TransferSession::new`.
 - **Verified:** `cargo clippy -p spine-artifact --all-targets -- -D warnings` + `cargo test -p spine-artifact` (14 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
