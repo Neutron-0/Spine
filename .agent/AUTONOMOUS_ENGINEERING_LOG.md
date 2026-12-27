@@ -1243,6 +1243,15 @@
 - Added Unix regression test covering stash push/pop of an executable content change and a retargeted symlink while keeping the unrelated file untouched.
 - **Verified:** `cargo clippy -p spine-worktree --all-targets -- -D warnings` + `cargo test -p spine-worktree` (14 passed on Windows; Unix-only tests compile under cfg(unix)) + `cargo test --workspace` (78 suites, 0 failed).
 
+### Iteration 208 - Harden Pack & Pack-Index Parsing (`spine-object-store`)
+- **Commit:** `Spine` (`ff1a117`)
+- **Files:** `git-alternative/crates/spine-object-store/src/pack.rs`, `git-alternative/crates/spine-object-store/src/pack_index.rs`, `git-alternative/crates/spine-object-store/src/lib.rs`
+- `PackReader::scan_index_entries` now validates payload bounds with checked arithmetic, rejects oversized/truncated records and invalid type/compression headers, caps preallocation by possible record count, uses `u32::try_from` for stored/orig lengths (no truncating casts), and fails when fewer records exist than the declared object count.
+- `read_object_at` and `verify_integrity` now verify decompressed/raw payload length equals the record header's `orig_len` (new `PackError::SizeMismatch`), use checked bounds and `usize::try_from`.
+- `PackIndexReader::open` now enforces strictly ascending unique object IDs and validates the fanout table against actual ID prefixes (using previously unused `UnorderedEntries`); `verify_integrity` rejects truncated/resized index files cleanly.
+- Added regression tests for corrupt/oversized record lengths, truncated record counts, `orig_len` mismatches, unsorted IDs, corrupt fanout buckets, and index truncation after open.
+- **Verified:** `cargo clippy -p spine-object-store --all-targets -- -D warnings` + `cargo test -p spine-object-store` (11 passed, 0 failed) + `cargo test --workspace` (78 suites, 0 failed).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
 - **P1:** `spine-web` transactional DB (`better-sqlite3`/Postgres) & content-addressed blob deduplication.
