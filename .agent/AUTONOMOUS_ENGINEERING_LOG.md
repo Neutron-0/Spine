@@ -1086,11 +1086,18 @@
 - **Verified:** `cargo clippy -p spine-coordinator -p spine-cli --all-targets -- -D warnings` + `cargo test -p spine-coordinator` (4 passed) + `cargo test -p spine-cli --lib` (6 passed).
 
 ### Iteration 184 — Atomic Fencing Init & Staged Pack Validation (`spine-storage-node`)
-- **Commit:** `Spine` (committed)
+- **Commit:** `Spine` (`c3d3086`)
 - **Files:** `git-alternative/apps/spine-storage-node/src/backend.rs`
 - Switched `.spine_storage_generation` initialization in `LocalStorageBackend::new` to `spine_core::atomic_write_file` with error propagation instead of silent `let _ = fs::write(...)`.
 - Validated `tx_id`, `repo_id`, and `pack_id` against traversal in `LocalStorageBackend::stage_pack` and switched staging writes to `spine_core::atomic_write_file`.
 - **Verified:** `cargo clippy -p spine-storage-node --all-targets -- -D warnings` + `cargo test -p spine-storage-node` (12 passed, 0 failed).
+
+### Iteration 185 — Independent Review Fixes: Early & Complete Storage Segment Validation (`spine-storage-node`, `spine-cluster`, `spine-artifact`)
+- **Commit:** `Spine` (committed)
+- **Files:** `git-alternative/apps/spine-storage-node/src/backend.rs`, `git-alternative/crates/spine-cluster/src/write_pipeline.rs`, `git-alternative/crates/spine-artifact/src/gc.rs`
+- Extracted `is_safe_storage_segment` in `backend.rs`, moved validation in `stage_pack` before `get_epoch(repo_id)` (preventing directory creation on traversal `repo_id`), and enforced it across `commit_pack`, `abort_pack`, and `ingest_replicated_pack`.
+- Added `:` (Windows drive-prefix) rejection to `is_safe_storage_segment`, `validate_local_storage_segment`, and `is_safe_lease_id`, and enforced `validate_local_storage_segment("repo_id", repo_id)?` in `LocalBackendStorageDispatcher::inspect_repo`.
+- **Verified:** `cargo clippy -p spine-storage-node -p spine-cluster -p spine-artifact --all-targets -- -D warnings` + `cargo test -p spine-storage-node -p spine-cluster -p spine-artifact` (39 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).

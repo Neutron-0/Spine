@@ -364,6 +364,7 @@ fn validate_local_storage_segment(label: &str, value: &str) -> Result<(), WriteP
         || value == ".."
         || value.contains('/')
         || value.contains('\\')
+        || value.contains(':')
         || value.contains('\0')
         || value.contains("..")
     {
@@ -530,6 +531,7 @@ impl StorageDispatcher for LocalBackendStorageDispatcher {
         Box<dyn Future<Output = Result<(u64, Vec<String>, bool), WritePipelineError>> + Send + 'a>,
     > {
         Box::pin(async move {
+            validate_local_storage_segment("repo_id", repo_id)?;
             let root = {
                 let map = self.node_roots.read().unwrap();
                 map.get(node_id).cloned().ok_or_else(|| {

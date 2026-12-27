@@ -584,6 +584,17 @@ impl FileSystemStorageBackend {
     }
 }
 
+fn is_safe_storage_segment(s: &str) -> bool {
+    !s.is_empty()
+        && s != "."
+        && s != ".."
+        && !s.contains('/')
+        && !s.contains('\\')
+        && !s.contains(':')
+        && !s.contains('\0')
+        && !s.contains("..")
+}
+
 impl StorageBackend for FileSystemStorageBackend {
     fn node_id(&self) -> &str {
         &self.node_id
@@ -643,6 +654,12 @@ impl StorageBackend for FileSystemStorageBackend {
         pack_bytes: &[u8],
         index_bytes: &[u8],
     ) -> Result<()> {
+        if !is_safe_storage_segment(tx_id)
+            || !is_safe_storage_segment(pack_id)
+            || !is_safe_storage_segment(repo_id)
+        {
+            bail!("Invalid tx_id, repo_id, or pack_id in stage_pack");
+        }
         let _guard = self.acquire_writer(None)?;
         let current_epoch = self.get_epoch(repo_id)?;
         OwnershipEpoch(current_epoch).validate(epoch)?;
@@ -656,19 +673,6 @@ impl StorageBackend for FileSystemStorageBackend {
                 pack_checksum,
                 actual_hash
             );
-        }
-
-        let is_safe_segment = |s: &str| {
-            !s.is_empty()
-                && s != "."
-                && s != ".."
-                && !s.contains('/')
-                && !s.contains('\\')
-                && !s.contains('\0')
-                && !s.contains("..")
-        };
-        if !is_safe_segment(tx_id) || !is_safe_segment(pack_id) || !is_safe_segment(repo_id) {
-            bail!("Invalid tx_id, repo_id, or pack_id in stage_pack");
         }
 
         let stage = self.staging_dir(tx_id);
@@ -689,6 +693,9 @@ impl StorageBackend for FileSystemStorageBackend {
         epoch: u64,
         new_generation: u64,
     ) -> Result<()> {
+        if !is_safe_storage_segment(tx_id) || !is_safe_storage_segment(repo_id) {
+            bail!("Invalid tx_id or repo_id in commit_pack");
+        }
         let _guard = self.acquire_writer(Some(new_generation))?;
         let current_epoch = self.get_epoch(repo_id)?;
         OwnershipEpoch(current_epoch).validate(epoch)?;
@@ -701,6 +708,9 @@ impl StorageBackend for FileSystemStorageBackend {
         let pack_id = fs::read_to_string(stage.join("pack_id"))?
             .trim()
             .to_string();
+        if !is_safe_storage_segment(&pack_id) {
+            bail!("Invalid staged pack_id '{}'", pack_id);
+        }
         let spine_dir = self.ensure_repo_dirs(repo_id)?;
         let pack_dir = spine_dir.join("pack");
 
@@ -733,6 +743,9 @@ impl StorageBackend for FileSystemStorageBackend {
     }
 
     fn abort_pack(&self, tx_id: &str) -> Result<()> {
+        if !is_safe_storage_segment(tx_id) {
+            bail!("Invalid tx_id in abort_pack");
+        }
         let _guard = self.acquire_writer(None)?;
         let stage = self.staging_dir(tx_id);
         if stage.exists() {
@@ -749,6 +762,9 @@ impl StorageBackend for FileSystemStorageBackend {
         pack_bytes: &[u8],
         index_bytes: &[u8],
     ) -> Result<()> {
+        if !is_safe_storage_segment(repo_id) || !is_safe_storage_segment(pack_id) {
+            bail!("Invalid repo_id or pack_id in ingest_replicated_pack");
+        }
         let _guard = self.acquire_writer(None)?;
         let actual_hash = blake3::hash(pack_bytes).to_hex().to_string();
         if actual_hash != pack_checksum {

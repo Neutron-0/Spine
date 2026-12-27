@@ -28,6 +28,7 @@ fn is_safe_lease_id(lease_id: &str) -> bool {
         && lease_id != ".."
         && !lease_id.contains('/')
         && !lease_id.contains('\\')
+        && !lease_id.contains(':')
         && !lease_id.contains('\0')
         && !lease_id.contains("..")
 }
