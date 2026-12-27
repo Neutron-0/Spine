@@ -1220,6 +1220,14 @@
 - Added regression tests for relative pointer resolution, unsafe branch rejection, and removal refusal on missing/mismatched pointers.
 - **Verified:** `cargo clippy -p spine-worktree --all-targets -- -D warnings` + `cargo test -p spine-worktree` (12 passed, 0 failed) + `cargo test --workspace` (78 suites, 0 failed).
 
+### Iteration 205 - Preserve File Modes & Symlinks Across Checkout/Status (`spine-worktree`)
+- **Commit:** `Spine` (`c6ccb32`)
+- **Files:** `git-alternative/crates/spine-worktree/src/lib.rs`
+- `execute_switch` now records the committed tree `FileMode` in index entries instead of deriving it from disk, sets executable permissions on Unix, and materializes symlinks from their target-path blob content; existing symlinks are removed before writing so a switch never writes through a link to an outside target, and broken symlinks are detected/removed via `symlink_metadata`. Re-running checkout on unchanged entries also repairs stale index modes.
+- `compute_status` now compares modes for staged changes (index vs HEAD) and unstaged changes (disk vs index, with platform-aware matching on non-Unix), so permission-only/type changes are reported. `metadata_to_stat`, worktree scanning, and single/directory staging now use `symlink_metadata` and store symlink target bytes; on non-Unix, re-staging preserves tracked executable/symlink modes when the filesystem cannot represent them.
+- Added regression tests for executable mode checkout/clean status, staged mode changes, Unix unstaged executable-bit changes, symlink roundtrip staging/checkout, and no write-through on symlink replacement.
+- **Verified:** `cargo clippy -p spine-worktree --all-targets -- -D warnings` + `cargo test -p spine-worktree` (14 passed, 0 failed) + `cargo test --workspace` (78 suites, 0 failed).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
 - **P1:** `spine-web` transactional DB (`better-sqlite3`/Postgres) & content-addressed blob deduplication.
