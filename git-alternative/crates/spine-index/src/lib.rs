@@ -26,6 +26,16 @@ pub enum IndexError {
     ChecksumMismatch,
     #[error("Invalid UTF-8 in index path: {0}")]
     InvalidUtf8(#[from] std::string::FromUtf8Error),
+    #[error("Index contains too many entries to serialize: {0}")]
+    TooManyEntries(usize),
+    #[error("Index path too long to serialize: {actual} bytes (maximum {max})")]
+    PathTooLong { max: usize, actual: usize },
+    #[error("Invalid stage status byte in index: {0}")]
+    InvalidStageStatus(u8),
+    #[error("Duplicate index entry path: {0}")]
+    DuplicatePath(String),
+    #[error("Index contains trailing bytes after entries: expected {expected} content bytes, found {actual}")]
+    TrailingBytes { expected: usize, actual: usize },
     #[error("Core error: {0}")]
     Core(#[from] spine_core::CoreError),
     #[error("I/O error: {0}")]
@@ -41,11 +51,12 @@ pub enum StageStatus {
 }
 
 impl StageStatus {
-    pub fn from_u8(val: u8) -> Self {
+    pub fn from_u8(val: u8) -> Result<Self, IndexError> {
         match val {
-            1 => Self::Staged,
-            2 => Self::Deleted,
-            _ => Self::Clean,
+            0 => Ok(Self::Clean),
+            1 => Ok(Self::Staged),
+            2 => Ok(Self::Deleted),
+            _ => Err(IndexError::InvalidStageStatus(val)),
         }
     }
 }
@@ -105,15 +116,26 @@ impl Index {
     }
 
     /// Serializes index entries into canonical binary format with a trailing BLAKE3 checksum.
-    pub fn serialize(&self) -> Vec<u8> {
-        let mut buf = Vec::with_capacity(14 + self.entries.len() * 88 + 32);
+    pub fn serialize(&self) -> Result<Vec<u8>, IndexError> {
+        let entry_count = u32::try_from(self.entries.len())
+            .map_err(|_| IndexError::TooManyEntries(self.entries.len()))?;
+        let mut buf = Vec::with_capacity(
+            14usize
+                .saturating_add(self.entries.len().saturating_mul(88))
+                .saturating_add(32),
+        );
         buf.extend_from_slice(INDEX_MAGIC);
         buf.extend_from_slice(&INDEX_VERSION.to_le_bytes());
-        buf.extend_from_slice(&(self.entries.len() as u32).to_le_bytes());
+        buf.extend_from_slice(&entry_count.to_le_bytes());
 
         for entry in self.entries.values() {
             let path_bytes = entry.path.as_bytes();
-            buf.extend_from_slice(&(path_bytes.len() as u16).to_le_bytes());
+            let path_len =
+                u16::try_from(path_bytes.len()).map_err(|_| IndexError::PathTooLong {
+                    max: u16::MAX as usize,
+                    actual: path_bytes.len(),
+                })?;
+            buf.extend_from_slice(&path_len.to_le_bytes());
             buf.extend_from_slice(path_bytes);
             buf.extend_from_slice(&entry.mode.as_u32().to_le_bytes());
             buf.extend_from_slice(&entry.file_size.to_le_bytes());
@@ -130,7 +152,7 @@ impl Index {
         let hash = hasher.finalize();
         buf.extend_from_slice(hash.as_bytes());
 
-        buf
+        Ok(buf)
     }
 
     /// Deserializes a binary index buffer, verifying the trailing cryptographic checksum.
@@ -212,9 +234,12 @@ impl Index {
             let object_id = ObjectId::from_bytes(oid_bytes);
             cursor += 32;
 
-            let stage_status = StageStatus::from_u8(content_slice[cursor]);
+            let stage_status = StageStatus::from_u8(content_slice[cursor])?;
             cursor += 1;
 
+            if entries.contains_key(&path) {
+                return Err(IndexError::DuplicatePath(path));
+            }
             entries.insert(
                 path.clone(),
                 IndexEntry {
@@ -230,12 +255,19 @@ impl Index {
             );
         }
 
+        if cursor != content_len {
+            return Err(IndexError::TrailingBytes {
+                expected: cursor,
+                actual: content_len,
+            });
+        }
+
         Ok(Self { entries })
     }
 
     /// Atomically writes the index to disk using a temporary file.
     pub fn save_to_file<P: AsRef<Path>>(&self, path: P) -> Result<(), IndexError> {
-        let data = self.serialize();
+        let data = self.serialize()?;
         spine_core::atomic_write_file(path.as_ref(), &data)?;
         Ok(())
     }
@@ -272,9 +304,91 @@ mod tests {
             stage_status: StageStatus::Staged,
         });
 
-        let serialized = index.serialize();
+        let serialized = index.serialize().unwrap();
         let loaded = Index::deserialize(&serialized).unwrap();
         assert_eq!(index, loaded);
+    }
+
+    fn sample_entry(path: &str) -> IndexEntry {
+        IndexEntry {
+            path: path.into(),
+            mode: FileMode::Regular,
+            file_size: 10,
+            mtime_secs: 100,
+            mtime_nanos: 0,
+            inode: 1,
+            object_id: ObjectId::from_bytes([0x11; 32]),
+            stage_status: StageStatus::Clean,
+        }
+    }
+
+    fn with_valid_checksum(mut content: Vec<u8>) -> Vec<u8> {
+        let hash = blake3::hash(&content);
+        content.extend_from_slice(hash.as_bytes());
+        content
+    }
+
+    #[test]
+    fn test_serialize_rejects_oversized_path() {
+        let mut index = Index::new();
+        index.add_or_update(sample_entry(&"x".repeat(u16::MAX as usize + 1)));
+        let err = index.serialize().unwrap_err();
+        assert!(matches!(err, IndexError::PathTooLong { .. }));
+    }
+
+    #[test]
+    fn test_deserialize_rejects_trailing_bytes() {
+        let mut index = Index::new();
+        index.add_or_update(sample_entry("a.txt"));
+        let mut serialized = index.serialize().unwrap();
+        let checksum = serialized.split_off(serialized.len() - 32);
+        serialized.push(0xAB);
+        serialized.extend_from_slice(&checksum);
+        assert!(matches!(
+            Index::deserialize(&serialized),
+            Err(IndexError::ChecksumMismatch)
+        ));
+
+        let mut content = index.serialize().unwrap();
+        content.truncate(content.len() - 32);
+        content.push(0xAB);
+        let valid = with_valid_checksum(content);
+        assert!(matches!(
+            Index::deserialize(&valid),
+            Err(IndexError::TrailingBytes { .. })
+        ));
+    }
+
+    #[test]
+    fn test_deserialize_rejects_invalid_stage_status() {
+        let mut index = Index::new();
+        index.add_or_update(sample_entry("a.txt"));
+        let mut content = index.serialize().unwrap();
+        content.truncate(content.len() - 32);
+        let status_index = content.len() - 1;
+        content[status_index] = 9;
+        let crafted = with_valid_checksum(content);
+        assert!(matches!(
+            Index::deserialize(&crafted),
+            Err(IndexError::InvalidStageStatus(9))
+        ));
+    }
+
+    #[test]
+    fn test_deserialize_rejects_duplicate_paths() {
+        let mut index = Index::new();
+        index.add_or_update(sample_entry("same.txt"));
+        let mut content = index.serialize().unwrap();
+        content.truncate(content.len() - 32);
+        let entry_start = 14;
+        let entry = content[entry_start..].to_vec();
+        content.extend_from_slice(&entry);
+        content[10..14].copy_from_slice(&2u32.to_le_bytes());
+        let crafted = with_valid_checksum(content);
+        assert!(matches!(
+            Index::deserialize(&crafted),
+            Err(IndexError::DuplicatePath(path)) if path == "same.txt"
+        ));
     }
 
     #[test]
@@ -291,7 +405,7 @@ mod tests {
             stage_status: StageStatus::Clean,
         });
 
-        let mut data = index.serialize();
+        let mut data = index.serialize().unwrap();
         // Tamper with content byte
         data[15] ^= 0xff;
         assert!(matches!(

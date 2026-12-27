@@ -68,7 +68,7 @@ fn bench_index_serialization(c: &mut Criterion) {
         });
     }
 
-    let bytes = index.serialize();
+    let bytes = index.serialize().unwrap();
     group.throughput(Throughput::Elements(1000));
 
     group.bench_function("serialize_1000_entries", |b| {

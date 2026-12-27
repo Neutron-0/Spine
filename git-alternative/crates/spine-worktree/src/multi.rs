@@ -193,7 +193,7 @@ pub fn add_worktree<P: AsRef<Path>, S: ObjectStore>(
 
     // Write empty or clean index
     let mut index = Index::new();
-    let index_bytes = index.serialize();
+    let index_bytes = index.serialize()?;
     spine_core::atomic_write_file(&wt_spine_dir.join("index"), &index_bytes)?;
 
     // Write worktree.json metadata
