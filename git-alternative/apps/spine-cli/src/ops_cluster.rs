@@ -18,11 +18,6 @@ pub async fn send_coordinator_rpc(
     addr: &str,
     req: &ClusterRpcRequest,
 ) -> Result<ClusterRpcResponse> {
-    let mut stream = tokio::time::timeout(COORDINATOR_RPC_TIMEOUT, TcpStream::connect(addr))
-        .await
-        .with_context(|| format!("Timed out connecting to coordinator at {}", addr))?
-        .with_context(|| format!("Connecting to coordinator at {}", addr))?;
-
     let req_bytes = req.to_bytes()?;
     if req_bytes.is_empty()
         || req_bytes.len() > spine_cluster::protocol::MAX_CLUSTER_RPC_FRAME_BYTES
@@ -34,6 +29,11 @@ pub async fn send_coordinator_rpc(
         );
     }
     let req_len = (req_bytes.len() as u32).to_be_bytes();
+
+    let mut stream = tokio::time::timeout(COORDINATOR_RPC_TIMEOUT, TcpStream::connect(addr))
+        .await
+        .with_context(|| format!("Timed out connecting to coordinator at {}", addr))?
+        .with_context(|| format!("Connecting to coordinator at {}", addr))?;
     let resp_body = tokio::time::timeout(COORDINATOR_RPC_TIMEOUT, async {
         stream.write_all(&req_len).await?;
         stream.write_all(&req_bytes).await?;
