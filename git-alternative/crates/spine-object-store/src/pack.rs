@@ -45,6 +45,8 @@ pub enum PackError {
     },
     #[error("Invalid record type: {0}")]
     InvalidRecordType(u8),
+    #[error("Record payload size mismatch: header declares {expected} bytes, actual {actual}")]
+    SizeMismatch { expected: u64, actual: u64 },
     #[error("Packfile truncated or unexpected EOF")]
     UnexpectedEof,
 }
@@ -362,6 +364,13 @@ impl PackReader {
             }
         };
 
+        if uncompressed.len() as u64 != orig_len {
+            return Err(PackError::SizeMismatch {
+                expected: orig_len,
+                actual: uncompressed.len() as u64,
+            });
+        }
+
         // Full cryptographic domain-separated hash verification
         let computed = ObjectId::compute(self.algorithm, object_type, &uncompressed);
         if computed != expected_oid {
@@ -415,13 +424,21 @@ impl PackReader {
             if stored_len > MAX_OBJECT_SIZE {
                 return Err(PackError::ObjectTooLarge(stored_len));
             }
-            if current_offset + (RECORD_HEADER_SIZE as u64) + stored_len > payload_len {
+            let stored_len_usize =
+                usize::try_from(stored_len).map_err(|_| PackError::ObjectTooLarge(stored_len))?;
+            let orig_len_usize =
+                usize::try_from(orig_len).map_err(|_| PackError::ObjectTooLarge(orig_len))?;
+            let record_end = current_offset
+                .checked_add(RECORD_HEADER_SIZE as u64)
+                .and_then(|end| end.checked_add(stored_len))
+                .ok_or(PackError::UnexpectedEof)?;
+            if record_end > payload_len {
                 return Err(PackError::UnexpectedEof);
             }
             let expected_oid = ObjectId::from_bytes(rec_hdr[20..52].try_into().unwrap());
             let expected_payload_check = &rec_hdr[52..68];
 
-            let mut stored_payload = vec![0u8; stored_len as usize];
+            let mut stored_payload = vec![0u8; stored_len_usize];
             read_exact_at_pos(
                 &self.file,
                 &mut stored_payload,
@@ -436,7 +453,7 @@ impl PackReader {
 
             let uncompressed = match compression_mode {
                 0 => stored_payload,
-                1 => crate::zstd_decompress(&stored_payload, Some(orig_len as usize))
+                1 => crate::zstd_decompress(&stored_payload, Some(orig_len_usize))
                     .map_err(PackError::Decompression)?,
                 other => {
                     return Err(PackError::Decompression(format!(
@@ -446,6 +463,13 @@ impl PackReader {
                 }
             };
 
+            if uncompressed.len() as u64 != orig_len {
+                return Err(PackError::SizeMismatch {
+                    expected: orig_len,
+                    actual: uncompressed.len() as u64,
+                });
+            }
+
             let computed = ObjectId::compute(self.algorithm, object_type, &uncompressed);
             if computed != expected_oid {
                 return Err(PackError::HashMismatch {
@@ -454,7 +478,7 @@ impl PackReader {
                 });
             }
 
-            current_offset += (RECORD_HEADER_SIZE as u64) + stored_len;
+            current_offset = record_end;
             pos = current_offset;
             verified_count += 1;
         }
@@ -486,27 +510,69 @@ impl PackReader {
     /// Scans the packfile and extracts metadata entries to construct a `.spidx` index.
     pub fn scan_index_entries(&mut self) -> Result<Vec<crate::pack_index::IndexEntry>, PackError> {
         let file_len = self.file.metadata()?.len();
+        if file_len < (PACK_HEADER_SIZE + PACK_TRAILER_SIZE) as u64 {
+            return Err(PackError::UnexpectedEof);
+        }
         let payload_len = file_len - (PACK_TRAILER_SIZE as u64);
-        let mut current_offset = PACK_HEADER_SIZE as u64;
-        let mut entries = Vec::with_capacity(self.object_count as usize);
+        let max_records = payload_len
+            .saturating_sub(PACK_HEADER_SIZE as u64)
+            / (RECORD_HEADER_SIZE as u64);
+        let capacity = (self.object_count as u64).min(max_records) as usize;
 
-        while current_offset < payload_len && entries.len() < self.object_count as usize {
+        let mut current_offset = PACK_HEADER_SIZE as u64;
+        let mut entries = Vec::with_capacity(capacity);
+
+        while entries.len() < self.object_count as usize {
+            let record_header_end = current_offset
+                .checked_add(RECORD_HEADER_SIZE as u64)
+                .ok_or(PackError::UnexpectedEof)?;
+            if record_header_end > payload_len {
+                return Err(PackError::UnexpectedEof);
+            }
+
             self.file.seek(SeekFrom::Start(current_offset))?;
             let mut rec_hdr = [0u8; RECORD_HEADER_SIZE];
             self.file.read_exact(&mut rec_hdr)?;
 
+            let obj_type_byte = rec_hdr[0];
+            ObjectType::from_u8(obj_type_byte)
+                .map_err(|_| PackError::InvalidRecordType(obj_type_byte))?;
+            let compression_mode = rec_hdr[1];
+            if compression_mode > 1 {
+                return Err(PackError::Decompression(format!(
+                    "Unknown compression mode: {}",
+                    compression_mode
+                )));
+            }
+
             let orig_len = u64::from_le_bytes(rec_hdr[4..12].try_into().unwrap());
+            if orig_len > MAX_OBJECT_SIZE {
+                return Err(PackError::ObjectTooLarge(orig_len));
+            }
             let stored_len = u64::from_le_bytes(rec_hdr[12..20].try_into().unwrap());
+            if stored_len > MAX_OBJECT_SIZE {
+                return Err(PackError::ObjectTooLarge(stored_len));
+            }
+            let record_end = record_header_end
+                .checked_add(stored_len)
+                .ok_or(PackError::UnexpectedEof)?;
+            if record_end > payload_len {
+                return Err(PackError::UnexpectedEof);
+            }
+            let stored_len_u32 = u32::try_from(stored_len)
+                .map_err(|_| PackError::ObjectTooLarge(stored_len))?;
+            let orig_len_u32 =
+                u32::try_from(orig_len).map_err(|_| PackError::ObjectTooLarge(orig_len))?;
             let oid = ObjectId::from_bytes(rec_hdr[20..52].try_into().unwrap());
 
             entries.push(crate::pack_index::IndexEntry {
                 id: oid,
                 offset: current_offset,
-                stored_len: stored_len as u32,
-                orig_len: orig_len as u32,
+                stored_len: stored_len_u32,
+                orig_len: orig_len_u32,
             });
 
-            current_offset += (RECORD_HEADER_SIZE as u64) + stored_len;
+            current_offset = record_end;
         }
 
         Ok(entries)

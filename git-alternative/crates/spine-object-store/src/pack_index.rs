@@ -206,19 +206,27 @@ impl PackIndexReader {
         }
 
         // 3. Read sorted ObjectIds
-        let mut oids_bytes = vec![0u8; (object_count as usize) * 32];
+        let entry_count =
+            usize::try_from(object_count).map_err(|_| PackIndexError::UnexpectedEof)?;
+        let oids_len = entry_count
+            .checked_mul(32)
+            .ok_or(PackIndexError::UnexpectedEof)?;
+        let mut oids_bytes = vec![0u8; oids_len];
         file.read_exact(&mut oids_bytes)?;
-        let mut sorted_ids = Vec::with_capacity(object_count as usize);
-        for i in 0..(object_count as usize) {
+        let mut sorted_ids = Vec::with_capacity(entry_count);
+        for i in 0..entry_count {
             let chunk = &oids_bytes[i * 32..i * 32 + 32];
             sorted_ids.push(ObjectId::from_bytes(chunk.try_into().unwrap()));
         }
 
         // 4. Read offsets and sizes
-        let mut meta_bytes = vec![0u8; (object_count as usize) * 16];
+        let meta_len = entry_count
+            .checked_mul(16)
+            .ok_or(PackIndexError::UnexpectedEof)?;
+        let mut meta_bytes = vec![0u8; meta_len];
         file.read_exact(&mut meta_bytes)?;
-        let mut offsets_and_sizes = Vec::with_capacity(object_count as usize);
-        for i in 0..(object_count as usize) {
+        let mut offsets_and_sizes = Vec::with_capacity(entry_count);
+        for i in 0..entry_count {
             let chunk = &meta_bytes[i * 16..i * 16 + 16];
             let offset = u64::from_le_bytes(chunk[0..8].try_into().unwrap());
             let stored_len = u32::from_le_bytes(chunk[8..12].try_into().unwrap());
@@ -240,6 +248,29 @@ impl PackIndexReader {
 
         let mut cumulative_hash = [0u8; 28];
         cumulative_hash.copy_from_slice(&trailer[4..32]);
+
+        // 6. Validate that object IDs are strictly sorted and that the fanout
+        // table matches the actual ID prefixes.
+        for pair in sorted_ids.windows(2) {
+            if pair[1] <= pair[0] {
+                return Err(PackIndexError::UnorderedEntries);
+            }
+        }
+        let mut expected_fanout = [0u32; FANOUT_ENTRIES];
+        for id in &sorted_ids {
+            let prefix = id.as_bytes()[0] as usize;
+            expected_fanout[prefix] = expected_fanout[prefix]
+                .checked_add(1)
+                .ok_or(PackIndexError::UnorderedEntries)?;
+        }
+        for i in 1..FANOUT_ENTRIES {
+            expected_fanout[i] = expected_fanout[i]
+                .checked_add(expected_fanout[i - 1])
+                .ok_or(PackIndexError::UnorderedEntries)?;
+        }
+        if fanout != expected_fanout {
+            return Err(PackIndexError::UnorderedEntries);
+        }
 
         Ok(Self {
             path,
@@ -294,6 +325,11 @@ impl PackIndexReader {
     pub fn verify_integrity(&self) -> Result<(), PackIndexError> {
         let mut file = File::open(&self.path)?;
         let file_len = file.metadata()?.len();
+        let expected_len = (INDEX_HEADER_SIZE + FANOUT_SIZE + INDEX_TRAILER_SIZE) as u64
+            + (self.object_count as u64) * 48;
+        if file_len != expected_len {
+            return Err(PackIndexError::UnexpectedEof);
+        }
         let payload_len = file_len - (INDEX_TRAILER_SIZE as u64);
 
         file.seek(SeekFrom::Start(0))?;

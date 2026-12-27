@@ -431,6 +431,140 @@ mod tests {
     }
 
     #[test]
+    fn test_pack_scan_and_read_reject_corrupt_record_lengths() {
+        let temp = tempdir().unwrap();
+        let spk = temp.path().join("corrupt.spk");
+        let algo = HashAlgorithm::Blake3;
+        let payload = b"small payload";
+        let oid = ObjectId::compute(algo, ObjectType::Blob, payload);
+        let mut writer = PackWriter::new(&spk, algo, 1, 3).unwrap();
+        writer.append_object(&oid, ObjectType::Blob, payload).unwrap();
+        writer.finish().unwrap();
+
+        let mut raw = fs::read(&spk).unwrap();
+        let stored_len_off = crate::pack::PACK_HEADER_SIZE + 12;
+        raw[stored_len_off..stored_len_off + 8].copy_from_slice(&100_000u64.to_le_bytes());
+        fs::write(&spk, &raw).unwrap();
+
+        let mut reader = PackReader::open(&spk).unwrap();
+        assert!(matches!(
+            reader.scan_index_entries(),
+            Err(PackError::UnexpectedEof)
+        ));
+        assert!(matches!(
+            reader.read_object_at(crate::pack::PACK_HEADER_SIZE as u64),
+            Err(PackError::UnexpectedEof)
+        ));
+        assert!(matches!(
+            reader.verify_integrity(),
+            Err(PackError::UnexpectedEof)
+        ));
+    }
+
+    #[test]
+    fn test_pack_scan_rejects_truncated_record_count() {
+        let temp = tempdir().unwrap();
+        let spk = temp.path().join("truncated.spk");
+        let algo = HashAlgorithm::Blake3;
+        let payload = b"only one record";
+        let oid = ObjectId::compute(algo, ObjectType::Blob, payload);
+        let mut writer = PackWriter::new(&spk, algo, 2, 3).unwrap();
+        writer.append_object(&oid, ObjectType::Blob, payload).unwrap();
+        writer.finish().unwrap();
+
+        let mut reader = PackReader::open(&spk).unwrap();
+        assert!(matches!(
+            reader.scan_index_entries(),
+            Err(PackError::UnexpectedEof)
+        ));
+        assert!(matches!(
+            reader.verify_integrity(),
+            Err(PackError::UnexpectedEof)
+        ));
+    }
+
+    #[test]
+    fn test_pack_read_rejects_orig_len_mismatch() {
+        let temp = tempdir().unwrap();
+        let spk = temp.path().join("sizemismatch.spk");
+        let algo = HashAlgorithm::Blake3;
+        let payload = b"short raw payload";
+        let oid = ObjectId::compute(algo, ObjectType::Blob, payload);
+        let mut writer = PackWriter::new(&spk, algo, 1, 3).unwrap();
+        writer.append_object(&oid, ObjectType::Blob, payload).unwrap();
+        writer.finish().unwrap();
+
+        let mut raw = fs::read(&spk).unwrap();
+        let orig_len_off = crate::pack::PACK_HEADER_SIZE + 4;
+        raw[orig_len_off..orig_len_off + 8]
+            .copy_from_slice(&(payload.len() as u64 + 1).to_le_bytes());
+        fs::write(&spk, &raw).unwrap();
+
+        let reader = PackReader::open(&spk).unwrap();
+        assert!(matches!(
+            reader.read_object_at(crate::pack::PACK_HEADER_SIZE as u64),
+            Err(PackError::SizeMismatch { expected, actual })
+                if expected == payload.len() as u64 + 1 && actual == payload.len() as u64
+        ));
+        assert!(matches!(
+            reader.verify_integrity(),
+            Err(PackError::SizeMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn test_pack_index_open_rejects_unsorted_ids_and_bad_fanout() {
+        let temp = tempdir().unwrap();
+        let spidx = temp.path().join("test.spidx");
+        let algo = HashAlgorithm::Blake3;
+        let entries: Vec<IndexEntry> = (0..4u8)
+            .map(|i| IndexEntry {
+                id: ObjectId::compute(algo, ObjectType::Blob, &[i, 1, 2]),
+                offset: i as u64 * 100,
+                stored_len: 10,
+                orig_len: 10,
+            })
+            .collect();
+        PackIndexWriter::write_index(&spidx, algo, entries).unwrap();
+        let raw = fs::read(&spidx).unwrap();
+
+        // Swap the first two sorted object IDs.
+        let mut swapped = raw.clone();
+        let ids_start = crate::pack_index::INDEX_HEADER_SIZE + crate::pack_index::FANOUT_SIZE;
+        let first = swapped[ids_start..ids_start + 32].to_vec();
+        let second = swapped[ids_start + 32..ids_start + 64].to_vec();
+        swapped[ids_start..ids_start + 32].copy_from_slice(&second);
+        swapped[ids_start + 32..ids_start + 64].copy_from_slice(&first);
+        let swapped_path = temp.path().join("swapped.spidx");
+        fs::write(&swapped_path, swapped).unwrap();
+        assert!(matches!(
+            PackIndexReader::open(&swapped_path),
+            Err(PackIndexError::UnorderedEntries)
+        ));
+
+        // Corrupt the last fanout bucket so it no longer matches ID prefixes.
+        let mut bad_fanout = raw.clone();
+        let last_fanout = crate::pack_index::INDEX_HEADER_SIZE + 255 * 4;
+        bad_fanout[last_fanout..last_fanout + 4].copy_from_slice(&999u32.to_le_bytes());
+        let bad_path = temp.path().join("badfan.spidx");
+        fs::write(&bad_path, bad_fanout).unwrap();
+        assert!(matches!(
+            PackIndexReader::open(&bad_path),
+            Err(PackIndexError::UnorderedEntries)
+        ));
+
+        // Truncating the file after open must fail cleanly in verify_integrity.
+        let idx = PackIndexReader::open(&spidx).unwrap();
+        let truncated_len = raw.len() as u64 - 40;
+        let file = fs::OpenOptions::new().write(true).open(&spidx).unwrap();
+        file.set_len(truncated_len).unwrap();
+        assert!(matches!(
+            idx.verify_integrity(),
+            Err(PackIndexError::UnexpectedEof)
+        ));
+    }
+
+    #[test]
     fn test_repack_loose_to_pack_and_composite_read() {
         let temp = tempdir().unwrap();
         let store = CompositeObjectStore::new(temp.path(), HashAlgorithm::Blake3, 3).unwrap();
