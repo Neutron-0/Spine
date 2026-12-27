@@ -238,6 +238,15 @@ pub fn merge_3way_text(base: &str, ours: &str, theirs: &str) -> TextMergeResult 
         return TextMergeResult::Clean(ours.to_string());
     }
 
+    // Track trailing-newline changes separately because line diffs ignore the final newline.
+    // If only one side changed the newline status, take that side; otherwise both sides agree
+    // (or neither changed it).
+    let ends_with_newline = if ours.ends_with('\n') == base.ends_with('\n') {
+        theirs.ends_with('\n')
+    } else {
+        ours.ends_with('\n')
+    };
+
     let diff_ours = compute_line_diff(base, ours);
     let diff_theirs = compute_line_diff(base, theirs);
 
@@ -361,6 +370,10 @@ pub fn merge_3way_text(base: &str, ours: &str, theirs: &str) -> TextMergeResult 
         }
 
         cursor = group_end;
+    }
+
+    if !has_conflict && !ends_with_newline && out.ends_with('\n') {
+        out.pop();
     }
 
     if has_conflict {

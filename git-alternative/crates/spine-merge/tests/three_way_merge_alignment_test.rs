@@ -43,6 +43,65 @@ fn test_both_insert_different_locations() {
 }
 
 #[test]
+fn test_clean_merge_preserves_missing_trailing_newline() {
+    let base = "line 1\nline 2\nline 3";
+    let ours = "line 1 modified by ours\nline 2\nline 3";
+    let theirs = "line 1\nline 2\nline 3 modified by theirs";
+
+    let result = merge_3way_text(base, ours, theirs);
+    match result {
+        TextMergeResult::Clean(merged) => {
+            assert_eq!(
+                merged,
+                "line 1 modified by ours\nline 2\nline 3 modified by theirs"
+            );
+            assert!(!merged.ends_with('\n'));
+        }
+        TextMergeResult::Conflict(text) => {
+            panic!("Expected clean merge, got conflict:\n{}", text);
+        }
+    }
+}
+
+#[test]
+fn test_clean_merge_preserves_trailing_newline() {
+    let base = "line 1\nline 2\nline 3\n";
+    let ours = "line 1 modified by ours\nline 2\nline 3\n";
+    let theirs = "line 1\nline 2\nline 3 modified by theirs\n";
+
+    let result = merge_3way_text(base, ours, theirs);
+    match result {
+        TextMergeResult::Clean(merged) => {
+            assert_eq!(
+                merged,
+                "line 1 modified by ours\nline 2\nline 3 modified by theirs\n"
+            );
+            assert!(merged.ends_with('\n'));
+        }
+        TextMergeResult::Conflict(text) => {
+            panic!("Expected clean merge, got conflict:\n{}", text);
+        }
+    }
+}
+
+#[test]
+fn test_clean_merge_applies_one_sided_trailing_newline_change() {
+    let base = "a\nb";
+    let ours = "A\nb";
+    let theirs = "a\nb\n";
+
+    let result = merge_3way_text(base, ours, theirs);
+    match result {
+        TextMergeResult::Clean(merged) => {
+            assert_eq!(merged, "A\nb\n");
+        }
+        TextMergeResult::Conflict(text) => {
+            panic!("Expected clean merge, got conflict:\n{}", text);
+        }
+    }
+}
+
+#[test]
 fn test_adjacent_line_independent_edits_clean_merge() {
     let base = "line 1\nline 2\nline 3\n";
     let ours = "line 1 modified by ours\nline 2\nline 3\n";
