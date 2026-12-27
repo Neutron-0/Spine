@@ -1062,10 +1062,22 @@
 - **Verified:** `cargo clippy -p spine-cli --all-targets -- -D warnings` + `cargo test -p spine-cli` (exit 0).
 
 ### Iteration 180 — Lease ID Validation & Atomic Disk Lease Persistence (`spine-artifact`)
-- **Commit:** `Spine` (committed)
+- **Commit:** `Spine` (`ae3d8b2`)
 - **Files:** `git-alternative/crates/spine-artifact/src/gc.rs`
 - Added `is_safe_lease_id` validation to `write_disk_lease` and `remove_disk_lease` to block empty/traversal `lease_id`s, and switched `write_disk_lease` from `fs::write` + `fs::rename` to `spine_core::atomic_write_file`.
 - **Verified:** `cargo clippy -p spine-artifact --all-targets -- -D warnings` + `cargo test -p spine-artifact` (14 passed, 0 failed).
+
+### Iteration 181 — Clipboard Availability Guard (`home-feed.tsx`)
+- **Commit:** `spine-web` (`b80738f`)
+- **Files:** `spine-web/src/components/home-feed.tsx`
+- Guarded `navigator.clipboard?.writeText` in `copyToClipboard` when running outside secure/clipboard-enabled contexts.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 182 — Clipboard Availability Guards (`code-viewer.tsx`, `commit-diff-view.tsx`, `cli/page.tsx`)
+- **Commit:** `spine-web` (committed)
+- **Files:** `spine-web/src/components/code-viewer.tsx`, `spine-web/src/components/commit-diff-view.tsx`, `spine-web/src/app/cli/page.tsx`
+- Guarded `navigator.clipboard?.writeText` across `copyCode`, `copySha`, and `copyText` when running outside secure/clipboard-enabled contexts.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).

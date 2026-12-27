@@ -2959,10 +2959,11 @@ pub async fn cli_main() -> Result<()> {
                 println!("Transaction History ({} operations):", records.len());
                 for r in records {
                     let dt = Utc.timestamp_nanos(r.timestamp_nanos);
+                    let short_tx: String = r.id.chars().take(8).collect();
                     println!(
                         "  [{:04}] {} | {} | {:?} | {:?} | {}",
                         r.sequence,
-                        &r.id[..8],
+                        short_tx,
                         dt.format("%Y-%m-%d %H:%M:%S"),
                         r.kind,
                         r.status,
@@ -2995,9 +2996,10 @@ pub async fn cli_main() -> Result<()> {
                 capture_snapshot(&head_spine_dir, &resolve_head(&head_spine_dir)?, &store)?;
             journal.commit_transaction(&tx.id, after_snap)?;
 
+            let short_undo: String = to_undo.id.chars().take(8).collect();
             println!(
                 "Undid operation {}: {}",
-                &to_undo.id[..8],
+                short_undo,
                 to_undo.description
             );
         }
@@ -3038,9 +3040,10 @@ pub async fn cli_main() -> Result<()> {
                 capture_snapshot(&head_spine_dir, &resolve_head(&head_spine_dir)?, &store)?;
             journal.commit_transaction(&tx.id, after_snap)?;
 
+            let short_redo: String = to_redo.id.chars().take(8).collect();
             println!(
                 "Redid operation {}: {}",
-                &to_redo.id[..8],
+                short_redo,
                 to_redo.description
             );
         }

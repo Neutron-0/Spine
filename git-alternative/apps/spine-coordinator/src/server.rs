@@ -194,8 +194,12 @@ async fn handle_coordinator_connection(
                                 e
                             ))
                         } else {
-                            let node_id = format!("node-{}", &enroll_req.public_key_hex[..8]);
-                            let fingerprint = format!("fp:{}", &enroll_req.public_key_hex[..12]);
+                            let node_prefix: String =
+                                enroll_req.public_key_hex.chars().take(8).collect();
+                            let fp_prefix: String =
+                                enroll_req.public_key_hex.chars().take(12).collect();
+                            let node_id = format!("node-{}", node_prefix);
+                            let fingerprint = format!("fp:{}", fp_prefix);
 
                             let mut info = StorageNodeInfo::new(
                                 node_id.clone(),
