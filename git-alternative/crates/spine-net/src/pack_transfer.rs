@@ -11,11 +11,13 @@ use spine_protocol::{
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::Path;
+use std::time::Duration;
 use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncWrite};
 use uuid::Uuid;
 
 pub const PACK_CHUNK_SIZE: usize = 64 * 1024; // 64 KB
+const PACK_FRAME_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Error, Debug)]
 pub enum TransferError {
@@ -45,7 +47,12 @@ pub fn create_pack_file(
         fs::create_dir_all(parent)?;
     }
 
-    let count = objects.len() as u32;
+    let count = u32::try_from(objects.len()).map_err(|_| {
+        TransferError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Pack object count exceeds u32::MAX",
+        ))
+    })?;
     let mut writer = PackWriter::new(output_path, store.algorithm(), count, 3)?;
 
     for oid in objects {
@@ -81,7 +88,14 @@ pub async fn send_pack_file<W: AsyncWrite + Unpin>(
         sent_bytes += n as u64;
         let chunk = buffer[..n].to_vec();
         let frame = Frame::new(FrameType::PackData, chunk)?;
-        frame.write_to_async(&mut writer).await?;
+        tokio::time::timeout(PACK_FRAME_TIMEOUT, frame.write_to_async(&mut writer))
+            .await
+            .map_err(|_| {
+                TransferError::Io(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "Timed out writing PACK_DATA frame",
+                ))
+            })??;
 
         // Emit progress frame occasionally
         if sent_bytes % (512 * 1024) < (PACK_CHUNK_SIZE as u64) || sent_bytes == total_bytes {
@@ -92,7 +106,14 @@ pub async fn send_pack_file<W: AsyncWrite + Unpin>(
                 message: format!("Transferred {} / {} bytes", sent_bytes, total_bytes),
             };
             let prog_frame = progress.to_frame()?;
-            prog_frame.write_to_async(&mut writer).await?;
+            tokio::time::timeout(PACK_FRAME_TIMEOUT, prog_frame.write_to_async(&mut writer))
+                .await
+                .map_err(|_| {
+                    TransferError::Io(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "Timed out writing PACK_PROGRESS frame",
+                    ))
+                })??;
         }
     }
 
@@ -102,7 +123,14 @@ pub async fn send_pack_file<W: AsyncWrite + Unpin>(
         object_count,
     };
     let end_frame = end_msg.to_frame()?;
-    end_frame.write_to_async(&mut writer).await?;
+    tokio::time::timeout(PACK_FRAME_TIMEOUT, end_frame.write_to_async(&mut writer))
+        .await
+        .map_err(|_| {
+            TransferError::Io(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "Timed out writing PACK_END frame",
+            ))
+        })??;
 
     Ok(())
 }
@@ -127,7 +155,14 @@ pub async fn receive_and_ingest_pack<R: AsyncRead + Unpin>(
     let receive_res: Result<(), TransferError> = async {
         let out = temp_file.as_mut().expect("temp_file initialized");
         loop {
-            let frame = Frame::read_from_async(&mut reader).await?;
+            let frame = tokio::time::timeout(PACK_FRAME_TIMEOUT, Frame::read_from_async(&mut reader))
+                .await
+                .map_err(|_| {
+                    TransferError::Io(std::io::Error::new(
+                        std::io::ErrorKind::TimedOut,
+                        "Timed out reading pack transfer frame",
+                    ))
+                })??;
             match frame.header.frame_type {
                 FrameType::PackData => {
                     out.write_all(&frame.payload)?;

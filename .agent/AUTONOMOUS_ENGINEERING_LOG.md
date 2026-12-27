@@ -987,9 +987,15 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 168 — Client I/O Timeouts & Pack Cleanup in `spine-net` (`client.rs`)
-- **Commit:** `Spine` (`<pending>`)
+- **Commit:** `Spine` (`5bc01c0`)
 - **Files:** `git-alternative/crates/spine-net/src/client.rs`
 - Added 30s `CLIENT_IO_TIMEOUT` around TCP connect, TLS handshake, and SPWP control frames (`HELLO_ACK`, `AUTH_CHALLENGE`, `AUTH_RESULT`, `REPO_INFO`, `REF_ADVERTISE`, `FETCH_PLAN`, `REF_UPDATE_RES`), 300s `CLIENT_TRANSFER_TIMEOUT` around pack transfers, and guaranteed `tmp_pack_path` cleanup on `push` errors.
+- **Verified:** `cargo clippy -p spine-net --all-targets -- -D warnings` + `cargo test -p spine-net` (15 passed, 0 failed).
+
+### Iteration 169 — Pack Transfer Frame Timeouts & Checked Count (`pack_transfer.rs`)
+- **Commit:** `Spine` (`<pending>`)
+- **Files:** `git-alternative/crates/spine-net/src/pack_transfer.rs`
+- Added 30s `PACK_FRAME_TIMEOUT` around frame writes in `send_pack_file` and frame reads in `receive_and_ingest_pack`, and checked `u32::try_from(objects.len())` in `create_pack_file`.
 - **Verified:** `cargo clippy -p spine-net --all-targets -- -D warnings` + `cargo test -p spine-net` (15 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
