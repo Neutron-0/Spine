@@ -215,7 +215,11 @@ fn myers_diff_slice_inner(
         for line in a_mid {
             out.push(DiffOp::Deletion((*line).to_string()));
         }
-    } else if a_mid.len() * b_mid.len() <= 64 * 64 {
+    } else if a_mid
+        .len()
+        .checked_mul(b_mid.len())
+        .is_some_and(|product| product <= 64 * 64)
+    {
         let an = a_mid.len();
         let bm = b_mid.len();
         let mut dp = vec![0usize; (an + 1) * (bm + 1)];
@@ -223,11 +227,11 @@ fn myers_diff_slice_inner(
 
         for i in 0..an {
             for j in 0..bm {
-                if a_mid[i] == b_mid[j] {
-                    dp[idx(i + 1, j + 1)] = dp[idx(i, j)] + 1;
+                dp[idx(i + 1, j + 1)] = if a_mid[i] == b_mid[j] {
+                    dp[idx(i, j)] + 1
                 } else {
-                    dp[idx(i + 1, j + 1)] = dp[idx(i, j)].max(dp[idx(i, j + 1)]);
-                }
+                    dp[idx(i, j + 1)].max(dp[idx(i + 1, j)])
+                };
             }
         }
 
@@ -251,8 +255,18 @@ fn myers_diff_slice_inner(
         out.extend(local_ops);
     } else {
         let (split_a, split_b) = find_middle_snake(a_mid, b_mid, scratch);
-        myers_diff_slice_inner(&a_mid[..split_a], &b_mid[..split_b], out, scratch);
-        myers_diff_slice_inner(&a_mid[split_a..], &b_mid[split_b..], out, scratch);
+        if (split_a == 0 && split_b == 0) || (split_a == a_mid.len() && split_b == b_mid.len()) {
+            // Defensive progress guarantee: never recurse on an unchanged range.
+            for line in a_mid {
+                out.push(DiffOp::Deletion((*line).to_string()));
+            }
+            for line in b_mid {
+                out.push(DiffOp::Addition((*line).to_string()));
+            }
+        } else {
+            myers_diff_slice_inner(&a_mid[..split_a], &b_mid[..split_b], out, scratch);
+            myers_diff_slice_inner(&a_mid[split_a..], &b_mid[split_b..], out, scratch);
+        }
     }
 
     // Emit suffix
@@ -266,74 +280,105 @@ fn find_middle_snake(a: &[&str], b: &[&str], scratch: &mut MyersScratch) -> (usi
     let m = b.len() as isize;
     let max = n + m;
     let delta = n - m;
-    let odd = (delta & 1) != 0;
+    let odd = delta % 2 != 0;
 
-    let size = (2 * max + 1) as usize;
+    // One extra sentinel slot on each side lets neighbor reads at k +/- 1 stay in bounds.
+    let size = (2 * max + 3) as usize;
     scratch.vf.clear();
-    scratch.vf.resize(size, 0);
+    scratch.vf.resize(size, -1);
     scratch.vr.clear();
-    scratch.vr.resize(size, 0);
+    scratch.vr.resize(size, -1);
     let vf = &mut scratch.vf;
-    let vr = &mut scratch.vr;
+    let vr = &mut scratch.vr; // reverse-space furthest x' values indexed by reverse diagonal j
 
-    let offset = max as usize;
+    let offset = max + 1;
+    let index = |diag: isize| (offset + diag) as usize;
 
-    vf[offset + 1] = 0;
-    vr[offset + (delta as usize) - 1] = n;
+    vf[index(1)] = 0;
+    vr[index(1)] = 0;
 
     let max_d = (max + 1) / 2;
 
     for d in 0..=max_d {
-        for k in (-d..=d).step_by(2) {
-            let mut x = if k == -d
-                || (k != d && vf[offset + (k - 1) as usize] < vf[offset + (k + 1) as usize])
-            {
-                vf[offset + (k + 1) as usize]
+        // Forward pass: k is the absolute diagonal x - y.
+        let lo = -(d - 2 * (d - m).max(0));
+        let hi = d.min(n);
+        let mut k = lo;
+        while k <= hi {
+            let x = if k == -d || (k != d && vf[index(k - 1)] < vf[index(k + 1)]) {
+                vf[index(k + 1)]
             } else {
-                vf[offset + (k - 1) as usize] + 1
+                vf[index(k - 1)] + 1
             };
-            let mut y = x - k;
-
+            let y = x - k;
+            if x < 0 || y < 0 || x > n || y > m {
+                vf[index(k)] = -1;
+                k += 2;
+                continue;
+            }
+            let mut x = x;
+            let mut y = y;
             while x < n && y < m && a[x as usize] == b[y as usize] {
                 x += 1;
                 y += 1;
             }
+            vf[index(k)] = x;
 
-            vf[offset + k as usize] = x;
-
-            if odd
-                && (k - delta).abs() <= (d - 1)
-                && vf[offset + k as usize] >= vr[offset + k as usize]
-            {
-                return (x as usize, y as usize);
+            if odd {
+                let j = delta - k;
+                if j.abs() < d {
+                    let rev_xp = vr[index(j)];
+                    if rev_xp >= 0 {
+                        let rev_x = n - rev_xp;
+                        if x >= rev_x {
+                            return (x as usize, y as usize);
+                        }
+                    }
+                }
             }
+            k += 2;
         }
 
-        for k in (-d..=d).step_by(2) {
-            let kr = k + delta;
-            let mut x = if k == -d
-                || (k != d && vr[offset + (kr + 1) as usize] <= vr[offset + (kr - 1) as usize])
-            {
-                vr[offset + (kr - 1) as usize]
+        // Reverse pass over reversed coordinates: x' measures distance from the respective ends.
+        let mut j = lo;
+        while j <= hi {
+            let xp = if j == -d || (j != d && vr[index(j - 1)] < vr[index(j + 1)]) {
+                vr[index(j + 1)]
             } else {
-                vr[offset + (kr + 1) as usize] - 1
+                vr[index(j - 1)] + 1
             };
-            let mut y = x - kr;
-
-            while x > 0 && y > 0 && a[(x - 1) as usize] == b[(y - 1) as usize] {
-                x -= 1;
-                y -= 1;
+            let yp = xp - j;
+            if xp < 0 || yp < 0 || xp > n || yp > m {
+                vr[index(j)] = -1;
+                j += 2;
+                continue;
             }
-
-            vr[offset + kr as usize] = x;
-
-            if !odd && k.abs() <= d && vf[offset + kr as usize] >= vr[offset + kr as usize] {
-                return (x as usize, y as usize);
+            let mut xp = xp;
+            let mut yp = yp;
+            while xp < n && yp < m && a[(n - 1 - xp) as usize] == b[(m - 1 - yp) as usize] {
+                xp += 1;
+                yp += 1;
             }
+            vr[index(j)] = xp;
+
+            if !odd {
+                let k = delta - j;
+                if k.abs() <= d && k >= -m && k <= n {
+                    let fwd_x = vf[index(k)];
+                    if fwd_x >= 0 {
+                        let rx = n - xp;
+                        let ry = rx - k;
+                        if fwd_x >= rx && rx >= 0 && ry >= 0 && rx <= n && ry <= m {
+                            return (rx as usize, ry as usize);
+                        }
+                    }
+                }
+            }
+            j += 2;
         }
     }
 
-    ((n as usize) / 2, (m as usize) / 2)
+    ((n / 2) as usize, (m / 2) as usize)
 }
 
 pub fn compute_line_diff(old_text: &str, new_text: &str) -> Vec<DiffOp> {
