@@ -525,6 +525,7 @@ pub fn hydrate_pointer_file(repo_root: &Path, target_path: &Path, content: &[u8]
         Some(p) if !p.as_os_str().is_empty() => p,
         _ => Path::new("."),
     };
+    fs::create_dir_all(parent)?;
     let tmp_name = format!(
         ".tmp-lfs-{}-{}",
         target_path
@@ -534,41 +535,53 @@ pub fn hydrate_pointer_file(repo_root: &Path, target_path: &Path, content: &[u8]
         uuid::Uuid::new_v4()
     );
     let tmp_path = parent.join(tmp_name);
-    let mut out_file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&tmp_path)?;
+    struct TempLfsGuard<'a> {
+        path: &'a Path,
+        active: bool,
+    }
+    impl Drop for TempLfsGuard<'_> {
+        fn drop(&mut self) {
+            if self.active {
+                let _ = fs::remove_file(self.path);
+            }
+        }
+    }
+    let mut temp_guard = TempLfsGuard {
+        path: &tmp_path,
+        active: true,
+    };
 
-    let recon_res = ObjectReconstructor::reconstruct(
-        &manifest,
-        |idx| {
-            let entry = manifest
-                .chunks
-                .get(idx as usize)
-                .ok_or(spine_artifact::chunker::ChunkerError::MissingChunk(idx))?;
-            let bytes = store
-                .get_chunk(&entry.chunk_hash)
-                .map_err(|e| {
-                    spine_artifact::chunker::ChunkerError::Io(std::io::Error::other(e.to_string()))
-                })?
-                .ok_or(spine_artifact::chunker::ChunkerError::MissingChunk(idx))?;
-            Ok(bytes)
-        },
-        &mut out_file,
-    );
-    if let Err(e) = recon_res {
-        drop(out_file);
-        let _ = fs::remove_file(&tmp_path);
-        return Err(anyhow::anyhow!("LFS reconstruction failed: {}", e));
+    {
+        let mut out_file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)?;
+
+        ObjectReconstructor::reconstruct(
+            &manifest,
+            |idx| {
+                let entry = manifest
+                    .chunks
+                    .get(idx as usize)
+                    .ok_or(spine_artifact::chunker::ChunkerError::MissingChunk(idx))?;
+                let bytes = store
+                    .get_chunk(&entry.chunk_hash)
+                    .map_err(|e| {
+                        spine_artifact::chunker::ChunkerError::Io(std::io::Error::other(
+                            e.to_string(),
+                        ))
+                    })?
+                    .ok_or(spine_artifact::chunker::ChunkerError::MissingChunk(idx))?;
+                Ok(bytes)
+            },
+            &mut out_file,
+        )
+        .map_err(|e| anyhow::anyhow!("LFS reconstruction failed: {}", e))?;
+        out_file.sync_all()?;
     }
-    if let Err(e) = out_file.sync_all() {
-        drop(out_file);
-        let _ = fs::remove_file(&tmp_path);
-        return Err(e.into());
-    }
-    drop(out_file);
 
     spine_core::atomic_replace_file(&tmp_path, target_path)?;
+    temp_guard.active = false;
     Ok(true)
 }
 

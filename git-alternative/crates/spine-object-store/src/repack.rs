@@ -134,7 +134,11 @@ pub fn repack_loose_objects(
             .map_err(|e| ObjectStoreError::Io(std::io::Error::other(e)))?;
     }
 
-    // 4. Atomic rename into place
+    // 4. Atomic rename into place (guard published files until catalog.save_atomic succeeds)
+    let mut published_guard = TempPackCleanup {
+        paths: [&final_spk, &final_spidx],
+        active: true,
+    };
     spine_core::atomic_replace_file(&tmp_spk, &final_spk)?;
     spine_core::atomic_replace_file(&tmp_spidx, &final_spidx)?;
     temp_guard.active = false;
@@ -161,6 +165,7 @@ pub fn repack_loose_objects(
         catalog
             .save_atomic(pack_dir)
             .map_err(|e| ObjectStoreError::Io(std::io::Error::other(e)))?;
+        published_guard.active = false;
     }
 
     // 6. Reload store to activate the new pack

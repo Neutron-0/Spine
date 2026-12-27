@@ -1142,10 +1142,16 @@
 - **Verified:** `cargo clippy -p spine-cli --all-targets -- -D warnings` + `cargo test -p spine-cli --lib` (6 passed, 0 failed).
 
 ### Iteration 193 — Fail-Fast Coordinator RPC Framing (`ops_cluster.rs`)
-- **Commit:** `Spine` (committed)
+- **Commit:** `Spine` (`a8287d3`)
 - **Files:** `git-alternative/apps/spine-cli/src/ops_cluster.rs`
 - Moved `req.to_bytes()` and `MAX_CLUSTER_RPC_FRAME_BYTES` validation before `TcpStream::connect` in `send_coordinator_rpc` so oversized/invalid requests fail fast without opening a socket.
 - **Verified:** `cargo clippy -p spine-cli --all-targets -- -D warnings` + `cargo test -p spine-cli --test cluster_cli_admin_test` (1 passed, 0 failed).
+
+### Iteration 194 — RAII Cleanup Guards for LFS Hydration & Repack (`ops_lfs.rs`, `repack.rs`)
+- **Commit:** `Spine` (committed)
+- **Files:** `git-alternative/apps/spine-cli/src/ops_lfs.rs`, `git-alternative/crates/spine-object-store/src/repack.rs`
+- Added `TempLfsGuard` `Drop` guard + `create_dir_all(parent)` in `ops_lfs.rs` (`hydrate_pointer_file`) and `published_guard` in `repack.rs` (`repack_loose_objects`) so panics or partial publication failures before `catalog.save_atomic` clean up temp/unpublished pack files.
+- **Verified:** `cargo clippy -p spine-object-store -p spine-cli --all-targets -- -D warnings` + `cargo test -p spine-object-store` (7 passed) + `cargo test -p spine-cli --lib` (6 passed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
