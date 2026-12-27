@@ -1235,6 +1235,14 @@
 - Added regression tests for all malformed decode cases; updated the worktree traversal test to expect the earlier format rejection while confirming no entries leak into the flattened map.
 - **Verified:** `cargo clippy -p spine-format -p spine-worktree --all-targets -- -D warnings` + `cargo test -p spine-format -p spine-worktree` (12 + 14 passed, 0 failed) + `cargo test --workspace` (78 suites, 0 failed).
 
+### Iteration 207 - Preserve Modes & Symlinks Through Stash (`spine-worktree`)
+- **Commit:** `Spine` (`473b32c`)
+- **Files:** `git-alternative/crates/spine-worktree/src/lib.rs`, `git-alternative/crates/spine-worktree/src/stash.rs`
+- `stash_push` now snapshots tracked and untracked files via `symlink_metadata` and records symlink target bytes/executable modes using the shared helpers; reset/cleanup paths remove broken symlinks and preserve untracked files.
+- `stash_apply` preflight compares symlink-aware disk stat/mode, treats staged mode changes vs base as conflicting local changes, writes restored files through `write_checked_out_file` (preserving modes and replacing symlinks without writing through them), removes broken symlinks on delete, and restores untracked files with their recorded mode.
+- Added Unix regression test covering stash push/pop of an executable content change and a retargeted symlink while keeping the unrelated file untouched.
+- **Verified:** `cargo clippy -p spine-worktree --all-targets -- -D warnings` + `cargo test -p spine-worktree` (14 passed on Windows; Unix-only tests compile under cfg(unix)) + `cargo test --workspace` (78 suites, 0 failed).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
 - **P1:** `spine-web` transactional DB (`better-sqlite3`/Postgres) & content-addressed blob deduplication.
