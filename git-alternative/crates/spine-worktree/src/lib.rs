@@ -21,7 +21,7 @@ use spine_index::{Index, IndexEntry, StageStatus};
 use spine_object_store::{ObjectStore, ObjectStoreError};
 use std::collections::BTreeMap;
 use std::fs::{self, Metadata};
-use std::io::{self, Read};
+use std::io;
 use std::path::{Component, Path, PathBuf};
 use thiserror::Error;
 
@@ -167,18 +167,24 @@ impl StatusReport {
 /// Extracts file mode, size, and timestamp from filesystem metadata.
 pub fn metadata_to_stat(meta: &Metadata) -> (FileMode, u64, i64, u32) {
     let size = meta.len();
-    #[cfg(unix)]
-    let mode = {
-        use std::os::unix::fs::PermissionsExt;
-        let perms = meta.permissions().mode();
-        if perms & 0o111 != 0 {
-            FileMode::Executable
-        } else {
+    let mode = if meta.file_type().is_symlink() {
+        FileMode::Symlink
+    } else {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let perms = meta.permissions().mode();
+            if perms & 0o111 != 0 {
+                FileMode::Executable
+            } else {
+                FileMode::Regular
+            }
+        }
+        #[cfg(not(unix))]
+        {
             FileMode::Regular
         }
     };
-    #[cfg(not(unix))]
-    let mode = FileMode::Regular;
 
     let (mtime_secs, mtime_nanos) = match meta.modified() {
         Ok(time) => match time.duration_since(std::time::UNIX_EPOCH) {
@@ -271,15 +277,71 @@ fn scan_dir_recursive_meta(
         let file_type = entry.file_type()?;
         if file_type.is_dir() {
             scan_dir_recursive_meta(base, &path, ignore, files)?;
-        } else if file_type.is_file() {
-            let meta = entry.metadata().ok();
-            files.insert(norm, (path, meta));
-        } else if file_type.is_symlink() {
-            let meta = fs::metadata(&path).ok();
+        } else if file_type.is_file() || file_type.is_symlink() {
+            let meta = fs::symlink_metadata(&path).ok();
             files.insert(norm, (path, meta));
         }
     }
     Ok(())
+}
+
+/// Reads the blob payload for a working tree path. For symlinks the blob content
+/// is the link target path itself, matching Git/Spine object semantics.
+fn read_worktree_blob(path: &Path, meta: &Metadata) -> io::Result<Vec<u8>> {
+    if meta.file_type().is_symlink() {
+        let target = fs::read_link(path)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            Ok(target.as_os_str().as_bytes().to_vec())
+        }
+        #[cfg(not(unix))]
+        {
+            Ok(target.to_string_lossy().into_owned().into_bytes())
+        }
+    } else {
+        fs::read(path)
+    }
+}
+
+fn disk_mode_matches(expected: FileMode, disk: FileMode) -> bool {
+    if expected == disk {
+        return true;
+    }
+    // Windows has no executable permission bit and may check symlinks out as
+    // regular files, so only compare mode differences on Unix filesystems.
+    #[cfg(not(unix))]
+    {
+        matches!(
+            expected,
+            FileMode::Regular | FileMode::Executable | FileMode::Symlink
+        ) && matches!(
+            disk,
+            FileMode::Regular | FileMode::Executable | FileMode::Symlink
+        )
+    }
+    #[cfg(unix)]
+    {
+        false
+    }
+}
+
+/// Computes the mode to record when staging a disk file. On filesystems that
+/// cannot represent executable bits or symlinks as such, preserve the tracked
+/// mode so merely re-staging a checked-out file does not drop its mode.
+fn effective_stage_mode(existing: Option<FileMode>, disk: FileMode) -> FileMode {
+    #[cfg(not(unix))]
+    {
+        if disk == FileMode::Regular {
+            if let Some(prev @ (FileMode::Regular | FileMode::Executable | FileMode::Symlink)) =
+                existing
+            {
+                return prev;
+            }
+        }
+    }
+    let _ = existing;
+    disk
 }
 
 /// Flatten a committed tree structure recursively into a mapping of path -> ObjectId
@@ -331,7 +393,7 @@ pub fn stage_path<P: AsRef<Path>, S: ObjectStore>(
         .map_err(|_| WorktreeError::UnsafePath("Path not within repository root".into()))?;
     let norm_target = normalize_rel_path(rel_target)?;
 
-    if !abs_target.exists() {
+    if fs::symlink_metadata(&abs_target).is_err() {
         // Check if it was deleted from working copy but present in index
         let dir_prefix = if norm_target.is_empty() {
             String::new()
@@ -375,9 +437,10 @@ pub fn stage_path<P: AsRef<Path>, S: ObjectStore>(
             .map(|(norm, full_file_path, cached_meta, existing)| {
                 let meta = match cached_meta {
                     Some(m) => m,
-                    None => fs::metadata(&full_file_path)?,
+                    None => fs::symlink_metadata(&full_file_path)?,
                 };
-                let (mode, size, mtime_secs, mtime_nanos) = metadata_to_stat(&meta);
+                let (disk_mode, size, mtime_secs, mtime_nanos) = metadata_to_stat(&meta);
+                let mode = effective_stage_mode(existing.as_ref().map(|e| e.mode), disk_mode);
 
                 if let Some(prev) = existing {
                     if prev.file_size == size
@@ -391,9 +454,7 @@ pub fn stage_path<P: AsRef<Path>, S: ObjectStore>(
                     }
                 }
 
-                let mut contents = Vec::new();
-                let mut f = fs::File::open(&full_file_path)?;
-                f.read_to_end(&mut contents)?;
+                let contents = read_worktree_blob(&full_file_path, &meta)?;
                 let object_id = store.write_object(ObjectType::Blob, &contents)?;
 
                 Ok(IndexEntry {
@@ -459,8 +520,9 @@ fn stage_single_file<S: ObjectStore>(
         .map_err(|_| WorktreeError::UnsafePath("File outside repo root".into()))?;
     let norm = normalize_rel_path(rel)?;
 
-    let meta = fs::metadata(file_path)?;
-    let (mode, size, mtime_secs, mtime_nanos) = metadata_to_stat(&meta);
+    let meta = fs::symlink_metadata(file_path)?;
+    let (disk_mode, size, mtime_secs, mtime_nanos) = metadata_to_stat(&meta);
+    let mode = effective_stage_mode(index.get(&norm).map(|e| e.mode), disk_mode);
 
     if let Some(prev) = index.get(&norm) {
         if prev.file_size == size
@@ -474,9 +536,7 @@ fn stage_single_file<S: ObjectStore>(
         }
     }
 
-    let mut contents = Vec::new();
-    let mut f = fs::File::open(file_path)?;
-    f.read_to_end(&mut contents)?;
+    let contents = read_worktree_blob(file_path, &meta)?;
 
     let object_id = store.write_object(ObjectType::Blob, &contents)?;
 
@@ -515,8 +575,8 @@ pub fn compute_status<P: AsRef<Path>, S: ObjectStore>(
     // 1. Evaluate Staged Changes (Index vs HEAD tree)
     for entry in index.iter() {
         match head_files.get(&entry.path) {
-            Some((_, head_oid)) => {
-                if head_oid != &entry.object_id {
+            Some((head_mode, head_oid)) => {
+                if head_oid != &entry.object_id || head_mode != &entry.mode {
                     report.staged_modified.push(entry.path.clone());
                 }
             }
@@ -538,11 +598,13 @@ pub fn compute_status<P: AsRef<Path>, S: ObjectStore>(
             Some((disk_abs_path, cached_meta)) => {
                 let meta_opt = cached_meta.as_ref().cloned().or_else(|| fs::metadata(disk_abs_path).ok());
                 if let Some(meta) = meta_opt {
-                    let (_, size, mtime_secs, mtime_nanos) = metadata_to_stat(&meta);
-                    // Fast stat check
+                    let (disk_mode, size, mtime_secs, mtime_nanos) = metadata_to_stat(&meta);
+                    // Fast stat check plus mode comparison so permission-only
+                    // (chmod +x/-x) and symlink/type changes are detected.
                     if size != entry.file_size
                         || mtime_secs != entry.mtime_secs
                         || mtime_nanos != entry.mtime_nanos
+                        || !disk_mode_matches(entry.mode, disk_mode)
                     {
                         // File modified on disk compared to indexed version
                         report.unstaged_modified.push(entry.path.clone());
@@ -754,8 +816,9 @@ pub fn execute_switch<P: AsRef<Path>, S: ObjectStore>(
         let safe_path = normalize_rel_path(path)?;
         if !target_files.contains_key(path) {
             let file_path = root_path.join(safe_path);
-            if file_path.exists() {
-                fs::remove_file(&file_path)?;
+            // Use symlink_metadata so broken symlinks are still removed.
+            if fs::symlink_metadata(&file_path).is_ok() {
+                remove_worktree_entry(&file_path)?;
                 let _ = remove_empty_parent_dirs(root_path, path);
             }
             index.remove(path);
@@ -763,34 +826,31 @@ pub fn execute_switch<P: AsRef<Path>, S: ObjectStore>(
     }
 
     // 2. Add or update files from target (parallelized blob reads + writes for changed files)
-    let mut to_write: Vec<(&String, &ObjectId)> = Vec::new();
-    for (path, (_mode, oid)) in &target_files {
+    let mut to_write: Vec<(&String, &FileMode, &ObjectId)> = Vec::new();
+    for (path, (mode, oid)) in &target_files {
         let safe_path = normalize_rel_path(path)?;
         let needs_update = match current_files.get(path) {
-            Some((c_mode, c_oid)) => c_mode != _mode || c_oid != oid,
+            Some((c_mode, c_oid)) => c_mode != mode || c_oid != oid,
             None => true,
         };
         let file_path = root_path.join(safe_path);
-        if needs_update || !file_path.exists() {
-            if let Some(parent) = file_path.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            to_write.push((path, oid));
+        if needs_update || fs::symlink_metadata(&file_path).is_err() {
+            to_write.push((path, mode, oid));
         }
     }
 
     let written_entries: Vec<Result<IndexEntry, WorktreeError>> = to_write
         .into_par_iter()
-        .map(|(path, oid)| {
+        .map(|(path, mode, oid)| {
             let safe_path = normalize_rel_path(path)?;
             let file_path = root_path.join(safe_path);
             let (_, content) = store.read_object(oid)?;
-            fs::write(&file_path, &content)?;
-            let meta = fs::metadata(&file_path)?;
-            let (file_mode, size, mtime_secs, mtime_nanos) = metadata_to_stat(&meta);
+            write_checked_out_file(&file_path, *mode, &content)?;
+            let meta = fs::symlink_metadata(&file_path)?;
+            let (_, size, mtime_secs, mtime_nanos) = metadata_to_stat(&meta);
             Ok(IndexEntry {
                 path: path.clone(),
-                mode: file_mode,
+                mode: *mode,
                 file_size: size,
                 mtime_secs,
                 mtime_nanos,
@@ -806,18 +866,18 @@ pub fn execute_switch<P: AsRef<Path>, S: ObjectStore>(
     }
 
     // Ensure any unchanged file not yet marked Clean in index is synced
-    for (path, (_mode, oid)) in &target_files {
-        let already_clean = index
-            .get(path)
-            .is_some_and(|e| e.object_id == *oid && e.stage_status == StageStatus::Clean);
+    for (path, (mode, oid)) in &target_files {
+        let already_clean = index.get(path).is_some_and(|e| {
+            e.object_id == *oid && e.mode == *mode && e.stage_status == StageStatus::Clean
+        });
         if !already_clean {
             let safe_path = normalize_rel_path(path)?;
             let file_path = root_path.join(safe_path);
-            let meta = fs::metadata(&file_path)?;
-            let (file_mode, size, mtime_secs, mtime_nanos) = metadata_to_stat(&meta);
+            let meta = fs::symlink_metadata(&file_path)?;
+            let (_, size, mtime_secs, mtime_nanos) = metadata_to_stat(&meta);
             index.add_or_update(IndexEntry {
                 path: path.clone(),
-                mode: file_mode,
+                mode: *mode,
                 file_size: size,
                 mtime_secs,
                 mtime_nanos,
@@ -829,6 +889,63 @@ pub fn execute_switch<P: AsRef<Path>, S: ObjectStore>(
     }
 
     Ok(())
+}
+
+fn remove_worktree_entry(path: &Path) -> io::Result<()> {
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            return match fs::remove_file(path) {
+                Ok(()) => Ok(()),
+                Err(_) => fs::remove_dir(path),
+            };
+        }
+    }
+    fs::remove_file(path)
+}
+
+/// Writes a checked-out target file while preserving its committed mode:
+/// executable bits on Unix and symlinks whose content is the link target on Unix.
+/// On platforms that cannot represent symlinks/exec bits the content is written
+/// as a regular file while the index retains the committed tree mode.
+fn write_checked_out_file(path: &Path, mode: FileMode, content: &[u8]) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+
+    // Never write through an existing symlink: remove it first so a switch
+    // cannot modify targets outside the working tree.
+    if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+        remove_worktree_entry(path)?;
+    }
+
+    #[cfg(unix)]
+    {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::PermissionsExt;
+
+        if mode == FileMode::Symlink {
+            if fs::symlink_metadata(path).is_ok() {
+                remove_worktree_entry(path)?;
+            }
+            return std::os::unix::fs::symlink(OsStr::from_bytes(content), path);
+        }
+
+        fs::write(path, content)?;
+        let perms = if mode == FileMode::Executable {
+            0o755
+        } else {
+            0o644
+        };
+        fs::set_permissions(path, fs::Permissions::from_mode(perms))?;
+        Ok(())
+    }
+
+    #[cfg(not(unix))]
+    {
+        let _ = mode;
+        fs::write(path, content)
+    }
 }
 
 fn remove_empty_parent_dirs(root: &Path, rel_file_path: &str) -> io::Result<()> {
@@ -1490,5 +1607,228 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(err, WorktreeError::FileNotFound(ref p) if p == "does-not-exist.txt"));
+    }
+
+    #[test]
+    fn test_execute_switch_preserves_executable_mode_and_status_clean() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path().join("repo");
+        fs::create_dir_all(&root).unwrap();
+        let store = MemoryObjectStore::new(HashAlgorithm::Blake3);
+        let mut index = Index::new();
+        let ignore = IgnoreRules::default();
+
+        let blob = store
+            .write_object(ObjectType::Blob, b"#!/bin/sh\necho hi\n")
+            .unwrap();
+        let tree = store
+            .write_object(
+                ObjectType::Tree,
+                &spine_format::serialize_tree(&[TreeEntry {
+                    mode: FileMode::Executable,
+                    name: "tool.sh".into(),
+                    object_id: blob,
+                }]),
+            )
+            .unwrap();
+
+        execute_switch(&root, &mut index, &store, None, &tree).unwrap();
+
+        let entry = index.get("tool.sh").unwrap();
+        assert_eq!(entry.mode, FileMode::Executable);
+        assert_eq!(entry.object_id, blob);
+        assert_eq!(entry.stage_status, StageStatus::Clean);
+        assert!(root.join("tool.sh").is_file());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let perms = fs::metadata(root.join("tool.sh"))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_ne!(perms & 0o111, 0);
+        }
+
+        let status = compute_status(&root, &index, &store, Some(&tree), &ignore).unwrap();
+        assert!(
+            status.is_clean(),
+            "unexpected status after checkout: {:?}",
+            status
+        );
+    }
+
+    #[test]
+    fn test_compute_status_detects_staged_mode_change() {
+        let tmp = tempdir().unwrap();
+        let root = tmp.path().join("repo");
+        fs::create_dir_all(&root).unwrap();
+        let store = MemoryObjectStore::new(HashAlgorithm::Blake3);
+        let ignore = IgnoreRules::default();
+
+        let blob = store.write_object(ObjectType::Blob, b"content").unwrap();
+        let head_tree = store
+            .write_object(
+                ObjectType::Tree,
+                &spine_format::serialize_tree(&[TreeEntry {
+                    mode: FileMode::Regular,
+                    name: "script.sh".into(),
+                    object_id: blob,
+                }]),
+            )
+            .unwrap();
+
+        fs::write(root.join("script.sh"), b"content").unwrap();
+        let meta = fs::symlink_metadata(root.join("script.sh")).unwrap();
+        let (disk_mode, size, mtime_secs, mtime_nanos) = metadata_to_stat(&meta);
+        let staged_mode = if disk_mode == FileMode::Regular {
+            FileMode::Executable
+        } else {
+            FileMode::Regular
+        };
+        let mut index = Index::new();
+        index.add_or_update(IndexEntry {
+            path: "script.sh".into(),
+            mode: staged_mode,
+            file_size: size,
+            mtime_secs,
+            mtime_nanos,
+            inode: 0,
+            object_id: blob,
+            stage_status: StageStatus::Staged,
+        });
+
+        let status = compute_status(&root, &index, &store, Some(&head_tree), &ignore).unwrap();
+        assert!(status
+            .staged_modified
+            .contains(&"script.sh".to_string()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_compute_status_detects_unstaged_executable_bit_change() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempdir().unwrap();
+        let root = tmp.path().join("repo");
+        fs::create_dir_all(&root).unwrap();
+        let store = MemoryObjectStore::new(HashAlgorithm::Blake3);
+        let ignore = IgnoreRules::default();
+
+        let blob = store.write_object(ObjectType::Blob, b"echo hi\n").unwrap();
+        let head_tree = store
+            .write_object(
+                ObjectType::Tree,
+                &spine_format::serialize_tree(&[TreeEntry {
+                    mode: FileMode::Regular,
+                    name: "script.sh".into(),
+                    object_id: blob,
+                }]),
+            )
+            .unwrap();
+
+        fs::write(root.join("script.sh"), b"echo hi\n").unwrap();
+        let meta = fs::symlink_metadata(root.join("script.sh")).unwrap();
+        let (disk_mode, size, mtime_secs, mtime_nanos) = metadata_to_stat(&meta);
+        assert_eq!(disk_mode, FileMode::Regular);
+        let mut index = Index::new();
+        index.add_or_update(IndexEntry {
+            path: "script.sh".into(),
+            mode: disk_mode,
+            file_size: size,
+            mtime_secs,
+            mtime_nanos,
+            inode: 0,
+            object_id: blob,
+            stage_status: StageStatus::Clean,
+        });
+
+        let clean = compute_status(&root, &index, &store, Some(&head_tree), &ignore).unwrap();
+        assert!(clean.is_clean(), "unexpected dirty status: {:?}", clean);
+
+        fs::set_permissions(
+            root.join("script.sh"),
+            fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+        let dirty = compute_status(&root, &index, &store, Some(&head_tree), &ignore).unwrap();
+        assert!(dirty
+            .unstaged_modified
+            .contains(&"script.sh".to_string()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_symlink_mode_roundtrip_and_switch_does_not_write_through_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let tmp = tempdir().unwrap();
+        let root = tmp.path().join("repo");
+        fs::create_dir_all(&root).unwrap();
+        let store = MemoryObjectStore::new(HashAlgorithm::Blake3);
+        let ignore = IgnoreRules::default();
+
+        // Staging a symlink records the link target as the blob and Symlink mode.
+        fs::write(root.join("target.txt"), "target-data").unwrap();
+        symlink("target.txt", root.join("link")).unwrap();
+        let mut staged_index = Index::new();
+        stage_path(&root, &root.join("link"), &mut staged_index, &store, &ignore).unwrap();
+        let staged = staged_index.get("link").unwrap();
+        assert_eq!(staged.mode, FileMode::Symlink);
+        let (_, payload) = store.read_object(&staged.object_id).unwrap();
+        assert_eq!(payload, b"target.txt");
+
+        // Switching to a symlink entry materializes an actual symlink, and
+        // switching back to a regular file replaces the symlink without writing
+        // through it to the outside target.
+        let outside = tmp.path().join("outside.txt");
+        fs::write(&outside, "untouched").unwrap();
+        let link_blob = store
+            .write_object(ObjectType::Blob, outside.to_string_lossy().as_bytes())
+            .unwrap();
+        let symlink_tree = store
+            .write_object(
+                ObjectType::Tree,
+                &spine_format::serialize_tree(&[TreeEntry {
+                    mode: FileMode::Symlink,
+                    name: "link".into(),
+                    object_id: link_blob,
+                }]),
+            )
+            .unwrap();
+        let replacement_blob = store
+            .write_object(ObjectType::Blob, b"replacement")
+            .unwrap();
+        let regular_tree = store
+            .write_object(
+                ObjectType::Tree,
+                &spine_format::serialize_tree(&[TreeEntry {
+                    mode: FileMode::Regular,
+                    name: "link".into(),
+                    object_id: replacement_blob,
+                }]),
+            )
+            .unwrap();
+
+        let mut index = Index::new();
+        execute_switch(&root, &mut index, &store, None, &symlink_tree).unwrap();
+        let meta = fs::symlink_metadata(root.join("link")).unwrap();
+        assert!(meta.file_type().is_symlink());
+        assert_eq!(fs::read_link(root.join("link")).unwrap(), outside);
+        assert_eq!(index.get("link").unwrap().mode, FileMode::Symlink);
+
+        execute_switch(
+            &root,
+            &mut index,
+            &store,
+            Some(&symlink_tree),
+            &regular_tree,
+        )
+        .unwrap();
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "untouched");
+        let meta = fs::symlink_metadata(root.join("link")).unwrap();
+        assert!(!meta.file_type().is_symlink());
+        assert_eq!(fs::read_to_string(root.join("link")).unwrap(), "replacement");
+        assert_eq!(index.get("link").unwrap().mode, FileMode::Regular);
     }
 }
