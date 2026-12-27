@@ -1112,10 +1112,16 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 188 — Repack Temp-File Cleanup & Checked Count (`spine-object-store`)
-- **Commit:** `Spine` (committed)
+- **Commit:** `Spine` (`9828ea5`)
 - **Files:** `git-alternative/crates/spine-object-store/src/repack.rs`
 - Added a `TempPackCleanup` Drop guard in `repack_loose_objects` to clean up `.tmp-*.spk` / `.tmp-*.spidx` if repacking fails before atomic publication, and checked `u32::try_from(loose_ids.len())`.
 - **Verified:** `cargo clippy -p spine-object-store --all-targets -- -D warnings` + `cargo test -p spine-object-store` (7 passed, 0 failed).
+
+### Iteration 189 — Restricted Storage Guard & Command Palette URL Encoding (`spine-web`)
+- **Commit:** `spine-web` (`7da68c2`)
+- **Files:** `spine-web/src/lib/api-client.ts`, `spine-web/src/components/command-palette.tsx`
+- Wrapped `localStorage.getItem` in `apiFetch` in `try/catch` for restricted storage contexts, and encoded repo/user slugs in `CommandPalette` navigation hrefs.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
