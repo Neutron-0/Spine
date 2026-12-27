@@ -1148,10 +1148,16 @@
 - **Verified:** `cargo clippy -p spine-cli --all-targets -- -D warnings` + `cargo test -p spine-cli --test cluster_cli_admin_test` (1 passed, 0 failed).
 
 ### Iteration 194 — RAII Cleanup Guards for LFS Hydration & Repack (`ops_lfs.rs`, `repack.rs`)
-- **Commit:** `Spine` (committed)
+- **Commit:** `Spine` (`7f46e8a`)
 - **Files:** `git-alternative/apps/spine-cli/src/ops_lfs.rs`, `git-alternative/crates/spine-object-store/src/repack.rs`
 - Added `TempLfsGuard` `Drop` guard + `create_dir_all(parent)` in `ops_lfs.rs` (`hydrate_pointer_file`) and `published_guard` in `repack.rs` (`repack_loose_objects`) so panics or partial publication failures before `catalog.save_atomic` clean up temp/unpublished pack files.
 - **Verified:** `cargo clippy -p spine-object-store -p spine-cli --all-targets -- -D warnings` + `cargo test -p spine-object-store` (7 passed) + `cargo test -p spine-cli --lib` (6 passed).
+
+### Iteration 195 — NetworkModal Fallback Cleanup & RepoCard URL Encoding (`spine-web`)
+- **Commit:** `spine-web` (committed)
+- **Files:** `spine-web/src/components/network-modal.tsx`, `spine-web/src/components/repo-card.tsx`
+- Removed stale `password` and fabricated `@spine.internal` email from `NetworkModal`'s fallback user record, guarded `followers`/`following` array accesses, and encoded `repo.owner`/`repo.name` in `RepoCard` links.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
