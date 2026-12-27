@@ -1130,9 +1130,15 @@
 - **Verified:** `cargo clippy -p spine-cli --all-targets -- -D warnings` + `cargo test -p spine-cli --test cluster_cli_admin_test` (1 passed, 0 failed).
 
 ### Iteration 191 — Atomic & Leak-Free LFS Hydration (`ops_lfs.rs`)
-- **Commit:** `Spine` (committed)
+- **Commit:** `Spine` (`f038b7c`)
 - **Files:** `git-alternative/apps/spine-cli/src/ops_lfs.rs`
 - Switched LFS reconstruction in `ops_lfs.rs` from predictable `.tmp_lfs` + `fs::rename` to a UUID-scoped `create_new(true)` temp file with error cleanup, `sync_all()`, and `spine_core::atomic_replace_file`.
+- **Verified:** `cargo clippy -p spine-cli --all-targets -- -D warnings` + `cargo test -p spine-cli --lib` (6 passed, 0 failed) + `cargo test -p spine-cli --test "*lfs*"` (`test_lfs_full_remote_lifecycle_and_durability_and_gc` passed).
+
+### Iteration 192 — Atomic Incremental Forge Pull Writes (`ops_forge.rs`)
+- **Commit:** `Spine` (committed)
+- **Files:** `git-alternative/apps/spine-cli/src/ops_forge.rs`
+- Switched incremental Forge pull file updates from raw `std::fs::write` to `spine_core::atomic_write_file`.
 - **Verified:** `cargo clippy -p spine-cli --all-targets -- -D warnings` + `cargo test -p spine-cli --lib` (6 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)

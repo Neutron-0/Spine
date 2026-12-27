@@ -1232,7 +1232,7 @@ pub async fn cmd_forge_pull(
                                     if let Some(parent) = out_path.parent() {
                                         std::fs::create_dir_all(parent)?;
                                     }
-                                    std::fs::write(&out_path, &bytes)?;
+                                    spine_core::atomic_write_file(&out_path, &bytes)?;
                                     updated += 1;
                                 }
                                 index.save_to_file(&index_path)?;
