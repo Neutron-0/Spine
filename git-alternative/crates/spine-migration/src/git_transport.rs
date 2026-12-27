@@ -540,10 +540,7 @@ fn save_git_map(spine_dir: &Path, git_to_spine: &HashMap<GitOid, ObjectId>) {
         map.insert(goid.to_hex(), soid.to_hex());
     }
     if let Ok(json) = serde_json::to_string_pretty(&map) {
-        let tmp_file = map_file.with_extension("tmp");
-        if fs::write(&tmp_file, json).is_ok() {
-            let _ = fs::rename(&tmp_file, &map_file);
-        }
+        let _ = spine_core::atomic_write_file(&map_file, json.as_bytes());
     }
 }
 
@@ -598,7 +595,7 @@ fn save_raw_git_object(spine_dir: &Path, oid: &GitOid, obj_type: GitObjectType, 
     let mut data = Vec::with_capacity(payload.len() + 1);
     data.push(type_byte);
     data.extend_from_slice(payload);
-    let _ = fs::write(obj_file, data);
+    let _ = spine_core::atomic_write_file(&obj_file, &data);
 }
 
 fn load_raw_git_object(spine_dir: &Path, oid: &GitOid) -> Option<(GitObjectType, Vec<u8>)> {

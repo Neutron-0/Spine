@@ -1011,11 +1011,17 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 172 — Atomic Coordinator Init & LocalStorageRpc Writes (`spine-cluster`)
-- **Commit:** `Spine` (committed)
+- **Commit:** `Spine` (`c70eaff`)
 - **Files:** `git-alternative/crates/spine-cluster/src/store.rs`, `git-alternative/crates/spine-cluster/src/write_pipeline.rs`
 - Replaced raw `fs::write` initialization of coordinator state JSON and `.coordinator_fencing_generation` in `FileBackedCoordinatorStore::new_file_backed` with `spine_core::atomic_write_file`.
 - Updated `LocalStorageRpc::stage_push` and `commit_push` in `write_pipeline.rs` to validate `pack_id` against empty/traversal values and publish staged `.spk`/`.spidx`, staging metadata, and `generation` via `spine_core::atomic_write_file`.
 - **Verified:** `cargo clippy -p spine-cluster --all-targets -- -D warnings` + `cargo test -p spine-cluster` (13 passed, 0 failed).
+
+### Iteration 173 — Atomic Git Map & Raw Object Persistence (`spine-migration`)
+- **Commit:** `Spine` (committed)
+- **Files:** `git-alternative/crates/spine-migration/src/git_transport.rs`
+- Switched `save_git_map` (from predictable `.tmp` + `fs::rename`) and `save_raw_git_object` (from raw `fs::write`) to `spine_core::atomic_write_file`.
+- **Verified:** `cargo clippy -p spine-migration --all-targets -- -D warnings` + `cargo test -p spine-migration` (17 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
