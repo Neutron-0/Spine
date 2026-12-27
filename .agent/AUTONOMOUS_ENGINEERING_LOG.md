@@ -980,6 +980,12 @@
 - Wrapped `decodeURIComponent(rawUsername)` in `safeDecodeUsername` so malformed percent-encoding does not throw `URIError`, reset `profileUser` to fallback state when switching to an uncached user, and removed unused `SEED_REPOSITORIES` / `SEED_USERS` imports.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
+### Iteration 167 — Timer Lifecycle & Clipboard Guard in `repo-view.tsx`
+- **Commit:** `spine-web` (`4b84909`)
+- **Files:** `spine-web/src/app/repo/[owner]/[name]/repo-view.tsx`
+- Added `copyCloneTimerRef` and `settingsBannerTimerRef` with unmount cleanup, extracted `showSettingsBanner` across all 6 settings update handlers to prevent stale timers from clearing newer banners, and guarded `navigator.clipboard.writeText` in `copyClone`.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
 - **P1:** `spine-web` transactional DB (`better-sqlite3`/Postgres) & content-addressed blob deduplication.
