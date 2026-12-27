@@ -1123,6 +1123,12 @@
 - Wrapped `localStorage.getItem` in `apiFetch` in `try/catch` for restricted storage contexts, and encoded repo/user slugs in `CommandPalette` navigation hrefs.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
+### Iteration 190 — Coordinator RPC Request Frame Bounds (`ops_cluster.rs`)
+- **Commit:** `Spine` (committed)
+- **Files:** `git-alternative/apps/spine-cli/src/ops_cluster.rs`
+- Added empty and `MAX_CLUSTER_RPC_FRAME_BYTES` bounds checks on serialized request payloads in `send_coordinator_rpc` before `u32` length framing.
+- **Verified:** `cargo clippy -p spine-cli --all-targets -- -D warnings` + `cargo test -p spine-cli --test cluster_cli_admin_test` (1 passed, 0 failed).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
 - **P1:** `spine-web` transactional DB (`better-sqlite3`/Postgres) & content-addressed blob deduplication.

@@ -24,6 +24,15 @@ pub async fn send_coordinator_rpc(
         .with_context(|| format!("Connecting to coordinator at {}", addr))?;
 
     let req_bytes = req.to_bytes()?;
+    if req_bytes.is_empty()
+        || req_bytes.len() > spine_cluster::protocol::MAX_CLUSTER_RPC_FRAME_BYTES
+    {
+        anyhow::bail!(
+            "Coordinator RPC request frame ({} bytes) out of bounds (max {} bytes)",
+            req_bytes.len(),
+            spine_cluster::protocol::MAX_CLUSTER_RPC_FRAME_BYTES
+        );
+    }
     let req_len = (req_bytes.len() as u32).to_be_bytes();
     let resp_body = tokio::time::timeout(COORDINATOR_RPC_TIMEOUT, async {
         stream.write_all(&req_len).await?;
