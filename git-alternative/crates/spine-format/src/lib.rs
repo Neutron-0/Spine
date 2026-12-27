@@ -112,6 +112,7 @@ pub fn deserialize_tree(payload: &[u8]) -> Result<Vec<TreeEntry>, FormatError> {
     let count = u32::from_le_bytes(payload[0..4].try_into().unwrap()) as usize;
     let mut cursor = 4;
     let mut entries = Vec::with_capacity(count.min(payload.len() / 38));
+    let mut prev_name: Option<String> = None;
 
     for _ in 0..count {
         if cursor + 4 + 2 > payload.len() {
@@ -137,6 +138,31 @@ pub fn deserialize_tree(payload: &[u8]) -> Result<Vec<TreeEntry>, FormatError> {
         let name = String::from_utf8(payload[cursor..cursor + name_len].to_vec())?;
         cursor += name_len;
 
+        if name.is_empty()
+            || name == "."
+            || name == ".."
+            || name.contains('/')
+            || name.contains('\\')
+            || name.contains('\0')
+        {
+            return Err(FormatError::CorruptPayload(format!(
+                "Invalid tree entry name '{name}'"
+            )));
+        }
+        if let Some(prev) = &prev_name {
+            if name == *prev {
+                return Err(FormatError::CorruptPayload(format!(
+                    "Duplicate tree entry name '{name}'"
+                )));
+            }
+            if name < *prev {
+                return Err(FormatError::CorruptPayload(format!(
+                    "Tree entries are not sorted: '{name}' after '{prev}'"
+                )));
+            }
+        }
+        prev_name = Some(name.clone());
+
         let mut oid_bytes = [0u8; 32];
         oid_bytes.copy_from_slice(&payload[cursor..cursor + 32]);
         cursor += 32;
@@ -146,6 +172,13 @@ pub fn deserialize_tree(payload: &[u8]) -> Result<Vec<TreeEntry>, FormatError> {
             name,
             object_id: ObjectId::from_bytes(oid_bytes),
         });
+    }
+
+    if cursor != payload.len() {
+        return Err(FormatError::CorruptPayload(format!(
+            "Trailing bytes in tree payload: {} byte(s)",
+            payload.len() - cursor
+        )));
     }
 
     Ok(entries)
@@ -217,7 +250,7 @@ pub fn serialize_commit_v1(commit: &Commit) -> Vec<u8> {
 
 /// Deserializes a binary payload into a `Commit`, automatically detecting v2 or legacy v1 framing.
 pub fn deserialize_commit(payload: &[u8]) -> Result<Commit, FormatError> {
-    if payload.len() >= 6 && &payload[0..4] == COMMIT_MAGIC {
+    if payload.len() >= 4 && &payload[0..4] == COMMIT_MAGIC {
         deserialize_commit_v2(payload)
     } else {
         deserialize_commit_v1(payload)
@@ -353,6 +386,14 @@ fn deserialize_commit_v2(payload: &[u8]) -> Result<Commit, FormatError> {
         });
     }
     let message = String::from_utf8(payload[cursor..cursor + message_len].to_vec())?;
+    cursor += message_len;
+
+    if cursor != payload.len() {
+        return Err(FormatError::CorruptPayload(format!(
+            "Trailing bytes in commit payload: {} byte(s)",
+            payload.len() - cursor
+        )));
+    }
 
     Ok(Commit {
         format_version: 2,
@@ -453,6 +494,14 @@ fn deserialize_commit_v1(payload: &[u8]) -> Result<Commit, FormatError> {
         });
     }
     let message = String::from_utf8(payload[cursor..cursor + message_len].to_vec())?;
+    cursor += message_len;
+
+    if cursor != payload.len() {
+        return Err(FormatError::CorruptPayload(format!(
+            "Trailing bytes in legacy commit payload: {} byte(s)",
+            payload.len() - cursor
+        )));
+    }
 
     Ok(Commit {
         format_version: 1,
@@ -602,6 +651,14 @@ pub fn deserialize_annotated_tag(payload: &[u8]) -> Result<AnnotatedTag, FormatE
         });
     }
     let message = String::from_utf8(payload[cursor..cursor + msg_len].to_vec())?;
+    cursor += msg_len;
+
+    if cursor != payload.len() {
+        return Err(FormatError::CorruptPayload(format!(
+            "Trailing bytes in annotated tag payload: {} byte(s)",
+            payload.len() - cursor
+        )));
+    }
 
     Ok(AnnotatedTag {
         format_version,
@@ -756,5 +813,112 @@ mod tests {
         ));
         bytes[0] = b'X';
         assert!(deserialize_annotated_tag(&bytes).is_err());
+    }
+
+    fn raw_tree(entries: &[(&str, FileMode, ObjectId)]) -> Vec<u8> {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+        for (name, mode, oid) in entries {
+            buf.extend_from_slice(&mode.as_u32().to_le_bytes());
+            buf.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            buf.extend_from_slice(name.as_bytes());
+            buf.extend_from_slice(oid.as_bytes());
+        }
+        buf
+    }
+
+    #[test]
+    fn test_tree_rejects_trailing_bytes_duplicates_and_unsorted_entries() {
+        let entries = vec![
+            TreeEntry {
+                mode: FileMode::Regular,
+                name: "a.txt".into(),
+                object_id: ObjectId::from_bytes([1u8; 32]),
+            },
+            TreeEntry {
+                mode: FileMode::Regular,
+                name: "b.txt".into(),
+                object_id: ObjectId::from_bytes([2u8; 32]),
+            },
+        ];
+        let mut bytes = serialize_tree(&entries);
+        bytes.push(0xAA);
+        assert!(matches!(
+            deserialize_tree(&bytes),
+            Err(FormatError::CorruptPayload(_))
+        ));
+
+        let duplicate = raw_tree(&[
+            ("a.txt", FileMode::Regular, ObjectId::from_bytes([1u8; 32])),
+            ("a.txt", FileMode::Regular, ObjectId::from_bytes([2u8; 32])),
+        ]);
+        assert!(matches!(
+            deserialize_tree(&duplicate),
+            Err(FormatError::CorruptPayload(_))
+        ));
+
+        let unsorted = raw_tree(&[
+            ("b.txt", FileMode::Regular, ObjectId::from_bytes([2u8; 32])),
+            ("a.txt", FileMode::Regular, ObjectId::from_bytes([1u8; 32])),
+        ]);
+        assert!(matches!(
+            deserialize_tree(&unsorted),
+            Err(FormatError::CorruptPayload(_))
+        ));
+    }
+
+    #[test]
+    fn test_tree_rejects_empty_and_unsafe_entry_names() {
+        for name in ["", ".", "..", "dir/file.txt", "dir\\file.txt"] {
+            let bytes = raw_tree(&[(name, FileMode::Regular, ObjectId::ZERO)]);
+            assert!(
+                matches!(deserialize_tree(&bytes), Err(FormatError::CorruptPayload(_))),
+                "expected invalid name {name:?} to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn test_commit_rejects_trailing_bytes() {
+        let commit = Commit::new_simple(
+            ObjectId::ZERO,
+            vec![],
+            "Author".into(),
+            "a@b.com".into(),
+            100,
+            "msg".into(),
+        );
+        let mut v2 = serialize_commit(&commit);
+        v2.push(0);
+        assert!(matches!(
+            deserialize_commit(&v2),
+            Err(FormatError::CorruptPayload(_))
+        ));
+
+        let mut v1 = serialize_commit_v1(&commit);
+        v1.push(0);
+        assert!(matches!(
+            deserialize_commit(&v1),
+            Err(FormatError::CorruptPayload(_))
+        ));
+    }
+
+    #[test]
+    fn test_annotated_tag_rejects_trailing_bytes() {
+        let tag = AnnotatedTag::new(
+            ObjectId::ZERO,
+            ObjectType::Commit,
+            "v1.0.0".into(),
+            "Tagger".into(),
+            "t@example.com".into(),
+            0,
+            "msg".into(),
+        );
+        let mut bytes = serialize_annotated_tag(&tag);
+        bytes.push(0);
+        assert!(matches!(
+            deserialize_annotated_tag(&bytes),
+            Err(FormatError::CorruptPayload(_))
+        ));
     }
 }

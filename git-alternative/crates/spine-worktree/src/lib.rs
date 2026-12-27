@@ -1155,7 +1155,8 @@ mod tests {
 
         let mut out = BTreeMap::new();
         let res = flatten_tree(&store, &tree_oid, "", &mut out);
-        assert!(matches!(res, Err(WorktreeError::UnsafePath(_))));
+        assert!(matches!(res, Err(WorktreeError::Format(_))));
+        assert!(out.is_empty());
     }
 
     #[test]
