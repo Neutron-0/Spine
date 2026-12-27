@@ -42,6 +42,64 @@ pub fn normalize_canonical_path<P: AsRef<Path>>(path: P) -> PathBuf {
     }
 }
 
+fn parse_worktree_pointer(pointer_file: &Path, base_dir: &Path) -> Option<PathBuf> {
+    let content = fs::read_to_string(pointer_file).ok()?;
+    let trimmed = content.trim();
+    let raw = trimmed.strip_prefix("gitdir:")?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(raw);
+    let resolved = if path.is_absolute() {
+        path
+    } else {
+        base_dir.join(path)
+    };
+    Some(normalize_canonical_path(
+        resolved.canonicalize().unwrap_or(resolved),
+    ))
+}
+
+fn paths_equivalent(a: &Path, b: &Path) -> bool {
+    let a = normalize_canonical_path(a);
+    let b = normalize_canonical_path(b);
+    #[cfg(windows)]
+    {
+        a.to_string_lossy()
+            .eq_ignore_ascii_case(&b.to_string_lossy())
+    }
+    #[cfg(not(windows))]
+    {
+        a == b
+    }
+}
+
+fn validate_worktree_branch_name(branch: &str) -> Result<(), WorktreeError> {
+    let invalid = branch.is_empty()
+        || branch == "."
+        || branch.starts_with('-')
+        || branch.starts_with('/')
+        || branch.ends_with('/')
+        || branch.ends_with(".lock")
+        || branch.contains("..")
+        || branch.contains("//")
+        || branch.contains(' ')
+        || branch.contains('~')
+        || branch.contains('^')
+        || branch.contains(':')
+        || branch.contains('\\')
+        || branch.contains('\0')
+        || branch.contains('\n')
+        || branch.contains('\r');
+    if invalid {
+        return Err(WorktreeError::UnsafePath(format!(
+            "Invalid branch name '{}'",
+            branch
+        )));
+    }
+    Ok(())
+}
+
 /// Resolves whether a path is inside a primary repository or a linked worktree.
 /// Returns `(worktree_root, effective_spine_dir, primary_spine_dir, is_linked)`.
 pub fn resolve_worktree_context<P: AsRef<Path>>(
@@ -57,10 +115,7 @@ pub fn resolve_worktree_context<P: AsRef<Path>>(
             return Ok((norm_current, norm_spine.clone(), norm_spine, false));
         } else if spine_path.is_file() {
             // Linked worktree .spine pointer file: "gitdir: <path>"
-            let content = fs::read_to_string(&spine_path)?;
-            let trimmed = content.trim();
-            if let Some(gitdir_str) = trimmed.strip_prefix("gitdir:") {
-                let gitdir = normalize_canonical_path(PathBuf::from(gitdir_str.trim()));
+            if let Some(gitdir) = parse_worktree_pointer(&spine_path, &current) {
                 // gitdir is like <primary_spine_dir>/worktrees/<id>
                 let primary_spine_dir = gitdir
                     .parent()
@@ -138,6 +193,10 @@ pub fn add_worktree<P: AsRef<Path>, S: ObjectStore>(
 ) -> Result<WorktreeInfo, WorktreeError> {
     let prim_spine = primary_spine_dir.as_ref();
     let target = target_path.as_ref();
+
+    if let Some(b) = branch {
+        validate_worktree_branch_name(b)?;
+    }
 
     if target.exists() && target.read_dir()?.next().is_some() {
         return Err(WorktreeError::UnsafePath(format!(
@@ -396,13 +455,32 @@ pub fn remove_worktree<P: AsRef<Path>>(
         )));
     }
 
-    // Remove the target directory if it exists
+    // Remove the target directory only if it is still a linked worktree whose
+    // pointer file references this worktree's metadata directory. This prevents
+    // corrupted or stale metadata from deleting an unrelated directory.
+    let meta_dir = prim_spine.join("worktrees").join(&wt.id);
     if wt.path.exists() {
+        let target_meta = fs::symlink_metadata(&wt.path)?;
+        if target_meta.file_type().is_symlink() {
+            return Err(WorktreeError::UnsafePath(format!(
+                "Refusing to remove symlinked worktree path '{}'",
+                wt.path.display()
+            )));
+        }
+        let pointer_file = wt.path.join(".spine");
+        let pointer_matches = parse_worktree_pointer(&pointer_file, &wt.path)
+            .is_some_and(|pointed_dir| paths_equivalent(&pointed_dir, &meta_dir));
+        if !pointer_matches {
+            return Err(WorktreeError::UnsafePath(format!(
+                "Refusing to remove '{}': directory is not a linked worktree for '{}'",
+                wt.path.display(),
+                wt.id
+            )));
+        }
         fs::remove_dir_all(&wt.path)?;
     }
 
     // Remove the .spine/worktrees/<id> metadata directory
-    let meta_dir = prim_spine.join("worktrees").join(&wt.id);
     if meta_dir.exists() {
         fs::remove_dir_all(meta_dir)?;
     }
@@ -427,4 +505,107 @@ pub fn prune_worktrees<P: AsRef<Path>>(primary_spine_dir: P) -> Result<Vec<Strin
     }
 
     Ok(pruned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use spine_core::HashAlgorithm;
+    use spine_object_store::MemoryObjectStore;
+    use tempfile::tempdir;
+
+    #[test]
+    fn test_resolve_worktree_context_resolves_relative_pointer() {
+        let tmp = tempdir().unwrap();
+        let primary_root = tmp.path().join("repo");
+        let spine_dir = primary_root.join(".spine");
+        let wt_meta = spine_dir.join("worktrees").join("wt1");
+        fs::create_dir_all(&wt_meta).unwrap();
+
+        let linked = tmp.path().join("linked");
+        fs::create_dir_all(&linked).unwrap();
+        fs::write(
+            linked.join(".spine"),
+            "gitdir: ../repo/.spine/worktrees/wt1\n",
+        )
+        .unwrap();
+
+        let (wt_root, effective_spine, primary_spine, is_linked) =
+            resolve_worktree_context(&linked).unwrap();
+        assert!(is_linked);
+        assert_eq!(wt_root, normalize_canonical_path(&linked));
+        assert_eq!(
+            effective_spine,
+            normalize_canonical_path(wt_meta.canonicalize().unwrap())
+        );
+        assert_eq!(
+            primary_spine,
+            normalize_canonical_path(spine_dir.canonicalize().unwrap())
+        );
+    }
+
+    #[test]
+    fn test_remove_worktree_refuses_unrelated_or_corrupted_directory() {
+        let tmp = tempdir().unwrap();
+        let primary_root = tmp.path().join("repo");
+        let spine_dir = primary_root.join(".spine");
+        let meta_dir = spine_dir.join("worktrees").join("stale");
+        fs::create_dir_all(&meta_dir).unwrap();
+
+        let victim = tmp.path().join("victim");
+        fs::create_dir_all(&victim).unwrap();
+        fs::write(victim.join("important.txt"), "keep").unwrap();
+
+        let meta = WorktreeMetadata {
+            id: "stale".into(),
+            path: victim.to_string_lossy().to_string(),
+            branch: None,
+            locked: false,
+            lock_reason: None,
+            created_at_nanos: 1,
+        };
+        fs::write(
+            meta_dir.join("worktree.json"),
+            serde_json::to_string(&meta).unwrap(),
+        )
+        .unwrap();
+
+        let err = remove_worktree(&spine_dir, "stale", true).unwrap_err();
+        assert!(matches!(err, WorktreeError::UnsafePath(_)));
+        assert!(victim.join("important.txt").exists());
+
+        fs::write(victim.join(".spine"), "gitdir: ../other-worktree\n").unwrap();
+        let err = remove_worktree(&spine_dir, "stale", true).unwrap_err();
+        assert!(matches!(err, WorktreeError::UnsafePath(_)));
+        assert!(victim.join("important.txt").exists());
+
+        fs::write(
+            victim.join(".spine"),
+            format!(
+                "gitdir: {}\n",
+                meta_dir.canonicalize().unwrap().display()
+            ),
+        )
+        .unwrap();
+        remove_worktree(&spine_dir, "stale", true).unwrap();
+        assert!(!victim.exists());
+        assert!(!meta_dir.exists());
+    }
+
+    #[test]
+    fn test_add_worktree_rejects_unsafe_branch_names() {
+        let tmp = tempdir().unwrap();
+        let primary_root = tmp.path().join("repo");
+        let spine_dir = primary_root.join(".spine");
+        fs::create_dir_all(&spine_dir).unwrap();
+        let store = MemoryObjectStore::new(HashAlgorithm::Blake3);
+        let target = tmp.path().join("linked");
+
+        let err =
+            add_worktree(&spine_dir, &target, Some("../escape"), &ObjectId::ZERO, &store)
+                .unwrap_err();
+        assert!(matches!(err, WorktreeError::UnsafePath(_)));
+        assert!(!target.exists());
+        assert!(!spine_dir.join("refs").join("escape").exists());
+    }
 }
