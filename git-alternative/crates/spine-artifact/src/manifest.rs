@@ -47,7 +47,9 @@ impl ArtifactManifest {
         chunks: Vec<ChunkEntry>,
         content_type: Option<String>,
     ) -> Result<Self, ManifestError> {
-        let chunk_count = chunks.len() as u32;
+        let chunk_count = u32::try_from(chunks.len()).map_err(|_| {
+            ManifestError::Validation("Chunk count exceeds u32::MAX".to_string())
+        })?;
         let now_nanos = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
 
         let manifest = Self {
@@ -92,7 +94,7 @@ impl ArtifactManifest {
 
         let mut expected_offset = 0u64;
         for (i, chunk) in self.chunks.iter().enumerate() {
-            if chunk.index != i as u32 {
+            if u32::try_from(i).ok() != Some(chunk.index) {
                 return Err(ManifestError::Validation(format!(
                     "Out of order chunk at index {}: expected index {}",
                     i, chunk.index
@@ -120,7 +122,11 @@ impl ArtifactManifest {
                 )));
             }
 
-            expected_offset += chunk.length as u64;
+            expected_offset = expected_offset
+                .checked_add(chunk.length as u64)
+                .ok_or_else(|| {
+                    ManifestError::Validation("Manifest total size overflows u64".to_string())
+                })?;
         }
 
         if expected_offset != self.total_size {
