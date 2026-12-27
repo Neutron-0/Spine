@@ -65,7 +65,7 @@ impl TransferSession {
         };
 
         let now_nanos = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
-        let expires_at_nanos = now_nanos + (ttl_seconds * 1_000_000_000i64);
+        let expires_at_nanos = now_nanos.saturating_add(ttl_seconds.saturating_mul(1_000_000_000i64));
 
         Self {
             session_id,
