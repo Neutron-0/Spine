@@ -323,7 +323,7 @@ impl FileBackedCoordinatorStore {
             }
             let initial = StateSnapshot::default();
             let bytes = serde_json::to_vec_pretty(&initial)?;
-            fs::write(&p, bytes).with_context(|| {
+            spine_core::atomic_write_file(&p, &bytes).with_context(|| {
                 format!("Failed to initialize coordinator state at {}", p.display())
             })?;
             initial
@@ -362,7 +362,7 @@ impl FileBackedCoordinatorStore {
                 fencing_path.display()
             );
         } else {
-            fs::write(&fencing_path, "1\n").with_context(|| {
+            spine_core::atomic_write_file(&fencing_path, b"1\n").with_context(|| {
                 format!(
                     "Failed to initialize coordinator fencing generation at {}",
                     fencing_path.display()

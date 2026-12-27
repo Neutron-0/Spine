@@ -1004,6 +1004,19 @@
 - Tightened forwarded host validation to reject `..` and leading/trailing `.` or `-`, and updated `Download-NerveBinary` in `install.ps1` to read only 2 bytes for the PE `MZ` header check and remove invalid files immediately.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
+### Iteration 171 — Issue & PR Inline Edit / Reaction Mutation Guards (`issues-view.tsx`, `pull-requests-view.tsx`)
+- **Commit:** `spine-web` (`d730491`)
+- **Files:** `spine-web/src/components/issues-view.tsx`, `spine-web/src/components/pull-requests-view.tsx`
+- Guarded `handleToggleReaction` and `handleSaveIssueEdit` in `issues-view.tsx` and the inline PR edit save handler in `pull-requests-view.tsx` with `isMutatingIssue`/`isMutatingPR`, disabled button states during flight, and `try/catch/finally` error handling so concurrent clicks cannot race and network failures surface inline errors instead of unhandled rejections.
+- **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
+
+### Iteration 172 — Atomic Coordinator Init & LocalStorageRpc Writes (`spine-cluster`)
+- **Commit:** `Spine` (committed)
+- **Files:** `git-alternative/crates/spine-cluster/src/store.rs`, `git-alternative/crates/spine-cluster/src/write_pipeline.rs`
+- Replaced raw `fs::write` initialization of coordinator state JSON and `.coordinator_fencing_generation` in `FileBackedCoordinatorStore::new_file_backed` with `spine_core::atomic_write_file`.
+- Updated `LocalStorageRpc::stage_push` and `commit_push` in `write_pipeline.rs` to validate `pack_id` against empty/traversal values and publish staged `.spk`/`.spidx`, staging metadata, and `generation` via `spine_core::atomic_write_file`.
+- **Verified:** `cargo clippy -p spine-cluster --all-targets -- -D warnings` + `cargo test -p spine-cluster` (13 passed, 0 failed).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
 - **P1:** `spine-web` transactional DB (`better-sqlite3`/Postgres) & content-addressed blob deduplication.

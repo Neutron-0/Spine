@@ -392,16 +392,22 @@ impl StorageDispatcher for LocalBackendStorageDispatcher {
             std::fs::create_dir_all(&stage)
                 .map_err(|e| WritePipelineError::StorageNodeError(e.to_string()))?;
 
-            std::fs::write(stage.join("repo_id"), repo_id)
+            spine_core::atomic_write_file(&stage.join("repo_id"), repo_id.as_bytes())
                 .map_err(|e| WritePipelineError::StorageNodeError(e.to_string()))?;
-            std::fs::write(stage.join("pack_id"), pack_id)
+            spine_core::atomic_write_file(&stage.join("pack_id"), pack_id.as_bytes())
                 .map_err(|e| WritePipelineError::StorageNodeError(e.to_string()))?;
-            std::fs::write(stage.join("epoch"), format!("{}\n", epoch))
+            spine_core::atomic_write_file(
+                &stage.join("epoch"),
+                format!("{}\n", epoch).as_bytes(),
+            )
+            .map_err(|e| WritePipelineError::StorageNodeError(e.to_string()))?;
+            spine_core::atomic_write_file(&stage.join(format!("{}.spk", pack_id)), &pack_bytes)
                 .map_err(|e| WritePipelineError::StorageNodeError(e.to_string()))?;
-            std::fs::write(stage.join(format!("{}.spk", pack_id)), &pack_bytes)
-                .map_err(|e| WritePipelineError::StorageNodeError(e.to_string()))?;
-            std::fs::write(stage.join(format!("{}.spidx", pack_id)), &index_bytes)
-                .map_err(|e| WritePipelineError::StorageNodeError(e.to_string()))?;
+            spine_core::atomic_write_file(
+                &stage.join(format!("{}.spidx", pack_id)),
+                &index_bytes,
+            )
+            .map_err(|e| WritePipelineError::StorageNodeError(e.to_string()))?;
 
             Ok(true)
         })
@@ -436,6 +442,16 @@ impl StorageDispatcher for LocalBackendStorageDispatcher {
                 .unwrap_or_default()
                 .trim()
                 .to_string();
+            if pack_id.is_empty()
+                || pack_id.contains('/')
+                || pack_id.contains('\\')
+                || pack_id.contains("..")
+            {
+                return Err(WritePipelineError::StorageNodeError(format!(
+                    "Invalid staged pack_id '{}'",
+                    pack_id
+                )));
+            }
 
             let spine_dir = root.join("repos").join(repo_id).join(".spine");
             let pack_dir = spine_dir.join("pack");
@@ -448,17 +464,24 @@ impl StorageDispatcher for LocalBackendStorageDispatcher {
             let dst_spidx = pack_dir.join(format!("{}.spidx", pack_id));
 
             if src_spk.exists() {
-                std::fs::copy(&src_spk, &dst_spk)
+                let bytes = std::fs::read(&src_spk)
+                    .map_err(|e| WritePipelineError::StorageNodeError(e.to_string()))?;
+                spine_core::atomic_write_file(&dst_spk, &bytes)
                     .map_err(|e| WritePipelineError::StorageNodeError(e.to_string()))?;
             }
             if src_spidx.exists() {
-                std::fs::copy(&src_spidx, &dst_spidx)
+                let bytes = std::fs::read(&src_spidx)
+                    .map_err(|e| WritePipelineError::StorageNodeError(e.to_string()))?;
+                spine_core::atomic_write_file(&dst_spidx, &bytes)
                     .map_err(|e| WritePipelineError::StorageNodeError(e.to_string()))?;
             }
 
             let _ = std::fs::remove_dir_all(&stage);
-            std::fs::write(spine_dir.join("generation"), format!("{}\n", new_generation))
-                .map_err(|e| WritePipelineError::StorageNodeError(e.to_string()))?;
+            spine_core::atomic_write_file(
+                &spine_dir.join("generation"),
+                format!("{}\n", new_generation).as_bytes(),
+            )
+            .map_err(|e| WritePipelineError::StorageNodeError(e.to_string()))?;
 
             Ok(())
         })
