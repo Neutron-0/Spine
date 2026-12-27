@@ -1192,6 +1192,13 @@
 - Added regression tests for no-newline, with-newline, and one-sided newline-change merges.
 - **Verified:** `cargo fmt -p spine-merge -- --check` + `cargo clippy -p spine-merge --all-targets -- -D warnings` + `cargo test -p spine-merge` (9 passed) + `cargo test --workspace` (78 suites, 0 failed).
 
+### Iteration 201 — Fallible Index Serialization & Malformed Index Rejection (`spine-index`)
+- **Commit:** `Spine` (`a1569a1`)
+- **Files:** `git-alternative/crates/spine-index/src/lib.rs`, `git-alternative/crates/spine-worktree/src/multi.rs`, `git-alternative/apps/spine-cli/benches/engine_benchmarks.rs`
+- Made `Index::serialize` return `Result<Vec<u8>, IndexError>` and replaced `as u32`/`as u16` casts with checked conversions so entry counts and path lengths cannot silently truncate; `save_to_file` propagates errors.
+- Hardened `Index::deserialize` to reject trailing content bytes, duplicate entry paths, and invalid `StageStatus` bytes instead of ignoring/coercing malformed data; updated callers, tests, and benchmarks.
+- **Verified:** `cargo fmt -p spine-index -- --check` + `cargo clippy -p spine-index -p spine-worktree --all-targets -- -D warnings` + `cargo test -p spine-index` (6 passed) + `cargo test --workspace` (78 suites, 0 failed) + `cargo check -p spine-cli --all-targets`.
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
 - **P1:** `spine-web` transactional DB (`better-sqlite3`/Postgres) & content-addressed blob deduplication.
