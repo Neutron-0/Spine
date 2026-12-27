@@ -1213,6 +1213,13 @@
 - Added regression tests for root-relative ignore matching during subdirectory staging and for deletion cleanup scoped to the staged directory.
 - **Verified:** `cargo clippy -p spine-worktree --all-targets -- -D warnings` + `cargo test -p spine-worktree` (9 passed, 0 failed) + `cargo test --workspace` (78 suites, 0 failed).
 
+### Iteration 204 - Linked Worktree Pointer, Branch, and Removal Hardening (`spine-worktree`)
+- **Commit:** `Spine` (`3ad8a69`)
+- **Files:** `git-alternative/crates/spine-worktree/src/multi.rs`
+- Fixed `.spine` pointer parsing to resolve relative `gitdir:` paths against the worktree root (instead of the process CWD); validated branch names in `add_worktree` before any filesystem/ref mutations so traversal names like `../escape` cannot write outside `refs/heads`; hardened `remove_worktree` to refuse deleting a symlinked target or a directory whose `.spine` pointer does not match that worktree's metadata directory, preventing stale/corrupted metadata from deleting unrelated directories.
+- Added regression tests for relative pointer resolution, unsafe branch rejection, and removal refusal on missing/mismatched pointers.
+- **Verified:** `cargo clippy -p spine-worktree --all-targets -- -D warnings` + `cargo test -p spine-worktree` (12 passed, 0 failed) + `cargo test --workspace` (78 suites, 0 failed).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
 - **P1:** `spine-web` transactional DB (`better-sqlite3`/Postgres) & content-addressed blob deduplication.
