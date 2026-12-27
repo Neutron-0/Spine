@@ -986,6 +986,12 @@
 - Added `copyCloneTimerRef` and `settingsBannerTimerRef` with unmount cleanup, extracted `showSettingsBanner` across all 6 settings update handlers to prevent stale timers from clearing newer banners, and guarded `navigator.clipboard.writeText` in `copyClone`.
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
+### Iteration 168 — Client I/O Timeouts & Pack Cleanup in `spine-net` (`client.rs`)
+- **Commit:** `Spine` (`<pending>`)
+- **Files:** `git-alternative/crates/spine-net/src/client.rs`
+- Added 30s `CLIENT_IO_TIMEOUT` around TCP connect, TLS handshake, and SPWP control frames (`HELLO_ACK`, `AUTH_CHALLENGE`, `AUTH_RESULT`, `REPO_INFO`, `REF_ADVERTISE`, `FETCH_PLAN`, `REF_UPDATE_RES`), 300s `CLIENT_TRANSFER_TIMEOUT` around pack transfers, and guaranteed `tmp_pack_path` cleanup on `push` errors.
+- **Verified:** `cargo clippy -p spine-net --all-targets -- -D warnings` + `cargo test -p spine-net` (15 passed, 0 failed).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
 - **P1:** `spine-web` transactional DB (`better-sqlite3`/Postgres) & content-addressed blob deduplication.

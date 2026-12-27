@@ -20,8 +20,19 @@ use spine_protocol::{
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 use thiserror::Error;
 use tokio::net::TcpStream;
+
+const CLIENT_IO_TIMEOUT: Duration = Duration::from_secs(30);
+const CLIENT_TRANSFER_TIMEOUT: Duration = Duration::from_secs(300);
+
+fn timeout_io_err(context: &str) -> ClientError {
+    ClientError::Io(std::io::Error::new(
+        std::io::ErrorKind::TimedOut,
+        format!("Timed out during {}", context),
+    ))
+}
 
 #[derive(Error, Debug)]
 pub enum ClientError {
@@ -92,11 +103,18 @@ impl SpineClient {
     ) -> Result<Self, ClientError> {
         let url = SpineUrl::parse(url_str)?;
         let addr = url.to_address_string();
-        let tcp_stream = TcpStream::connect(&addr).await?;
+        let tcp_stream = tokio::time::timeout(CLIENT_IO_TIMEOUT, TcpStream::connect(&addr))
+            .await
+            .map_err(|_| timeout_io_err("TCP connect"))??;
 
         // Transport negotiation: TLS 1.3 or validated loopback plaintext
         let mut stream = if let Some(tls_cfg) = opts.tls_config {
-            SpineStream::upgrade_client(tcp_stream, &url.host, tls_cfg).await?
+            tokio::time::timeout(
+                CLIENT_IO_TIMEOUT,
+                SpineStream::upgrade_client(tcp_stream, &url.host, tls_cfg),
+            )
+            .await
+            .map_err(|_| timeout_io_err("TLS handshake"))??
         } else if url.requires_tls() && !opts.insecure_plain {
             if !url.is_loopback() {
                 return Err(ClientError::Tls(TlsError::Config(
@@ -127,11 +145,16 @@ impl SpineClient {
         };
         hello.to_frame()?.write_to_async(&mut stream).await?;
 
-        let ack_frame = Frame::read_from_async(&mut stream).await?;
+        let ack_frame = tokio::time::timeout(CLIENT_IO_TIMEOUT, Frame::read_from_async(&mut stream))
+            .await
+            .map_err(|_| timeout_io_err("HELLO_ACK"))??;
         let _hello_ack = HelloAckMessage::from_frame(&ack_frame)?;
 
         // 2. Authentication challenge
-        let challenge_frame = Frame::read_from_async(&mut stream).await?;
+        let challenge_frame =
+            tokio::time::timeout(CLIENT_IO_TIMEOUT, Frame::read_from_async(&mut stream))
+                .await
+                .map_err(|_| timeout_io_err("AUTH_CHALLENGE"))??;
         let challenge = AuthChallenge::from_frame(&challenge_frame)?;
 
         let user = opts
@@ -178,7 +201,10 @@ impl SpineClient {
 
         auth_resp.to_frame()?.write_to_async(&mut stream).await?;
 
-        let auth_res_frame = Frame::read_from_async(&mut stream).await?;
+        let auth_res_frame =
+            tokio::time::timeout(CLIENT_IO_TIMEOUT, Frame::read_from_async(&mut stream))
+                .await
+                .map_err(|_| timeout_io_err("AUTH_RESULT"))??;
         let auth_res = AuthResult::from_frame(&auth_res_frame)?;
         if !auth_res.authenticated {
             return Err(ClientError::AuthFailed(auth_res.message));
@@ -190,7 +216,10 @@ impl SpineClient {
         };
         repo_open.to_frame()?.write_to_async(&mut stream).await?;
 
-        let repo_info_frame = Frame::read_from_async(&mut stream).await?;
+        let repo_info_frame =
+            tokio::time::timeout(CLIENT_IO_TIMEOUT, Frame::read_from_async(&mut stream))
+                .await
+                .map_err(|_| timeout_io_err("REPO_INFO"))??;
         if repo_info_frame.header.frame_type == FrameType::Error {
             let err_msg = spine_protocol::messages::ErrorMessage::from_frame(&repo_info_frame)?;
             return Err(ClientError::ServerError {
@@ -201,7 +230,10 @@ impl SpineClient {
         let repo_info = RepoInfo::from_frame(&repo_info_frame)?;
 
         // 4. Reference advertisement
-        let ref_frame = Frame::read_from_async(&mut stream).await?;
+        let ref_frame =
+            tokio::time::timeout(CLIENT_IO_TIMEOUT, Frame::read_from_async(&mut stream))
+                .await
+                .map_err(|_| timeout_io_err("REF_ADVERTISE"))??;
         let ref_adv = RefAdvertise::from_frame(&ref_frame)?;
 
         Ok(Self {
@@ -239,14 +271,22 @@ impl SpineClient {
         };
         req.to_frame()?.write_to_async(&mut self.stream).await?;
 
-        let plan_frame = Frame::read_from_async(&mut self.stream).await?;
+        let plan_frame =
+            tokio::time::timeout(CLIENT_IO_TIMEOUT, Frame::read_from_async(&mut self.stream))
+                .await
+                .map_err(|_| timeout_io_err("FETCH_PLAN"))??;
         let plan = FetchPlan::from_frame(&plan_frame)?;
 
         if plan.already_up_to_date || plan.objects_to_send == 0 {
             return Ok(None);
         }
 
-        let pack_id = receive_and_ingest_pack(&mut self.stream, spine_dir, dest_store).await?;
+        let pack_id = tokio::time::timeout(
+            CLIENT_TRANSFER_TIMEOUT,
+            receive_and_ingest_pack(&mut self.stream, spine_dir, dest_store),
+        )
+        .await
+        .map_err(|_| timeout_io_err("pack fetch transfer"))??;
         Ok(pack_id)
     }
 
@@ -273,9 +313,19 @@ impl SpineClient {
         if !missing.is_empty() {
             let tmp_pack_path =
                 std::env::temp_dir().join(format!("spine-push-{}.spk", uuid::Uuid::new_v4()));
-            let (checksum, count) = create_pack_file(local_store, &missing, &tmp_pack_path)?;
-            send_pack_file(&tmp_pack_path, checksum, count, &mut self.stream).await?;
+            let send_res = async {
+                let (checksum, count) = create_pack_file(local_store, &missing, &tmp_pack_path)?;
+                tokio::time::timeout(
+                    CLIENT_TRANSFER_TIMEOUT,
+                    send_pack_file(&tmp_pack_path, checksum, count, &mut self.stream),
+                )
+                .await
+                .map_err(|_| timeout_io_err("pack push transfer"))??;
+                Ok::<(), ClientError>(())
+            }
+            .await;
             let _ = std::fs::remove_file(&tmp_pack_path);
+            send_res?;
         } else {
             let empty_end = spine_protocol::messages::PackEnd {
                 pack_checksum: [0u8; 32],
@@ -294,7 +344,10 @@ impl SpineClient {
         req.to_frame()?.write_to_async(&mut self.stream).await?;
 
         // Await RefUpdateRes
-        let res_frame = Frame::read_from_async(&mut self.stream).await?;
+        let res_frame =
+            tokio::time::timeout(CLIENT_IO_TIMEOUT, Frame::read_from_async(&mut self.stream))
+                .await
+                .map_err(|_| timeout_io_err("REF_UPDATE_RES"))??;
         let res = RefUpdateRes::from_frame(&res_frame)?;
         Ok(res)
     }
