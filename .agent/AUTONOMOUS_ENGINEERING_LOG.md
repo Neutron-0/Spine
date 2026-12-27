@@ -957,10 +957,16 @@
 - **Verified:** `npx tsc --noEmit` + `npm run build` (exit 0).
 
 ### Iteration 163 — Nested Ref Parent Creation & Remote Name Guard (`ops_forge.rs`)
-- **Commit:** `Spine` (`<pending>`)
+- **Commit:** `Spine` (`cc19775`)
 - **Files:** `git-alternative/apps/spine-cli/src/ops_forge.rs`
 - Extracted `write_ref_file` (creating non-empty parent directories before `atomic_write_file`) across `commit_worktree_snapshot`, `cmd_forge_push`, and `cmd_forge_fetch`, and validated `remote_name` with `is_safe_rel_path` in `cmd_forge_fetch`.
 - **Verified:** `cargo clippy -p spine-cli --all-targets -- -D warnings` + `cargo test -p spine-cli --lib` (6 passed, 0 failed).
+
+### Iteration 164 — Bounded Concurrent Connections in `spine-coordinator` (`server.rs`)
+- **Commit:** `Spine` (`<pending>`)
+- **Files:** `git-alternative/apps/spine-coordinator/src/server.rs`
+- Added `MAX_COORDINATOR_CONNECTIONS = 512` and a `tokio::sync::Semaphore` around incoming TCP connections in `CoordinatorServer::run` so connection floods cannot spawn unbounded tasks.
+- **Verified:** `cargo clippy -p spine-coordinator --all-targets -- -D warnings` + `cargo test -p spine-coordinator` (4 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).

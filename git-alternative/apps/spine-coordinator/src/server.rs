@@ -15,9 +15,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Semaphore;
 use tokio::time::{sleep, timeout, Duration};
 
 const RPC_IO_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_COORDINATOR_CONNECTIONS: usize = 512;
 
 pub struct CoordinatorServer {
     cluster_id: String,
@@ -116,14 +118,24 @@ impl CoordinatorServer {
             }
         });
 
+        let connection_semaphore = Arc::new(Semaphore::new(MAX_COORDINATOR_CONNECTIONS));
+
         while self.running.load(Ordering::SeqCst) {
             tokio::select! {
                 res = listener.accept() => {
                     match res {
                         Ok((stream, _peer)) => {
+                            let permit = match connection_semaphore.clone().try_acquire_owned() {
+                                Ok(p) => p,
+                                Err(_) => {
+                                    eprintln!("Coordinator connection rejected: max concurrent connections ({}) reached", MAX_COORDINATOR_CONNECTIONS);
+                                    continue;
+                                }
+                            };
                             let store = Arc::clone(&self.store);
                             let cluster_id = self.cluster_id.clone();
                             tokio::spawn(async move {
+                                let _permit = permit;
                                 let _ = handle_coordinator_connection(stream, store, cluster_id).await;
                             });
                         }
