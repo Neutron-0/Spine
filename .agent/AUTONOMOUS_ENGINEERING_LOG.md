@@ -1093,11 +1093,17 @@
 - **Verified:** `cargo clippy -p spine-storage-node --all-targets -- -D warnings` + `cargo test -p spine-storage-node` (12 passed, 0 failed).
 
 ### Iteration 185 — Independent Review Fixes: Early & Complete Storage Segment Validation (`spine-storage-node`, `spine-cluster`, `spine-artifact`)
-- **Commit:** `Spine` (committed)
+- **Commit:** `Spine` (`ec6cb18`)
 - **Files:** `git-alternative/apps/spine-storage-node/src/backend.rs`, `git-alternative/crates/spine-cluster/src/write_pipeline.rs`, `git-alternative/crates/spine-artifact/src/gc.rs`
 - Extracted `is_safe_storage_segment` in `backend.rs`, moved validation in `stage_pack` before `get_epoch(repo_id)` (preventing directory creation on traversal `repo_id`), and enforced it across `commit_pack`, `abort_pack`, and `ingest_replicated_pack`.
 - Added `:` (Windows drive-prefix) rejection to `is_safe_storage_segment`, `validate_local_storage_segment`, and `is_safe_lease_id`, and enforced `validate_local_storage_segment("repo_id", repo_id)?` in `LocalBackendStorageDispatcher::inspect_repo`.
 - **Verified:** `cargo clippy -p spine-storage-node -p spine-cluster -p spine-artifact --all-targets -- -D warnings` + `cargo test -p spine-storage-node -p spine-cluster -p spine-artifact` (39 passed, 0 failed).
+
+### Iteration 186 — IPv4-Mapped Loopback Check (`spine-net/src/tls.rs`)
+- **Commit:** `Spine` (committed)
+- **Files:** `git-alternative/crates/spine-net/src/tls.rs`
+- Updated `is_loopback_addr` to treat IPv4-mapped IPv6 loopback addresses (`::ffff:127.0.0.0/8`) consistently with `127.0.0.1` and `::1`, with unit test coverage.
+- **Verified:** `cargo clippy -p spine-net --all-targets -- -D warnings` + `cargo test -p spine-net` (15 passed, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).

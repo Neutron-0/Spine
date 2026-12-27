@@ -85,11 +85,14 @@ pub fn build_client_tls_config(
     Ok(config)
 }
 
-/// Checks if a socket address is on the loopback interface (IPv4 127.0.0.0/8 or IPv6 ::1).
+/// Checks if a socket address is on the loopback interface (IPv4 127.0.0.0/8, IPv6 ::1, or IPv4-mapped IPv6 loopback).
 pub fn is_loopback_addr(addr: &SocketAddr) -> bool {
     match addr {
         SocketAddr::V4(v4) => v4.ip().is_loopback(),
-        SocketAddr::V6(v6) => v6.ip().is_loopback(),
+        SocketAddr::V6(v6) => {
+            v6.ip().is_loopback()
+                || v6.ip().to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+        }
     }
 }
 
@@ -217,10 +220,14 @@ mod tests {
     fn test_loopback_address_check() {
         let loopback_v4: SocketAddr = "127.0.0.1:4434".parse().unwrap();
         let loopback_v6: SocketAddr = "[::1]:4434".parse().unwrap();
+        let mapped_loopback: SocketAddr = "[::ffff:127.0.0.1]:4434".parse().unwrap();
+        let mapped_external: SocketAddr = "[::ffff:192.168.1.50]:4434".parse().unwrap();
         let external: SocketAddr = "192.168.1.50:4434".parse().unwrap();
 
         assert!(is_loopback_addr(&loopback_v4));
         assert!(is_loopback_addr(&loopback_v6));
+        assert!(is_loopback_addr(&mapped_loopback));
+        assert!(!is_loopback_addr(&mapped_external));
         assert!(!is_loopback_addr(&external));
     }
 }
