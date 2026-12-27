@@ -1185,6 +1185,13 @@
 - Added regression tests for small-diff LCS minimality, large balanced/unbalanced Myers diffs, and disjoint large diffs; refreshed stale `spine-config` dependency entry in `Cargo.lock`.
 - **Verified:** `cargo fmt -p spine-diff -- --check` + `cargo clippy -p spine-diff --all-targets -- -D warnings` + `cargo test --workspace` (78 test suites passed, 0 failed; `git-alternative` built/tested with `x86_64-pc-windows-gnu` due to missing MSVC `link.exe`).
 
+### Iteration 200 — Preserve EOF Newline Status in 3-Way Text Merges (`spine-merge`)
+- **Commit:** `Spine` (`15a82a7`)
+- **Files:** `git-alternative/crates/spine-merge/src/lib.rs`, `git-alternative/crates/spine-merge/tests/three_way_merge_alignment_test.rs`
+- Tracked trailing-newline changes independently from line diffs in `merge_3way_text` (line diffs ignore the final newline): clean merges now preserve missing trailing newlines, keep present ones, and honor one-sided newline changes instead of unconditionally appending `\n`.
+- Added regression tests for no-newline, with-newline, and one-sided newline-change merges.
+- **Verified:** `cargo fmt -p spine-merge -- --check` + `cargo clippy -p spine-merge --all-targets -- -D warnings` + `cargo test -p spine-merge` (9 passed) + `cargo test --workspace` (78 suites, 0 failed).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
 - **P1:** `spine-web` transactional DB (`better-sqlite3`/Postgres) & content-addressed blob deduplication.
