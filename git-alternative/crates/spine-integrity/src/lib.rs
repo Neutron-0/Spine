@@ -656,7 +656,12 @@ mod tests {
     use super::*;
     use spine_core::{AnnotatedTag, Commit, HashAlgorithm, TreeEntry};
     use spine_format::{serialize_annotated_tag, serialize_commit, serialize_tree};
-    use spine_object_store::FileSystemObjectStore;
+    use spine_merge::MergeState;
+    use spine_object_store::catalog::PackCatalog;
+    use spine_object_store::{
+        catalog::PackMetadata,
+        FileSystemObjectStore,
+    };
 
     #[test]
     fn test_fsck_annotated_tag_is_healthy() {
@@ -714,5 +719,309 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         assert!(report.is_healthy(), "expected healthy fsck, got {:?}", report);
         assert!(report.dangling_objects.is_empty());
+    }
+
+    #[test]
+    fn test_fsck_reports_corrupt_index() {
+        let root = std::env::temp_dir().join(format!("spine_fsck_idx_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let spine_dir = root.join(".spine");
+        fs::create_dir_all(spine_dir.join("refs").join("heads")).unwrap();
+
+        let store = FileSystemObjectStore::new(&spine_dir, HashAlgorithm::Blake3, 3).unwrap();
+        let blob_id = store.write_object(ObjectType::Blob, b"x\n").unwrap();
+        let tree_id = store
+            .write_object(
+                ObjectType::Tree,
+                &serialize_tree(&[TreeEntry {
+                    mode: FileMode::Regular,
+                    name: "x.txt".to_string(),
+                    object_id: blob_id,
+                }]),
+            )
+            .unwrap();
+        let commit = Commit::new_simple(
+            tree_id,
+            vec![],
+            "A".to_string(),
+            "a@b.c".to_string(),
+            1,
+            "m".to_string(),
+        );
+        let commit_id = store
+            .write_object(ObjectType::Commit, &serialize_commit(&commit))
+            .unwrap();
+        fs::write(
+            spine_dir.join("refs").join("heads").join("main"),
+            format!("{}\n", commit_id.to_hex()),
+        )
+        .unwrap();
+        fs::write(spine_dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+
+        // Corrupt the index file with garbage bytes.
+        fs::write(spine_dir.join("index"), b"not a valid index payload").unwrap();
+
+        let report = run_fsck(&spine_dir, &store).unwrap();
+        let _ = fs::remove_dir_all(&root);
+        assert!(!report.is_healthy());
+        assert_eq!(report.index_errors.len(), 1);
+        assert!(report.index_errors[0].contains("Failed to parse index"));
+    }
+
+    #[test]
+    fn test_fsck_reports_pack_catalog_parse_error_and_missing_pack_files() {
+        let root = std::env::temp_dir().join(format!("spine_fsck_pack_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let spine_dir = root.join(".spine");
+        fs::create_dir_all(spine_dir.join("refs").join("heads")).unwrap();
+        let pack_dir = spine_dir.join("objects").join("pack");
+        fs::create_dir_all(&pack_dir).unwrap();
+
+        let store = FileSystemObjectStore::new(&spine_dir, HashAlgorithm::Blake3, 3).unwrap();
+
+        // Unparseable catalog.
+        fs::write(pack_dir.join("catalog.json"), "{ not json").unwrap();
+        let report = run_fsck(&spine_dir, &store).unwrap();
+        assert!(!report.is_healthy());
+        assert!(
+            report
+                .pack_errors
+                .iter()
+                .any(|e| e.contains("Failed to parse pack catalog"))
+        );
+
+        // Parseable catalog referencing missing pack/index files.
+        let catalog = PackCatalog {
+            format_version: spine_object_store::catalog::CATALOG_FORMAT_VERSION,
+            generation: 1,
+            active_packs: vec![PackMetadata {
+                id: "deadbeef".to_string(),
+                object_count: 1,
+                pack_size_bytes: 10,
+                index_size_bytes: 10,
+                pack_checksum: "00".to_string(),
+                created_at_nanos: 0,
+            }],
+            total_objects: 1,
+            updated_at_nanos: 0,
+        };
+        catalog.save_atomic(&pack_dir).unwrap();
+        let report = run_fsck(&spine_dir, &store).unwrap();
+        let _ = fs::remove_dir_all(&root);
+        assert!(!report.is_healthy());
+        assert!(
+            report
+                .invalid_refs
+                .iter()
+                .any(|(n, _)| n == "pack:deadbeef")
+        );
+        assert!(report
+            .invalid_refs
+            .iter()
+            .any(|(_, e)| e.contains("Missing .spk file")));
+        assert!(report
+            .invalid_refs
+            .iter()
+            .any(|(_, e)| e.contains("Missing .spidx file")));
+    }
+
+    #[test]
+    fn test_fsck_detects_tree_entry_pointing_at_non_blob() {
+        let root = std::env::temp_dir().join(format!("spine_fsck_tree_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let spine_dir = root.join(".spine");
+        fs::create_dir_all(spine_dir.join("refs").join("heads")).unwrap();
+
+        let store = FileSystemObjectStore::new(&spine_dir, HashAlgorithm::Blake3, 3).unwrap();
+        let blob_id = store.write_object(ObjectType::Blob, b"leaf\n").unwrap();
+        // A well-formed subtree, and a root tree whose entry wrongly claims Regular
+        // mode while pointing at that subtree object.
+        let subtree_id = store
+            .write_object(
+                ObjectType::Tree,
+                &serialize_tree(&[TreeEntry {
+                    mode: FileMode::Regular,
+                    name: "leaf.txt".to_string(),
+                    object_id: blob_id,
+                }]),
+            )
+            .unwrap();
+        let root_tree_id = store
+            .write_object(
+                ObjectType::Tree,
+                &serialize_tree(&[TreeEntry {
+                    mode: FileMode::Regular,
+                    name: "dir".to_string(),
+                    object_id: subtree_id,
+                }]),
+            )
+            .unwrap();
+        let commit = Commit::new_simple(
+            root_tree_id,
+            vec![],
+            "A".to_string(),
+            "a@b.c".to_string(),
+            1,
+            "m".to_string(),
+        );
+        let commit_id = store
+            .write_object(ObjectType::Commit, &serialize_commit(&commit))
+            .unwrap();
+        fs::write(
+            spine_dir.join("refs").join("heads").join("main"),
+            format!("{}\n", commit_id.to_hex()),
+        )
+        .unwrap();
+        fs::write(spine_dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+
+        let report = run_fsck(&spine_dir, &store).unwrap();
+        let _ = fs::remove_dir_all(&root);
+        assert!(!report.is_healthy());
+        assert!(report
+            .corrupt_objects
+            .iter()
+            .any(|(oid, err)| *oid == subtree_id && err.contains("expects Blob")));
+    }
+
+    #[test]
+    fn test_fsck_detects_merge_state_with_missing_base_commit() {
+        let root = std::env::temp_dir().join(format!("spine_fsck_ms_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let spine_dir = root.join(".spine");
+        fs::create_dir_all(spine_dir.join("refs").join("heads")).unwrap();
+
+        let store = FileSystemObjectStore::new(&spine_dir, HashAlgorithm::Blake3, 3).unwrap();
+        let blob_id = store.write_object(ObjectType::Blob, b"x\n").unwrap();
+        let tree_id = store
+            .write_object(
+                ObjectType::Tree,
+                &serialize_tree(&[TreeEntry {
+                    mode: FileMode::Regular,
+                    name: "x.txt".to_string(),
+                    object_id: blob_id,
+                }]),
+            )
+            .unwrap();
+        let commit = Commit::new_simple(
+            tree_id,
+            vec![],
+            "A".to_string(),
+            "a@b.c".to_string(),
+            1,
+            "m".to_string(),
+        );
+        let commit_id = store
+            .write_object(ObjectType::Commit, &serialize_commit(&commit))
+            .unwrap();
+        fs::write(
+            spine_dir.join("refs").join("heads").join("main"),
+            format!("{}\n", commit_id.to_hex()),
+        )
+        .unwrap();
+        fs::write(spine_dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+
+        let missing = ObjectId::from_bytes([0xAB; 32]);
+        let state = spine_merge::MergeState {
+            source_branch: "feature".to_string(),
+            target_branch: "main".to_string(),
+            base_commit: missing,
+            ours_commit: commit_id,
+            theirs_commit: commit_id,
+            conflicts: vec![],
+            resolved_paths: Default::default(),
+            timestamp_nanos: 0,
+        };
+        state.save_to_dir(&spine_dir).unwrap();
+
+        let report = run_fsck(&spine_dir, &store).unwrap();
+        let _ = fs::remove_dir_all(&root);
+        assert!(!report.is_healthy());
+        assert_eq!(report.merge_state_errors.len(), 1);
+        assert!(report.merge_state_errors[0].contains("missing base_commit"));
+    }
+
+    #[test]
+    fn test_fsck_detects_journal_after_state_missing_tip() {
+        let root = std::env::temp_dir().join(format!("spine_fsck_jrnl_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let spine_dir = root.join(".spine");
+        fs::create_dir_all(spine_dir.join("refs").join("heads")).unwrap();
+
+        let store = FileSystemObjectStore::new(&spine_dir, HashAlgorithm::Blake3, 3).unwrap();
+        let blob_id = store.write_object(ObjectType::Blob, b"x\n").unwrap();
+        let tree_id = store
+            .write_object(
+                ObjectType::Tree,
+                &serialize_tree(&[TreeEntry {
+                    mode: FileMode::Regular,
+                    name: "x.txt".to_string(),
+                    object_id: blob_id,
+                }]),
+            )
+            .unwrap();
+        let commit = Commit::new_simple(
+            tree_id,
+            vec![],
+            "A".to_string(),
+            "a@b.c".to_string(),
+            1,
+            "m".to_string(),
+        );
+        let commit_id = store
+            .write_object(ObjectType::Commit, &serialize_commit(&commit))
+            .unwrap();
+        fs::write(
+            spine_dir.join("refs").join("heads").join("main"),
+            format!("{}\n", commit_id.to_hex()),
+        )
+        .unwrap();
+        fs::write(spine_dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+
+        let missing = ObjectId::from_bytes([0xCD; 32]);
+        let record = format!(
+            r#"{{
+  "sequence": 1,
+  "id": "00000000-0000-0000-0000-000000000001",
+  "timestamp_nanos": 1730000000000000000,
+  "kind": "Commit",
+  "description": "Committed",
+  "status": "Committed",
+  "before_state": {{
+    "head_ref": "refs/heads/main",
+    "branch_name": "main",
+    "branch_tip": null,
+    "index_checksum": "none",
+    "tree_id": null
+  }},
+  "after_state": {{
+    "head_ref": "refs/heads/main",
+    "branch_name": "main",
+    "branch_tip": "{}",
+    "index_checksum": "none",
+    "tree_id": null
+  }},
+  "target_tx_id": null,
+  "abort_reason": null
+}}"#,
+            missing.to_hex()
+        );
+        let records_dir = spine_dir.join("journal").join("records");
+        fs::create_dir_all(&records_dir).unwrap();
+        fs::write(
+            records_dir.join("00000001-00000000-0000-0000-000000000001.json"),
+            record,
+        )
+        .unwrap();
+
+        let report = run_fsck(&spine_dir, &store).unwrap();
+        let _ = fs::remove_dir_all(&root);
+        assert!(!report.is_healthy());
+        assert_eq!(report.journal_records_checked, 1);
+        assert!(
+            report
+                .journal_errors
+                .iter()
+                .any(|(_, e)| e.contains("After state branch tip missing"))
+        );
     }
 }
