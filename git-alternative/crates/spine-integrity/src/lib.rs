@@ -6,7 +6,9 @@
 use spine_core::{FileMode, ObjectId, ObjectType};
 use spine_format::{deserialize_commit, deserialize_tree, FormatError};
 use spine_index::Index;
-use spine_object_store::{ObjectStore, ObjectStoreError};
+use spine_object_store::{
+    ObjectStore, ObjectStoreError, PackCatalog, PackIndexReader, PackReader,
+};
 use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::io;
@@ -36,6 +38,8 @@ pub struct FsckReport {
     pub journal_records_checked: usize,
     pub journal_errors: Vec<(String, String)>,
     pub merge_state_errors: Vec<String>,
+    pub index_errors: Vec<String>,
+    pub pack_errors: Vec<String>,
 }
 
 impl FsckReport {
@@ -45,6 +49,8 @@ impl FsckReport {
             && self.invalid_refs.is_empty()
             && self.journal_errors.is_empty()
             && self.merge_state_errors.is_empty()
+            && self.index_errors.is_empty()
+            && self.pack_errors.is_empty()
     }
 
     pub fn add_corrupt_object(&mut self, oid: ObjectId, err: String) {
@@ -94,35 +100,45 @@ pub fn run_fsck<S: ObjectStore, P: AsRef<Path>>(
     let head_path = spine_path.join("HEAD");
     if head_path.exists() {
         report.refs_checked += 1;
-        let head_content = fs::read_to_string(&head_path)?.trim().to_string();
-        if let Some(target_ref) = head_content.strip_prefix("ref: ") {
-            if !target_ref.starts_with("refs/")
-                || target_ref.contains("..")
-                || target_ref.contains('\\')
-                || target_ref.contains('\0')
-            {
-                report.invalid_refs.push((
-                    "HEAD".into(),
-                    format!("Unsafe symbolic HEAD target '{}'", target_ref),
-                ));
-            } else {
-                let target_ref_path = spine_path.join(target_ref);
-                if !target_ref_path.exists() {
-                    // Symbolic HEAD pointing to unborn branch is allowed initially if no commits exist
-                    if !ref_commit_ids.is_empty() {
+        match fs::read_to_string(&head_path) {
+            Ok(raw) => {
+                let head_content = raw.trim().to_string();
+                if let Some(target_ref) = head_content.strip_prefix("ref: ") {
+                    if !target_ref.starts_with("refs/")
+                        || target_ref.contains("..")
+                        || target_ref.contains('\\')
+                        || target_ref.contains('\0')
+                    {
                         report.invalid_refs.push((
                             "HEAD".into(),
-                            format!("Target ref '{}' does not exist", target_ref),
+                            format!("Unsafe symbolic HEAD target '{}'", target_ref),
                         ));
+                    } else {
+                        let target_ref_path = spine_path.join(target_ref);
+                        if !target_ref_path.exists() {
+                            // Symbolic HEAD pointing to unborn branch is allowed initially if no commits exist
+                            if !ref_commit_ids.is_empty() {
+                                report.invalid_refs.push((
+                                    "HEAD".into(),
+                                    format!("Target ref '{}' does not exist", target_ref),
+                                ));
+                            }
+                        }
                     }
+                } else if let Ok(direct_oid) = ObjectId::from_hex(&head_content) {
+                    ref_commit_ids.push(direct_oid);
+                } else {
+                    report
+                        .invalid_refs
+                        .push(("HEAD".into(), "Malformed HEAD reference".into()));
                 }
             }
-        } else if let Ok(direct_oid) = ObjectId::from_hex(&head_content) {
-            ref_commit_ids.push(direct_oid);
-        } else {
-            report
-                .invalid_refs
-                .push(("HEAD".into(), "Malformed HEAD reference".into()));
+            Err(e) => {
+                report.invalid_refs.push((
+                    "HEAD".into(),
+                    format!("Failed to read HEAD: {}", e),
+                ));
+            }
         }
     }
 
@@ -212,13 +228,35 @@ pub fn run_fsck<S: ObjectStore, P: AsRef<Path>>(
     // 4. Check index entries
     let index_path = spine_path.join("index");
     if index_path.exists() {
-        if let Ok(index) = Index::load_from_file(&index_path) {
-            for entry in index.iter() {
-                if !store.has_object(&entry.object_id) {
-                    report.add_missing_object(entry.object_id);
-                } else {
-                    reachable_objects.insert(entry.object_id);
+        match Index::load_from_file(&index_path) {
+            Ok(index) => {
+                for entry in index.iter() {
+                    if !store.has_object(&entry.object_id) {
+                        report.add_missing_object(entry.object_id);
+                    } else {
+                        reachable_objects.insert(entry.object_id);
+                        match store.read_object_type(&entry.object_id) {
+                            Ok(ObjectType::Blob) => {}
+                            Ok(other) => {
+                                report.add_corrupt_object(
+                                    entry.object_id,
+                                    format!(
+                                        "Index entry '{}' expects Blob, found {:?}",
+                                        entry.path, other
+                                    ),
+                                );
+                            }
+                            Err(e) => {
+                                report.add_corrupt_object(entry.object_id, e.to_string());
+                            }
+                        }
+                    }
                 }
+            }
+            Err(e) => {
+                report
+                    .index_errors
+                    .push(format!("Failed to parse index: {}", e));
             }
         }
     }
@@ -235,6 +273,12 @@ pub fn run_fsck<S: ObjectStore, P: AsRef<Path>>(
     if merge_state_file.exists() {
         match spine_merge::MergeState::load_from_dir(spine_path) {
             Ok(Some(ms)) => {
+                if !store.has_object(&ms.base_commit) {
+                    report.merge_state_errors.push(format!(
+                        "Merge state references missing base_commit: {}",
+                        ms.base_commit.to_hex()
+                    ));
+                }
                 if !store.has_object(&ms.ours_commit) {
                     report.merge_state_errors.push(format!(
                         "Merge state references missing ours_commit: {}",
@@ -285,6 +329,19 @@ pub fn run_fsck<S: ObjectStore, P: AsRef<Path>>(
                                 ));
                             }
                         }
+                        if let Some(after) = &r.after_state {
+                            if let Some(tip) = after.branch_tip {
+                                if !store.has_object(&tip) {
+                                    report.journal_errors.push((
+                                        r.id.clone(),
+                                        format!(
+                                            "After state branch tip missing: {}",
+                                            tip.to_hex()
+                                        ),
+                                    ));
+                                }
+                            }
+                        }
                     }
                 }
                 Err(e) => {
@@ -305,28 +362,160 @@ pub fn run_fsck<S: ObjectStore, P: AsRef<Path>>(
     let pack_dir = spine_path.join("objects").join("pack");
     let catalog_path = pack_dir.join("catalog.json");
     if catalog_path.exists() {
-        if let Ok(cat_bytes) = fs::read(&catalog_path) {
-            if let Ok(catalog) = serde_json::from_slice::<serde_json::Value>(&cat_bytes) {
-                if let Some(active_packs) = catalog.get("active_packs").and_then(|v| v.as_array()) {
-                    for p in active_packs {
-                        if let Some(id) = p.get("id").and_then(|v| v.as_str()) {
-                            let spk = pack_dir.join(format!("{}.spk", id));
-                            let spidx = pack_dir.join(format!("{}.spidx", id));
-                            if !spk.exists() {
-                                report.invalid_refs.push((
-                                    format!("pack:{}", id),
-                                    "Missing .spk file".to_string(),
+        match fs::read(&catalog_path) {
+            Ok(cat_bytes) if cat_bytes.is_empty() => {
+                report
+                    .pack_errors
+                    .push("Pack catalog exists but is empty".to_string());
+            }
+            Ok(cat_bytes) => match serde_json::from_slice::<PackCatalog>(&cat_bytes) {
+                Ok(catalog) => {
+                    if catalog.format_version
+                        != spine_object_store::catalog::CATALOG_FORMAT_VERSION
+                    {
+                        report.pack_errors.push(format!(
+                            "Unsupported pack catalog format version: {}",
+                            catalog.format_version
+                        ));
+                    }
+                    for meta in &catalog.active_packs {
+                        let id = meta.id.as_str();
+                        if id.is_empty()
+                            || id.contains('/')
+                            || id.contains('\\')
+                            || id.contains("..")
+                            || id.contains('\0')
+                        {
+                            report.pack_errors.push(format!(
+                                "Unsafe pack id in catalog: '{}'",
+                                id
+                            ));
+                            continue;
+                        }
+
+                        let spk = pack_dir.join(format!("{}.spk", id));
+                        let spidx = pack_dir.join(format!("{}.spidx", id));
+                        if !spk.exists() {
+                            report.invalid_refs.push((
+                                format!("pack:{}", id),
+                                "Missing .spk file".to_string(),
+                            ));
+                        }
+                        if !spidx.exists() {
+                            report.invalid_refs.push((
+                                format!("pack:{}", id),
+                                "Missing .spidx file".to_string(),
+                            ));
+                        }
+
+                        let mut pack_count: Option<u32> = None;
+                        let mut pack_ids: Option<Vec<ObjectId>> = None;
+                        if spk.exists() {
+                            match PackReader::open(&spk) {
+                                Ok(mut reader) => match reader.verify_integrity() {
+                                    Ok(count) => {
+                                        pack_count = Some(count);
+                                        if count != meta.object_count {
+                                            report.pack_errors.push(format!(
+                                                "Pack '{}' object count mismatch: catalog declares {}, pack contains {}",
+                                                id, meta.object_count, count
+                                            ));
+                                        }
+                                        match reader.scan_index_entries() {
+                                            Ok(entries) => {
+                                                pack_ids =
+                                                    Some(entries.into_iter().map(|e| e.id).collect());
+                                            }
+                                            Err(e) => {
+                                                report.pack_errors.push(format!(
+                                                    "Pack '{}' entry scan failed: {}",
+                                                    id, e
+                                                ));
+                                            }
+                                        }
+                                    }
+                                    Err(e) => {
+                                        report.pack_errors.push(format!(
+                                            "Pack '{}' integrity verification failed: {}",
+                                            id, e
+                                        ));
+                                    }
+                                },
+                                Err(e) => {
+                                    report.pack_errors.push(format!(
+                                        "Pack '{}' failed to open: {}",
+                                        id, e
+                                    ));
+                                }
+                            }
+                        }
+
+                        let mut index_count: Option<u32> = None;
+                        let mut index_ids: Option<Vec<ObjectId>> = None;
+                        if spidx.exists() {
+                            match PackIndexReader::open(&spidx) {
+                                Ok(index) => match index.verify_integrity() {
+                                    Ok(()) => {
+                                        let count = index.object_count();
+                                        index_count = Some(count);
+                                        index_ids = Some(index.object_ids().to_vec());
+                                        if count != meta.object_count {
+                                            report.pack_errors.push(format!(
+                                                "Index '{}' object count mismatch: catalog declares {}, index contains {}",
+                                                id, meta.object_count, count
+                                            ));
+                                        }
+                                    }
+                                    Err(e) => {
+                                        report.pack_errors.push(format!(
+                                            "Index '{}' integrity verification failed: {}",
+                                            id, e
+                                        ));
+                                    }
+                                },
+                                Err(e) => {
+                                    report.pack_errors.push(format!(
+                                        "Index '{}' failed to open: {}",
+                                        id, e
+                                    ));
+                                }
+                            }
+                        }
+
+                        if let (Some(pack_n), Some(index_n)) = (pack_count, index_count) {
+                            if pack_n != index_n {
+                                report.pack_errors.push(format!(
+                                    "Pack '{}' and its index disagree on object count: pack {}, index {}",
+                                    id, pack_n, index_n
                                 ));
                             }
-                            if !spidx.exists() {
-                                report.invalid_refs.push((
-                                    format!("pack:{}", id),
-                                    "Missing .spidx file".to_string(),
+                        }
+                        if let (Some(mut pack_ids), Some(mut index_ids)) = (pack_ids, index_ids) {
+                            pack_ids.sort();
+                            index_ids.sort();
+                            if pack_ids != index_ids {
+                                report.pack_errors.push(format!(
+                                    "Pack '{}' and its index contain different object IDs",
+                                    id
                                 ));
                             }
                         }
                     }
                 }
+                Err(e) => {
+                    report.pack_errors.push(format!(
+                        "Failed to parse pack catalog {}: {}",
+                        catalog_path.display(),
+                        e
+                    ));
+                }
+            },
+            Err(e) => {
+                report.pack_errors.push(format!(
+                    "Failed to read pack catalog {}: {}",
+                    catalog_path.display(),
+                    e
+                ));
             }
         }
     }
@@ -343,27 +532,60 @@ fn scan_refs_recursive(
     for entry in fs::read_dir(current)? {
         let entry = entry?;
         let path = entry.path();
-        if path.is_dir() {
+        let file_type = entry.file_type()?;
+        if file_type.is_symlink() {
+            report.refs_checked += 1;
+            let ref_name = path
+                .strip_prefix(base)
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_default();
+            report.invalid_refs.push((
+                ref_name,
+                "Symbolic link is not a valid reference entry".to_string(),
+            ));
+            continue;
+        }
+        if file_type.is_dir() {
             scan_refs_recursive(base, &path, report, ref_commits)?;
-        } else {
+        } else if file_type.is_file() {
             report.refs_checked += 1;
             let ref_name = path
                 .strip_prefix(base)
                 .map(|p| p.to_string_lossy().replace('\\', "/"))
                 .unwrap_or_default();
 
-            let content = fs::read_to_string(&path)?.trim().to_string();
-            match ObjectId::from_hex(&content) {
-                Ok(oid) => {
-                    ref_commits.push(oid);
+            match fs::read_to_string(&path) {
+                Ok(raw) => {
+                    let content = raw.trim().to_string();
+                    match ObjectId::from_hex(&content) {
+                        Ok(oid) => {
+                            ref_commits.push(oid);
+                        }
+                        Err(_) => {
+                            report.invalid_refs.push((
+                                ref_name,
+                                format!("Reference contains invalid hash '{}'", content),
+                            ));
+                        }
+                    }
                 }
-                Err(_) => {
+                Err(e) => {
                     report.invalid_refs.push((
                         ref_name,
-                        format!("Reference contains invalid hash '{}'", content),
+                        format!("Failed to read reference: {}", e),
                     ));
                 }
             }
+        } else {
+            report.refs_checked += 1;
+            let ref_name = path
+                .strip_prefix(base)
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_default();
+            report.invalid_refs.push((
+                ref_name,
+                "Unsupported non-regular reference entry".to_string(),
+            ));
         }
     }
     Ok(())
@@ -395,6 +617,22 @@ fn check_tree<S: ObjectStore>(
                         report.add_missing_object(entry.object_id);
                     } else if entry.mode == FileMode::Directory {
                         check_tree(store, &entry.object_id, reachable, visited_trees, report)?;
+                    } else {
+                        match store.read_object_type(&entry.object_id) {
+                            Ok(ObjectType::Blob) => {}
+                            Ok(other) => {
+                                report.add_corrupt_object(
+                                    entry.object_id,
+                                    format!(
+                                        "Tree entry '{}' expects Blob, found {:?}",
+                                        entry.name, other
+                                    ),
+                                );
+                            }
+                            Err(e) => {
+                                report.add_corrupt_object(entry.object_id, e.to_string());
+                            }
+                        }
                     }
                 }
             }

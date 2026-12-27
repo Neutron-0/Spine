@@ -3114,6 +3114,23 @@ pub async fn cli_main() -> Result<()> {
                 }
             }
 
+            if !report.index_errors.is_empty() {
+                eprintln!(
+                    "\nERROR: Found {} index errors:",
+                    report.index_errors.len()
+                );
+                for err in &report.index_errors {
+                    eprintln!("  index: {}", err);
+                }
+            }
+
+            if !report.pack_errors.is_empty() {
+                eprintln!("\nERROR: Found {} pack errors:", report.pack_errors.len());
+                for err in &report.pack_errors {
+                    eprintln!("  pack: {}", err);
+                }
+            }
+
             if !report.dangling_objects.is_empty() {
                 println!(
                     "\nNotice: Found {} dangling unreferenced objects:",
