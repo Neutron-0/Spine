@@ -1177,6 +1177,14 @@
 - Used `saturating_add` and `saturating_mul` when computing `expires_at_nanos` from `ttl_seconds` in `TransferSession::new`.
 - **Verified:** `cargo clippy -p spine-artifact --all-targets -- -D warnings` + `cargo test -p spine-artifact` (14 passed, 0 failed).
 
+### Iteration 199 — Myers Middle-Snake Panic & Bounded-DP LCS Fix (`spine-diff`)
+- **Commit:** `Spine` (`a80cde7`)
+- **Files:** `git-alternative/crates/spine-diff/src/lib.rs`, `git-alternative/crates/spine-diff/tests/linear_space_diff_test.rs`, `git-alternative/Cargo.lock`
+- Fixed `find_middle_snake` indexing negative diagonals through `offset + k as usize` / `(delta as usize) - 1`, which overflow-panicked debug builds and indexed out of bounds for diffs larger than the 64×64 bounded-DP threshold (including equal-size and unbalanced inputs). Added sentinel padding, mirrored reverse-space indexing, safe diagonal range clamping, and a defensive progress guard so recursion always shrinks.
+- Fixed the bounded-DP LCS transition to use `dp[i][j+1].max(dp[i+1][j])` instead of `dp[i][j].max(dp[i][j+1])`, restoring minimal edit scripts for small diffs.
+- Added regression tests for small-diff LCS minimality, large balanced/unbalanced Myers diffs, and disjoint large diffs; refreshed stale `spine-config` dependency entry in `Cargo.lock`.
+- **Verified:** `cargo fmt -p spine-diff -- --check` + `cargo clippy -p spine-diff --all-targets -- -D warnings` + `cargo test --workspace` (78 test suites passed, 0 failed; `git-alternative` built/tested with `x86_64-pc-windows-gnu` due to missing MSVC `link.exe`).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
 - **P1:** `spine-web` transactional DB (`better-sqlite3`/Postgres) & content-addressed blob deduplication.
