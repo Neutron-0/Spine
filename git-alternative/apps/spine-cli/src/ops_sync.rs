@@ -49,6 +49,7 @@ use sha2::Digest;
 use spine_core::{HashAlgorithm, ObjectId, ObjectType};
 use spine_object_store::{CompositeObjectStore, ObjectStore};
 use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
 use std::sync::OnceLock;
 use thiserror::Error;
 
@@ -517,6 +518,18 @@ impl SyncClient {
         repo: &str,
         updates: &[RefUpdateRequest],
     ) -> Result<Vec<RefUpdateResult>> {
+        self.push_refs_detailed(repo, updates)
+            .await
+            .map(|(results, _warnings)| results)
+    }
+
+    /// Like [`SyncClient::push_refs`], but also returns server-side warnings
+    /// (e.g. files skipped from the web-view projection).
+    pub async fn push_refs_detailed(
+        &self,
+        repo: &str,
+        updates: &[RefUpdateRequest],
+    ) -> Result<(Vec<RefUpdateResult>, Vec<String>)> {
         validate_repo_slug(repo).map_err(|e| anyhow::anyhow!(e))?;
         for u in updates {
             validate_sync_ref_name(&u.ref_name).map_err(|e| anyhow::anyhow!(e))?;
@@ -568,7 +581,17 @@ impl SyncClient {
                 reason,
             });
         }
-        Ok(results)
+        let warnings = parsed
+            .get("warnings")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|w| w.get("message").and_then(|m| m.as_str()))
+                    .map(|s| s.to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok((results, warnings))
     }
 }
 
@@ -743,6 +766,164 @@ pub async fn sync_push(
     let summary = sync_push_objects(client, store, repo, tip, have).await?;
     let results = client.push_refs(repo, updates).await?;
     Ok((summary, results))
+}
+
+// ===== CLI orchestration =====
+
+/// Which sync protocol `nerve push` should use for an HTTP(S) forge remote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SyncProtocolDecision {
+    /// The repository is natively managed, or native migration was explicitly
+    /// requested via `--native-sync`.
+    Native,
+    /// Fall back to the JSON file-content sync, with a human-readable reason.
+    Json { reason: String },
+}
+
+/// Decides between native content-addressed sync and the legacy JSON file
+/// sync for an HTTP(S) forge remote.
+///
+/// - `force_native` (explicit `--native-sync`): always [`SyncProtocolDecision::Native`];
+///   probe failures propagate instead of silently downgrading.
+/// - Otherwise probes `/spine-sync/refs`: repos that already carry native sync
+///   state stay native; repos without it (web-managed) and servers without the
+///   protocol fall back to JSON.
+pub async fn resolve_push_protocol(
+    client: &SyncClient,
+    repo: &str,
+    branch: &str,
+    force_native: bool,
+) -> Result<SyncProtocolDecision> {
+    match client.fetch_refs(repo).await {
+        Ok(refs) => {
+            if force_native {
+                return Ok(SyncProtocolDecision::Native);
+            }
+            let branch_ref = format!("refs/heads/{}", branch);
+            if refs.refs.contains_key(&branch_ref) || !refs.refs.is_empty() {
+                Ok(SyncProtocolDecision::Native)
+            } else {
+                Ok(SyncProtocolDecision::Json {
+                    reason: "repository has no native sync refs yet (web-managed); using JSON file sync (use --native-sync to migrate)".to_string(),
+                })
+            }
+        }
+        Err(e) => {
+            if force_native {
+                Err(e.context(
+                    "native sync requested (--native-sync) but the /spine-sync probe failed",
+                ))
+            } else {
+                Ok(SyncProtocolDecision::Json {
+                    reason: format!("native sync unavailable ({}); using JSON file sync", e),
+                })
+            }
+        }
+    }
+}
+
+/// Pushes a local branch to an HTTP(S) forge over native content-addressed
+/// sync: uploads missing objects, proposes a fast-forward ref update
+/// (compare-and-swap against the remote-tracking ref or an explicit
+/// `--force-with-lease` OID), and updates the remote-tracking ref on success.
+#[allow(clippy::too_many_arguments)]
+pub async fn cmd_native_push(
+    client: &SyncClient,
+    store: &CompositeObjectStore,
+    repo: &str,
+    spine_dir: &Path,
+    remote_name: &str,
+    branch: &str,
+    force: bool,
+    force_with_lease: Option<&str>,
+) -> Result<()> {
+    validate_repo_slug(repo).map_err(|e| anyhow::anyhow!(e))?;
+    validate_sync_ref_name(&format!("refs/heads/{}", branch)).map_err(|e| anyhow::anyhow!(e))?;
+
+    // Local tip.
+    let local_ref_path = spine_dir.join("refs").join("heads").join(branch);
+    if !local_ref_path.exists() {
+        bail!("fatal: Local branch '{}' does not exist.", branch);
+    }
+    let local_tip = ObjectId::from_hex(std::fs::read_to_string(&local_ref_path)?.trim())?;
+
+    // Remote-tracking ref: what this clone believes the server has.
+    let tracking_path = spine_dir
+        .join("refs")
+        .join("remotes")
+        .join(remote_name)
+        .join(branch);
+    let tracking_oid = std::fs::read_to_string(&tracking_path)
+        .ok()
+        .and_then(|s| ObjectId::from_hex(s.trim()).ok());
+
+    // CAS expectation: an explicit lease wins, otherwise the tracking ref.
+    let old_oid = match force_with_lease {
+        Some(lease) if !lease.trim().is_empty() => {
+            Some(ObjectId::from_hex(lease.trim()).context("invalid --force-with-lease OID")?)
+        }
+        _ => tracking_oid,
+    };
+
+    let have: Vec<ObjectId> = tracking_oid.into_iter().collect();
+    let summary = sync_push_objects(client, store, repo, local_tip, &have).await?;
+
+    if !summary.nothing_to_upload {
+        println!(
+            "Uploaded {} object(s) to {} ({} deduplicated).",
+            summary.uploaded_objects, repo, summary.deduped_objects
+        );
+    }
+
+    let (results, warnings) = client
+        .push_refs_detailed(
+            repo,
+            &[RefUpdateRequest {
+                ref_name: format!("refs/heads/{}", branch),
+                old_oid,
+                new_oid: local_tip,
+                force,
+            }],
+        )
+        .await?;
+
+    for warning in &warnings {
+        println!("warning: {}", warning);
+    }
+
+    let result = results
+        .into_iter()
+        .next()
+        .context("server returned no ref update result")?;
+    if !result.accepted {
+        let hint = if result.reason.as_deref() == Some("stale-old") {
+            " (fetch first, or use --force-with-lease / --force)"
+        } else {
+            ""
+        };
+        bail!(
+            "rejected update of '{}' on {}: {}{}",
+            branch,
+            repo,
+            result.reason.as_deref().unwrap_or("unknown reason"),
+            hint
+        );
+    }
+
+    // Server accepted: refresh the remote-tracking ref.
+    crate::ops_forge::write_ref_file(&tracking_path, &format!("{}\n", local_tip))?;
+
+    if summary.nothing_to_upload && old_oid == Some(local_tip) {
+        println!("Everything up-to-date on {} (branch '{}').", repo, branch);
+    } else {
+        println!(
+            "Pushed {} to {} (branch '{}').",
+            local_tip.to_hex().chars().take(7).collect::<String>(),
+            repo,
+            branch
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1575,6 +1756,172 @@ mod tests {
     }
 
     // ===== End-to-end client tests =====
+
+    fn seed_local_repo(store: &CompositeObjectStore, content: &[u8]) -> ObjectId {
+        let blob = store.write_object(ObjectType::Blob, content).unwrap();
+        let tree = store
+            .write_object(
+                ObjectType::Tree,
+                &serialize_tree(&[TreeEntry {
+                    mode: FileMode::Regular,
+                    name: "f.txt".to_string(),
+                    object_id: blob,
+                }]),
+            )
+            .unwrap();
+        let commit = Commit::new_simple(
+            tree,
+            vec![],
+            "Test Author".to_string(),
+            "test@example.com".to_string(),
+            1,
+            "seed".to_string(),
+        );
+        store
+            .write_object(ObjectType::Commit, &serialize_commit(&commit))
+            .unwrap()
+    }
+
+    fn write_local_ref(spine_dir: &std::path::Path, rel: &str, oid: ObjectId) {
+        let path = spine_dir.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, format!("{}\n", oid)).unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_resolve_push_protocol_decisions() {
+        let forge = TestForge::spawn(None);
+        let a = forge.seed_commit(&[], &[("f.txt", b"A\n")]);
+        let client = SyncClient::new(&forge.base_url(), None);
+
+        // No native sync refs + no force => JSON fallback (web-managed repo).
+        let decision = resolve_push_protocol(&client, TEST_REPO, "main", false)
+            .await
+            .unwrap();
+        assert!(matches!(decision, SyncProtocolDecision::Json { .. }));
+
+        // Repo carrying native sync state => stays native.
+        forge.set_ref("refs/heads/main", a);
+        let decision = resolve_push_protocol(&client, TEST_REPO, "main", false)
+            .await
+            .unwrap();
+        assert_eq!(decision, SyncProtocolDecision::Native);
+
+        // Explicit --native-sync always wins (even with no refs).
+        let forge_empty = TestForge::spawn(None);
+        let client_empty = SyncClient::new(&forge_empty.base_url(), None);
+        let decision = resolve_push_protocol(&client_empty, TEST_REPO, "main", true)
+            .await
+            .unwrap();
+        assert_eq!(decision, SyncProtocolDecision::Native);
+
+        // Unreachable server + no force => JSON fallback.
+        let unreachable = SyncClient::new("http://127.0.0.1:1", None);
+        let decision = resolve_push_protocol(&unreachable, TEST_REPO, "main", false)
+            .await
+            .unwrap();
+        assert!(matches!(decision, SyncProtocolDecision::Json { .. }));
+
+        // Unreachable server + force => propagate the error.
+        let err = resolve_push_protocol(&unreachable, TEST_REPO, "main", true)
+            .await
+            .unwrap_err();
+        assert!(format!("{:#}", err).contains("--native-sync"));
+    }
+
+    #[tokio::test]
+    async fn test_cmd_native_push_flow() {
+        let forge = TestForge::spawn(None);
+        let client = SyncClient::new(&forge.base_url(), None);
+
+        let dir = tempfile::tempdir().unwrap();
+        let spine_dir = dir.path().join(".spine");
+        std::fs::create_dir_all(&spine_dir).unwrap();
+        let store = CompositeObjectStore::new(&spine_dir, HashAlgorithm::Blake3, 3).unwrap();
+
+        // Seed local commit A and its branch ref.
+        let a = seed_local_repo(&store, b"A\n");
+        write_local_ref(&spine_dir, "refs/heads/main", a);
+
+        // Push #1: no tracking ref yet => full closure upload + ref creation.
+        cmd_native_push(
+            &client, &store, TEST_REPO, &spine_dir, "origin", "main", false, None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(forge.get_ref("refs/heads/main"), Some(a));
+        let tracking_path = spine_dir
+            .join("refs")
+            .join("remotes")
+            .join("origin")
+            .join("main");
+        assert!(tracking_path.exists(), "remote-tracking ref written");
+        assert_eq!(
+            ObjectId::from_hex(std::fs::read_to_string(&tracking_path).unwrap().trim()).unwrap(),
+            a
+        );
+
+        // Push #2: up-to-date => no-op accepted, tracking unchanged.
+        cmd_native_push(
+            &client, &store, TEST_REPO, &spine_dir, "origin", "main", false, None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(forge.get_ref("refs/heads/main"), Some(a));
+
+        // Advance local to B; push #3 fast-forwards.
+        let b = local_commit_on_top(&store, a, "f.txt", b"B\n", "B");
+        write_local_ref(&spine_dir, "refs/heads/main", b);
+        cmd_native_push(
+            &client, &store, TEST_REPO, &spine_dir, "origin", "main", false, None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(forge.get_ref("refs/heads/main"), Some(b));
+        assert_eq!(
+            ObjectId::from_hex(std::fs::read_to_string(&tracking_path).unwrap().trim()).unwrap(),
+            b
+        );
+
+        // Server diverges (C on top of A); push with stale tracking => rejected.
+        let c = forge.seed_commit(&[a], &[("f.txt", b"C\n")]);
+        forge.set_ref("refs/heads/main", c);
+        let err = cmd_native_push(
+            &client, &store, TEST_REPO, &spine_dir, "origin", "main", false, None,
+        )
+        .await
+        .unwrap_err();
+        let msg = format!("{:#}", err);
+        assert!(msg.contains("stale-old"), "unexpected error: {}", msg);
+        assert_eq!(forge.get_ref("refs/heads/main"), Some(c), "ref untouched");
+
+        // Wrong explicit lease => rejected before any ref change.
+        let err = cmd_native_push(
+            &client,
+            &store,
+            TEST_REPO,
+            &spine_dir,
+            "origin",
+            "main",
+            false,
+            Some(&a.to_hex()),
+        )
+        .await
+        .unwrap_err();
+        assert!(format!("{:#}", err).contains("stale-old"));
+
+        // Force push overrides the divergence.
+        cmd_native_push(
+            &client, &store, TEST_REPO, &spine_dir, "origin", "main", true, None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(forge.get_ref("refs/heads/main"), Some(b));
+        assert_eq!(
+            ObjectId::from_hex(std::fs::read_to_string(&tracking_path).unwrap().trim()).unwrap(),
+            b
+        );
+    }
 
     fn local_commit_on_top(
         store: &CompositeObjectStore,

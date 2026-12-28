@@ -241,6 +241,10 @@ enum Commands {
         /// Require remote branch to match expected OID or tracking tip before updating
         #[arg(long, num_args = 0..=1, default_missing_value = "")]
         force_with_lease: Option<String>,
+        /// Use native content-addressed sync over HTTPS (probe /spine-sync;
+        /// forces native even for web-managed repositories)
+        #[arg(long)]
+        native_sync: bool,
     },
     /// Fetch from and integrate with another repository or branch
     Pull {
@@ -3811,6 +3815,7 @@ pub async fn cli_main() -> Result<()> {
             branch,
             force,
             force_with_lease,
+            native_sync,
         } => {
             let ctx = get_repo_context()?;
             let _worktree_root = ctx.worktree_root;
@@ -3851,15 +3856,43 @@ pub async fn cli_main() -> Result<()> {
                     "sha256" | "SHA256" => spine_core::HashAlgorithm::Sha256,
                     _ => spine_core::HashAlgorithm::Blake3,
                 };
-                ops_forge::cmd_forge_push(
-                    &_worktree_root,
-                    &spine_dir,
-                    &r.url,
-                    &target_branch,
-                    hash_algo,
-                )
-                .await?;
-                return Ok(());
+                let (host, owner, repo_name) = ops_forge::parse_forge_remote(&r.url)?;
+                let repo_slug = format!("{}/{}", owner, repo_name);
+                let creds = ops_forge::load_credentials(&host)?;
+                let token = creds.map(|c| c.token);
+                let sync_client = ops_sync::SyncClient::new(&host, token);
+                let decision =
+                    ops_sync::resolve_push_protocol(&sync_client, &repo_slug, &target_branch, native_sync)
+                        .await?;
+                match decision {
+                    ops_sync::SyncProtocolDecision::Native => {
+                        let store = open_store(&spine_dir, &config)?;
+                        ops_sync::cmd_native_push(
+                            &sync_client,
+                            &store,
+                            &repo_slug,
+                            &spine_dir,
+                            &remote,
+                            &target_branch,
+                            force,
+                            force_with_lease.as_deref(),
+                        )
+                        .await?;
+                        return Ok(());
+                    }
+                    ops_sync::SyncProtocolDecision::Json { reason } => {
+                        println!("Note: {}", reason);
+                        ops_forge::cmd_forge_push(
+                            &_worktree_root,
+                            &spine_dir,
+                            &r.url,
+                            &target_branch,
+                            hash_algo,
+                        )
+                        .await?;
+                        return Ok(());
+                    }
+                }
             }
             let store = open_store(&spine_dir, &config)?;
             let auth_override = ops_forge::resolve_remote_auth(&r.url, "write").await;

@@ -8,7 +8,7 @@ use spine_worktree::{stage_path, write_index_to_tree, IgnoreRules};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-fn write_ref_file(path: &Path, content: &str) -> Result<()> {
+pub fn write_ref_file(path: &Path, content: &str) -> Result<()> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
     }
@@ -742,7 +742,7 @@ pub async fn cmd_repo_clone_url(url: &str, dir: Option<&str>) -> Result<()> {
     cmd_repo_clone(&slug, dir, Some(&host)).await
 }
 
-fn parse_forge_remote(remote_url: &str) -> Result<(String, String, String)> {
+pub fn parse_forge_remote(remote_url: &str) -> Result<(String, String, String)> {
     let trimmed = remote_url.trim().trim_end_matches('/');
     let parsed = reqwest::Url::parse(trimmed).context("Invalid HTTP/HTTPS remote URL")?;
     let host = format!(
