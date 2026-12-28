@@ -1260,6 +1260,26 @@
 - `check_tree` now validates each non-directory tree entry's object type is Blob, reporting mismatches as corrupt objects.
 - **Verified:** `cargo clippy -p spine-integrity --all-targets -- -D warnings` + `cargo test -p spine-integrity` (6 passed, 0 failed) + `cargo test --workspace` (78 suites, 0 failed).
 
+### Iteration 210 - Restore Zero-Warning Clippy Gate & Baseline Re-Verification
+- **Commit:** `Spine` (`cb7039e`)
+- **Files:** `git-alternative/Cargo.toml`, `git-alternative/Cargo.lock`, `crates/spine-index/Cargo.toml`, `crates/spine-merge/Cargo.toml`, `crates/spine-workflow/Cargo.toml`, `crates/spine-migration/Cargo.toml`, `crates/spine-integrity/src/lib.rs`
+- Baseline re-verification found the clippy gate failing despite the iteration 209 handoff claim: cargo 1.101's new `unused_dependencies` manifest lint flags 5 unused deps, and iteration 209 left a dead `use spine_merge::MergeState` import in `spine-integrity` tests (lib-test target fails under `-D warnings`).
+- Removed dead import; removed unused `tempfile` (spine-index), `spine-index` (spine-merge), `chrono` + `hex` (spine-workflow), `spine-workflow` (spine-migration + workspace manifest); moved spine-migration `tempfile` to dev-dependencies only (test-only usage). All removals grep-verified unused across src/tests/benches before deletion.
+- **Lesson:** toolchain updates can silently break quality gates; always re-run clippy/test baseline at session start rather than trusting handoff claims.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0, 0 warnings) + `cargo test --workspace` (78 suites, 0 failed).
+
+### Iteration 211 - Content-Addressed HTTPS Sync Client Engine (`ops_sync`)
+- **Commit:** `Spine` (`ef37a4a`)
+- **Files:** `git-alternative/apps/spine-cli/src/ops_sync.rs` (new), `apps/spine-cli/src/lib.rs`, `apps/spine-cli/Cargo.toml`, `Cargo.lock`
+- Implements the client side of the `/spine-sync/*` protocol (backlog P1), replacing the JSON/base64 file-content transfer model with true content-addressed object sync:
+  - Strict binary sync stream codec v1: magic `SPINESYNC\0`, u16 version, hash-algorithm byte, u32 object count, per-record `type/oid/len/payload`, SHA-256 trailer checksum. Decoder rejects bad magic/version/algorithm, truncation, trailing bytes, implausible counts (bounded preallocation), oversized payloads, invalid types, per-object OID/hash mismatches, and checksum mismatches.
+  - `SyncClient` (reqwest/rustls): `fetch_refs`, `check_objects` (10k-OID batching), `fetch_pack` (stream or 204), `upload_pack`, `push_refs` (per-ref outcomes); bearer-PAT auth; repo-slug and ref-name validation before any URL construction.
+  - High-level flows: `sync_pull_objects` (fetch + hash-algorithm guard + ingest with OID re-verification + complete-closure check), `sync_push_objects` (`spine_net::compute_missing_objects` delta + `objects/check` server-side dedup + upload with accepted-count verification), `sync_push` (upload + ref updates).
+- Includes an in-process test reference forge: real HTTP/1.1 keep-alive server (ephemeral port, 127.0.0.1) over a real temp-dir `CompositeObjectStore`, enforcing want-existence, commit-type wants, fast-forward ancestry via `is_ancestor`, compare-and-swap `stale-old`, ref-name safety, per-object hash verification, algorithm match, and optional bearer auth — pinning the protocol contract for the upcoming spine-web server port.
+- Forge hardening found during development: per-request connection close caused hyper connection-pool races (intermittent Windows WSAECONNABORTED/10053 on the second request); fixed with a keep-alive connection loop, shutdown-aware 100ms idle read slicing (5s idle cap), and a transient-error-tolerant accept loop. Suite went from flaky to 13 consecutive green runs and 4x faster (0.27s -> 0.07s).
+- 12 tests: codec roundtrip + corruption rejections (magic/version/algo/truncation/trailing/count/OID/checksum), slug & ref validation, fresh-clone fetch with closure verification, up-to-date 204, FF/stale-old/force/FF-push sequence, server-side dedup accounting, 256-byte binary blob roundtrip, unknown-want 400, bearer auth (missing/wrong/correct), client-side traversal-ref rejection, server-side invalid-object-type rejection.
+- **Verified:** `cargo clippy -p spine-cli --all-targets -- -D warnings` (exit 0) + `cargo test --workspace` (78 suites, 0 failed; spine-cli lib 18 tests incl. 12 new) + `rustfmt --edition 2021` on the new file.
+
 ## 4. Remaining Backlog (For Future Iterations)
-- **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
+- **P1:** True content-addressed HTTPS sync — **client engine complete (iteration 211, `ops_sync`)**. Remaining: (a) spine-web server endpoints `/spine-sync/{refs,fetch,objects/check,objects,push}` backed by a content-addressed blob store (blake3 + sha256 verification; Node has sha256 natively, blake3 needs a dependency such as hash-wasm); (b) wire `nerve clone/pull/push` to negotiate native sync (e.g. probe `/spine-sync/refs`) with fallback to the existing JSON file sync; (c) 3-way merge / checkout orchestration on native pull.
 - **P1:** `spine-web` transactional DB (`better-sqlite3`/Postgres) & content-addressed blob deduplication.
