@@ -96,12 +96,28 @@ fn encode_base64(input: &[u8]) -> String {
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
     for chunk in input.chunks(3) {
         let b0 = chunk[0] as usize;
-        let b1 = if chunk.len() > 1 { chunk[1] as usize } else { 0 };
-        let b2 = if chunk.len() > 2 { chunk[2] as usize } else { 0 };
+        let b1 = if chunk.len() > 1 {
+            chunk[1] as usize
+        } else {
+            0
+        };
+        let b2 = if chunk.len() > 2 {
+            chunk[2] as usize
+        } else {
+            0
+        };
         out.push(TABLE[(b0 >> 2) & 0x3F] as char);
         out.push(TABLE[((b0 << 4) | (b1 >> 4)) & 0x3F] as char);
-        out.push(if chunk.len() > 1 { TABLE[((b1 << 2) | (b2 >> 6)) & 0x3F] as char } else { '=' });
-        out.push(if chunk.len() > 2 { TABLE[b2 & 0x3F] as char } else { '=' });
+        out.push(if chunk.len() > 1 {
+            TABLE[((b1 << 2) | (b2 >> 6)) & 0x3F] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[b2 & 0x3F] as char
+        } else {
+            '='
+        });
     }
     out
 }
@@ -414,7 +430,10 @@ pub async fn cmd_repo_create(
     println!("  Name:    {}", repo_name);
     println!("  Owner:   {}", repo_owner);
     println!("  Private: {}", is_priv);
-    println!("  URL:     {}/repo/{}/{}", target_host, repo_owner, repo_name);
+    println!(
+        "  URL:     {}/repo/{}/{}",
+        target_host, repo_owner, repo_name
+    );
     Ok(())
 }
 
@@ -523,6 +542,16 @@ fn commit_worktree_snapshot(
     branch: &str,
     paths_to_stage: Option<&std::collections::HashSet<String>>,
 ) -> Result<()> {
+    // Resolve to an absolute canonical path: `stage_path` joins a relative
+    // target onto the root, so passing a relative root as both (as the JSON
+    // clone does with its default destination directory) would otherwise
+    // double-join and fail with "File not found in worktree".
+    let worktree_root = std::fs::canonicalize(worktree_root).with_context(|| {
+        format!(
+            "Failed to resolve worktree root '{}'",
+            worktree_root.display()
+        )
+    })?;
     let config_path = primary_spine_dir.join("spine.toml");
     let mut config = if config_path.exists() {
         SpineConfig::load_from_file(&config_path)?
@@ -541,18 +570,30 @@ fn commit_worktree_snapshot(
     } else {
         Index::default()
     };
-    let ignore = IgnoreRules::load_from_dir(worktree_root);
+    let ignore = IgnoreRules::load_from_dir(&worktree_root);
     match paths_to_stage {
         Some(paths) => {
             for rel in paths {
                 let abs = worktree_root.join(rel);
                 if abs.is_file() {
-                    stage_path(worktree_root, &abs, &mut index, &store, &ignore)?;
+                    stage_path(
+                        worktree_root.as_path(),
+                        abs.as_path(),
+                        &mut index,
+                        &store,
+                        &ignore,
+                    )?;
                 }
             }
         }
         None => {
-            stage_path(worktree_root, worktree_root, &mut index, &store, &ignore)?;
+            stage_path(
+                worktree_root.as_path(),
+                worktree_root.as_path(),
+                &mut index,
+                &store,
+                &ignore,
+            )?;
         }
     }
     index.save_to_file(&index_path)?;
@@ -641,11 +682,7 @@ fn init_spine_repo_and_commit(
     )
 }
 
-pub async fn cmd_repo_clone(
-    target: &str,
-    dir: Option<&str>,
-    host: Option<&str>,
-) -> Result<()> {
+pub async fn cmd_repo_clone(target: &str, dir: Option<&str>, host: Option<&str>) -> Result<()> {
     let target_host = resolve_forge_host(host);
     let clean = target.trim().trim_matches('/');
     let (owner, repo) = clean
@@ -666,7 +703,13 @@ pub async fn cmd_repo_clone(
     let (status, zip_bytes) = http_request_bytes("GET", &archive_url, None, token).await?;
     if status != 200 {
         let msg = String::from_utf8_lossy(&zip_bytes);
-        bail!("Failed to clone {}/{} (HTTP {}): {}", owner, repo, status, msg);
+        bail!(
+            "Failed to clone {}/{} (HTTP {}): {}",
+            owner,
+            repo,
+            status,
+            msg
+        );
     }
 
     let dest_dir = PathBuf::from(dir.unwrap_or(repo));
@@ -749,10 +792,7 @@ pub fn parse_forge_remote(remote_url: &str) -> Result<(String, String, String)> 
         "{}://{}{}",
         parsed.scheme(),
         parsed.host_str().context("Missing host in remote URL")?,
-        parsed
-            .port()
-            .map(|p| format!(":{}", p))
-            .unwrap_or_default()
+        parsed.port().map(|p| format!(":{}", p)).unwrap_or_default()
     );
     let segs: Vec<&str> = parsed
         .path_segments()
@@ -763,7 +803,10 @@ pub fn parse_forge_remote(remote_url: &str) -> Result<(String, String, String)> 
     } else if segs.len() >= 2 {
         (segs[0], segs[1])
     } else {
-        bail!("Remote URL '{}' must end with /repo/<owner>/<name>", remote_url);
+        bail!(
+            "Remote URL '{}' must end with /repo/<owner>/<name>",
+            remote_url
+        );
     };
     let repo = raw_repo.strip_suffix(".git").unwrap_or(raw_repo);
     Ok((host, owner.to_string(), repo.to_string()))
@@ -782,7 +825,10 @@ pub async fn cmd_repo_list(owner: Option<&str>, host: Option<&str>) -> Result<()
         bail!("Failed to list repositories (HTTP {}): {}", status, body);
     }
     let parsed: serde_json::Value = serde_json::from_str(&body)?;
-    let repos = parsed["repositories"].as_array().cloned().unwrap_or_default();
+    let repos = parsed["repositories"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     if repos.is_empty() {
         println!("No repositories found on {}.", target_host);
         return Ok(());
@@ -791,7 +837,11 @@ pub async fn cmd_repo_list(owner: Option<&str>, host: Option<&str>) -> Result<()
     for r in repos {
         let r_owner = r["owner"].as_str().unwrap_or("");
         let r_name = r["name"].as_str().unwrap_or("");
-        let vis = if r["isPrivate"].as_bool().unwrap_or(false) { "private" } else { "public" };
+        let vis = if r["isPrivate"].as_bool().unwrap_or(false) {
+            "private"
+        } else {
+            "public"
+        };
         let desc = r["description"].as_str().unwrap_or("");
         println!("  {}/{} [{}]  {}", r_owner, r_name, vis, desc);
     }
@@ -813,7 +863,10 @@ pub async fn cmd_forge_push(
 
     let head_ref = spine_dir.join("refs").join("heads").join(branch);
     if !head_ref.exists() {
-        bail!("No commits on branch '{}' to push. Run `nerve commit` first.", branch);
+        bail!(
+            "No commits on branch '{}' to push. Run `nerve commit` first.",
+            branch
+        );
     }
     let hex = std::fs::read_to_string(&head_ref)?;
     let head_oid = ObjectId::from_hex(hex.trim())?;
@@ -831,16 +884,19 @@ pub async fn cmd_forge_push(
 
     let mut head_files = std::collections::BTreeMap::new();
     spine_worktree::flatten_tree(&store, &commit.root_tree, "", &mut head_files)?;
-    let local_paths: std::collections::BTreeSet<String> = head_files
-        .keys()
-        .map(|p| p.replace('\\', "/"))
-        .collect();
+    let local_paths: std::collections::BTreeSet<String> =
+        head_files.keys().map(|p| p.replace('\\', "/")).collect();
 
     // Ensure target branch exists on remote (allow 409 already exists)
     let branch_url = format!("{}/api/v1/repos/{}/{}/branches", host, owner, repo);
     let branch_payload = serde_json::json!({ "name": branch }).to_string();
-    let (b_status, b_body) =
-        http_request("POST", &branch_url, Some(&branch_payload), Some(&creds.token)).await?;
+    let (b_status, b_body) = http_request(
+        "POST",
+        &branch_url,
+        Some(&branch_payload),
+        Some(&creds.token),
+    )
+    .await?;
     if b_status != 200 && b_status != 201 && b_status != 409 {
         bail!(
             "Failed to create/verify remote branch '{}' (HTTP {}): {}",
@@ -984,7 +1040,11 @@ pub async fn cmd_forge_push(
         }
     }
 
-    let remote_ref = spine_dir.join("refs").join("remotes").join("origin").join(branch);
+    let remote_ref = spine_dir
+        .join("refs")
+        .join("remotes")
+        .join("origin")
+        .join(branch);
     let _ = write_ref_file(&remote_ref, &format!("{}\n", head_oid.to_hex()));
 
     if !any_changed {
@@ -1108,7 +1168,8 @@ pub async fn cmd_forge_pull(
                         }
 
                         if to_fetch.is_empty() && to_delete.is_empty() {
-                            let head_ref = primary_spine_dir.join("refs").join("heads").join(branch);
+                            let head_ref =
+                                primary_spine_dir.join("refs").join("heads").join(branch);
                             if head_ref.exists() {
                                 if let Ok(hex) = std::fs::read_to_string(&head_ref) {
                                     let trimmed = hex.trim();
@@ -1129,7 +1190,8 @@ pub async fn cmd_forge_pull(
                             return Ok(());
                         }
 
-                        if to_fetch.len() <= 25 && (!remote_hashes.is_empty() || !to_delete.is_empty())
+                        if to_fetch.len() <= 25
+                            && (!remote_hashes.is_empty() || !to_delete.is_empty())
                         {
                             // Preflight untracked collision check before fetching/mutating disk
                             let delete_set: std::collections::HashSet<&str> =
@@ -1137,8 +1199,11 @@ pub async fn cmd_forge_pull(
                             for path in &to_fetch {
                                 let target = worktree_root.join(path);
                                 if target.is_dir() {
-                                    if dir_has_non_deleted_files(worktree_root, &target, &delete_set)?
-                                    {
+                                    if dir_has_non_deleted_files(
+                                        worktree_root,
+                                        &target,
+                                        &delete_set,
+                                    )? {
                                         bail!(
                                             "Directory '{}' blocks incoming file '{}'.",
                                             path,
@@ -1274,7 +1339,13 @@ pub async fn cmd_forge_pull(
     let (status, zip_bytes) = http_request_bytes("GET", &archive_url, None, token).await?;
     if status != 200 {
         let msg = String::from_utf8_lossy(&zip_bytes);
-        bail!("Failed to pull {}/{} (HTTP {}): {}", owner, repo, status, msg);
+        bail!(
+            "Failed to pull {}/{} (HTTP {}): {}",
+            owner,
+            repo,
+            status,
+            msg
+        );
     }
 
     let cursor = std::io::Cursor::new(zip_bytes);
@@ -1344,15 +1415,14 @@ pub async fn cmd_forge_pull(
         branch,
         Some(&remote_files),
     )?;
-    println!("Pulled {} file(s) from {}/{} ({})", updated, owner, repo, branch);
+    println!(
+        "Pulled {} file(s) from {}/{} ({})",
+        updated, owner, repo, branch
+    );
     Ok(())
 }
 
-pub async fn cmd_forge_fetch(
-    spine_dir: &Path,
-    remote_name: &str,
-    remote_url: &str,
-) -> Result<()> {
+pub async fn cmd_forge_fetch(spine_dir: &Path, remote_name: &str, remote_url: &str) -> Result<()> {
     if !is_safe_rel_path(remote_name) {
         bail!("Invalid remote name '{}'", remote_name);
     }
@@ -1363,7 +1433,13 @@ pub async fn cmd_forge_fetch(
     let url = format!("{}/api/v1/repos/{}/{}", host, owner, repo);
     let (status, body) = http_request("GET", &url, None, token).await?;
     if status != 200 {
-        bail!("Failed to fetch {}/{} (HTTP {}): {}", owner, repo, status, body);
+        bail!(
+            "Failed to fetch {}/{} (HTTP {}): {}",
+            owner,
+            repo,
+            status,
+            body
+        );
     }
 
     let parsed: serde_json::Value = serde_json::from_str(&body)?;
@@ -1402,9 +1478,18 @@ pub async fn cmd_forge_cluster_status(host: Option<&str>) -> Result<()> {
     }
     let parsed: serde_json::Value = serde_json::from_str(&body)?;
     println!("=== Spine Forge Cluster Status ({}) ===", target_host);
-    println!("  Service:    {}", parsed["service"].as_str().unwrap_or("spine-forge"));
-    println!("  Status:     {}", parsed["status"].as_str().unwrap_or("unknown"));
-    println!("  Protocol:   {}", parsed["protocol"].as_str().unwrap_or("Spine"));
+    println!(
+        "  Service:    {}",
+        parsed["service"].as_str().unwrap_or("spine-forge")
+    );
+    println!(
+        "  Status:     {}",
+        parsed["status"].as_str().unwrap_or("unknown")
+    );
+    println!(
+        "  Protocol:   {}",
+        parsed["protocol"].as_str().unwrap_or("Spine")
+    );
     println!(
         "  Durability: {} ({})",
         parsed["durability_policy"].as_str().unwrap_or("SingleCopy"),
@@ -1430,7 +1515,10 @@ mod tests {
     fn test_encode_query_component() {
         assert_eq!(encode_query_component("main"), "main");
         assert_eq!(encode_query_component("feat/a+b#1"), "feat%2Fa%2Bb%231");
-        assert_eq!(encode_query_component("dir/my file.txt"), "dir%2Fmy%20file.txt");
+        assert_eq!(
+            encode_query_component("dir/my file.txt"),
+            "dir%2Fmy%20file.txt"
+        );
     }
 
     #[test]

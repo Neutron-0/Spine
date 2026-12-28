@@ -3588,6 +3588,37 @@ pub async fn cli_main() -> Result<()> {
         Commands::Clone { url, directory } => {
             let dir_str = directory.as_ref().map(|d| d.to_string_lossy().into_owned());
             if url.starts_with("http://") || url.starts_with("https://") {
+                // Prefer native content-addressed sync when the repository
+                // carries sync state; fall back to the JSON archive clone.
+                let (host, owner, repo_name) = ops_forge::parse_forge_remote(&url)?;
+                let repo_slug = format!("{}/{}", owner, repo_name);
+                let creds = ops_forge::load_credentials(&host)?;
+                let token = creds.map(|c| c.token);
+                let sync_client = ops_sync::SyncClient::new(&host, token);
+                let remote_url = format!("{}/repo/{}/{}", host, owner, repo_name);
+                let dest = PathBuf::from(
+                    dir_str
+                        .clone()
+                        .unwrap_or_else(|| repo_name.clone()),
+                );
+                let outcome =
+                    ops_sync::cmd_native_clone(&sync_client, &repo_slug, &remote_url, &dest)
+                        .await?;
+                if outcome.cloned {
+                    println!(
+                        "Cloned {}/{} into {} (native sync, branch '{}' at {}, {} objects)",
+                        owner,
+                        repo_name,
+                        dest.display(),
+                        outcome.branch.as_deref().unwrap_or("?"),
+                        outcome
+                            .tip
+                            .map(|t| t.to_hex().chars().take(7).collect::<String>())
+                            .unwrap_or_default(),
+                        outcome.objects
+                    );
+                    return Ok(());
+                }
                 ops_forge::cmd_repo_clone_url(&url, dir_str.as_deref()).await?;
                 return Ok(());
             }

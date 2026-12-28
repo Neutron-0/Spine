@@ -46,6 +46,7 @@
 
 use anyhow::{bail, Context, Result};
 use sha2::Digest;
+use spine_config::SpineConfig;
 use spine_core::{HashAlgorithm, ObjectId, ObjectType};
 use spine_history::{get_commit, is_ancestor};
 use spine_index::Index;
@@ -316,6 +317,8 @@ fn hex_oids(oids: &[ObjectId]) -> Vec<String> {
 #[derive(Debug, Clone, Default)]
 pub struct SyncRefs {
     pub default_branch: Option<String>,
+    /// Repository hash algorithm byte (1 = blake3, 2 = sha256), when advertised.
+    pub algorithm: Option<u8>,
     pub refs: BTreeMap<String, ObjectId>,
 }
 
@@ -403,8 +406,14 @@ impl SyncClient {
             .get("default_branch")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
+        let algorithm = parsed
+            .get("algorithm")
+            .and_then(|v| v.as_u64())
+            .and_then(|n| u8::try_from(n).ok())
+            .filter(|n| *n == HashAlgorithm::Blake3 as u8 || *n == HashAlgorithm::Sha256 as u8);
         Ok(SyncRefs {
             default_branch,
+            algorithm,
             refs,
         })
     }
@@ -1027,6 +1036,161 @@ pub async fn cmd_native_pull(
         &remote_oid.to_hex()[..7]
     );
     Ok(())
+}
+
+/// Outcome of a native clone attempt.
+#[derive(Debug, Clone)]
+pub struct NativeCloneOutcome {
+    /// `false` when the repository carries no native sync state (the caller
+    /// should fall back to the JSON archive clone).
+    pub cloned: bool,
+    pub branch: Option<String>,
+    pub tip: Option<ObjectId>,
+    pub objects: usize,
+}
+
+/// Clones a repository from an HTTP(S) forge over native content-addressed
+/// sync: fetches the default branch's full object closure, checks it out into
+/// a fresh working tree, and wires up the `origin` remote. Unlike the JSON
+/// archive clone (which snapshots file contents into a fresh commit), this
+/// preserves the repository's real commit history and content-addressed
+/// object graph.
+///
+/// Returns `cloned: false` (without creating the destination) when the
+/// repository has no native sync refs, so the caller can fall back.
+pub async fn cmd_native_clone(
+    client: &SyncClient,
+    repo: &str,
+    remote_url: &str,
+    dest_dir: &Path,
+) -> Result<NativeCloneOutcome> {
+    validate_repo_slug(repo).map_err(|e| anyhow::anyhow!(e))?;
+
+    let not_cloned = |branch: Option<String>| NativeCloneOutcome {
+        cloned: false,
+        branch,
+        tip: None,
+        objects: 0,
+    };
+
+    // 1. Advertise refs; repositories without native sync state fall back.
+    let refs = client.fetch_refs(repo).await?;
+    if refs.refs.is_empty() {
+        return Ok(not_cloned(None));
+    }
+
+    // 2. Pick the branch: the advertised default when it has a ref, otherwise
+    // the first refs/heads/* entry (deterministic BTreeMap order).
+    let branch = match &refs.default_branch {
+        Some(b) if refs.refs.contains_key(&format!("refs/heads/{}", b)) => Some(b.clone()),
+        _ => None,
+    }
+    .or_else(|| {
+        refs.refs
+            .keys()
+            .find_map(|k| k.strip_prefix("refs/heads/").map(|s| s.to_string()))
+    });
+    let Some(branch) = branch else {
+        // Tags-only repositories have no branch to check out.
+        return Ok(not_cloned(None));
+    };
+    let tip = refs
+        .refs
+        .get(&format!("refs/heads/{}", branch))
+        .copied()
+        .context("default branch ref disappeared during clone")?;
+
+    // 3. Destination must not exist.
+    if dest_dir.exists() {
+        bail!("Destination '{}' already exists", dest_dir.display());
+    }
+    std::fs::create_dir_all(dest_dir)
+        .with_context(|| format!("Failed to create destination '{}'", dest_dir.display()))?;
+
+    // 4. Build the repository; on failure remove the partially created dest.
+    let objects = match try_native_clone(
+        client,
+        store_algorithm(refs.algorithm),
+        repo,
+        remote_url,
+        dest_dir,
+        &branch,
+        tip,
+    )
+    .await
+    {
+        Ok(count) => count,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(dest_dir);
+            return Err(e);
+        }
+    };
+
+    Ok(NativeCloneOutcome {
+        cloned: true,
+        branch: Some(branch),
+        tip: Some(tip),
+        objects,
+    })
+}
+
+fn store_algorithm(byte: Option<u8>) -> HashAlgorithm {
+    if byte == Some(HashAlgorithm::Sha256 as u8) {
+        HashAlgorithm::Sha256
+    } else {
+        HashAlgorithm::Blake3
+    }
+}
+
+async fn try_native_clone(
+    client: &SyncClient,
+    algorithm: HashAlgorithm,
+    repo: &str,
+    remote_url: &str,
+    dest_dir: &Path,
+    branch: &str,
+    tip: ObjectId,
+) -> Result<usize> {
+    // 4. Repository skeleton (mirrors `nerve init` / the JSON clone init).
+    let spine_dir = dest_dir.join(".spine");
+    std::fs::create_dir_all(spine_dir.join("objects"))?;
+    std::fs::create_dir_all(spine_dir.join("refs").join("heads"))?;
+    std::fs::create_dir_all(spine_dir.join("journal").join("records"))?;
+    std::fs::create_dir_all(spine_dir.join("tmp"))?;
+    crate::ops_forge::write_ref_file(
+        &spine_dir.join("HEAD"),
+        &format!("ref: refs/heads/{}\n", branch),
+    )?;
+
+    // 5. Config + origin remote.
+    let config_path = spine_dir.join("spine.toml");
+    let mut config = SpineConfig::default();
+    config.add_remote("origin", remote_url);
+    config.save_to_file(&config_path)?;
+
+    // 6. Object store + fetch the default branch closure.
+    let store = CompositeObjectStore::new(&spine_dir, algorithm, 3)?;
+    let summary = sync_pull_objects(client, &store, repo, &[tip], &[]).await?;
+
+    // 7. Branch + tracking refs, then checkout.
+    crate::ops_forge::write_ref_file(
+        &spine_dir.join("refs").join("heads").join(branch),
+        &format!("{}\n", tip),
+    )?;
+    crate::ops_forge::write_ref_file(
+        &spine_dir
+            .join("refs")
+            .join("remotes")
+            .join("origin")
+            .join(branch),
+        &format!("{}\n", tip),
+    )?;
+    let commit = get_commit(&store, &tip)?;
+    let mut index = Index::default();
+    execute_switch(dest_dir, &mut index, &store, None, &commit.root_tree)?;
+    index.save_to_file(spine_dir.join("index"))?;
+
+    Ok(summary.fetched_objects)
 }
 
 #[cfg(test)]
@@ -2233,6 +2397,146 @@ mod tests {
             local.store.has_object(&c),
             "remote tip fetched for offline merge"
         );
+    }
+
+    #[tokio::test]
+    async fn test_cmd_native_clone_fetches_history_and_checks_out() {
+        let forge = TestForge::spawn(None);
+        let a = forge.seed_commit(&[], &[("f.txt", b"A\n")]);
+        forge.set_ref("refs/heads/main", a);
+
+        let client = SyncClient::new(&forge.base_url(), None);
+        let dest_root = tempfile::tempdir().unwrap();
+        let dest = dest_root.path().join("cloned");
+
+        let outcome = cmd_native_clone(
+            &client,
+            TEST_REPO,
+            "http://forge.example/repo/alice/proj",
+            &dest,
+        )
+        .await
+        .unwrap();
+        assert!(outcome.cloned);
+        assert_eq!(outcome.branch.as_deref(), Some("main"));
+        assert_eq!(outcome.tip, Some(a));
+        assert_eq!(outcome.objects, 3);
+
+        // Repository skeleton + refs + HEAD.
+        let spine = dest.join(".spine");
+        assert!(spine.join("objects").is_dir());
+        assert_eq!(
+            std::fs::read_to_string(spine.join("HEAD")).unwrap(),
+            "ref: refs/heads/main\n"
+        );
+        assert_eq!(
+            ObjectId::from_hex(
+                std::fs::read_to_string(spine.join("refs").join("heads").join("main"))
+                    .unwrap()
+                    .trim()
+            )
+            .unwrap(),
+            a
+        );
+        assert_eq!(
+            ObjectId::from_hex(
+                std::fs::read_to_string(
+                    spine
+                        .join("refs")
+                        .join("remotes")
+                        .join("origin")
+                        .join("main")
+                )
+                .unwrap()
+                .trim()
+            )
+            .unwrap(),
+            a
+        );
+
+        // Working tree checked out at the tip.
+        assert_eq!(std::fs::read(dest.join("f.txt")).unwrap(), b"A\n");
+
+        // Objects ingested.
+        let store = CompositeObjectStore::new(&spine, HashAlgorithm::Blake3, 3).unwrap();
+        assert!(store.has_object(&a));
+
+        // Origin remote configured.
+        let config = std::fs::read_to_string(spine.join("spine.toml")).unwrap();
+        assert!(
+            config.contains("forge.example"),
+            "config missing remote: {}",
+            config
+        );
+    }
+
+    #[tokio::test]
+    async fn test_cmd_native_clone_falls_back_when_no_sync_state() {
+        // Empty repository (no refs) => not cloned, no destination created.
+        let forge = TestForge::spawn(None);
+        let client = SyncClient::new(&forge.base_url(), None);
+        let dest_root = tempfile::tempdir().unwrap();
+        let dest = dest_root.path().join("empty-clone");
+        let outcome = cmd_native_clone(&client, TEST_REPO, "http://x/repo/a/b", &dest)
+            .await
+            .unwrap();
+        assert!(!outcome.cloned);
+        assert!(
+            !dest.exists(),
+            "destination must not be created on fallback"
+        );
+
+        // Tags-only repository => no branch to check out => fallback.
+        let forge2 = TestForge::spawn(None);
+        let tagged = forge2.seed_commit(&[], &[("f.txt", b"T\n")]);
+        forge2.set_ref("refs/tags/v1", tagged);
+        let client2 = SyncClient::new(&forge2.base_url(), None);
+        let dest2 = dest_root.path().join("tags-clone");
+        let outcome2 = cmd_native_clone(&client2, TEST_REPO, "http://x/repo/a/b", &dest2)
+            .await
+            .unwrap();
+        assert!(!outcome2.cloned);
+        assert!(!dest2.exists());
+    }
+
+    #[tokio::test]
+    async fn test_cmd_native_clone_picks_first_head_when_default_missing() {
+        let forge = TestForge::spawn(None);
+        // Forge advertises default_branch=main but only develop has a ref.
+        let dev = forge.seed_commit(&[], &[("d.txt", b"D\n")]);
+        forge.set_ref("refs/heads/develop", dev);
+
+        let client = SyncClient::new(&forge.base_url(), None);
+        let dest_root = tempfile::tempdir().unwrap();
+        let dest = dest_root.path().join("dev-clone");
+        let outcome = cmd_native_clone(
+            &client,
+            TEST_REPO,
+            "http://forge.example/repo/alice/proj",
+            &dest,
+        )
+        .await
+        .unwrap();
+        assert!(outcome.cloned);
+        assert_eq!(outcome.branch.as_deref(), Some("develop"));
+        assert_eq!(std::fs::read(dest.join("d.txt")).unwrap(), b"D\n");
+    }
+
+    #[tokio::test]
+    async fn test_cmd_native_clone_refuses_existing_destination() {
+        let forge = TestForge::spawn(None);
+        let a = forge.seed_commit(&[], &[("f.txt", b"A\n")]);
+        forge.set_ref("refs/heads/main", a);
+
+        let client = SyncClient::new(&forge.base_url(), None);
+        let dest_root = tempfile::tempdir().unwrap();
+        let dest = dest_root.path().join("existing");
+        std::fs::create_dir_all(&dest).unwrap();
+
+        let err = cmd_native_clone(&client, TEST_REPO, "http://x/repo/a/b", &dest)
+            .await
+            .unwrap_err();
+        assert!(format!("{:#}", err).contains("already exists"));
     }
 
     fn local_commit_on_top(
