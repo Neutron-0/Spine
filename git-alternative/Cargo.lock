@@ -1957,7 +1957,6 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "spine-core",
- "tempfile",
  "thiserror 1.0.69",
  "uuid",
 ]
@@ -2000,7 +1999,6 @@ dependencies = [
  "spine-diff",
  "spine-format",
  "spine-history",
- "spine-index",
  "spine-object-store",
  "thiserror 1.0.69",
  "toml",
@@ -2024,7 +2022,6 @@ dependencies = [
  "spine-format",
  "spine-history",
  "spine-object-store",
- "spine-workflow",
  "tar",
  "tempfile",
  "thiserror 1.0.69",
@@ -2120,8 +2117,6 @@ name = "spine-workflow"
 version = "0.1.0"
 dependencies = [
  "blake3",
- "chrono",
- "hex",
  "serde",
  "serde_json",
  "tempfile",

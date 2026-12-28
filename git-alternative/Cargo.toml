@@ -46,7 +46,6 @@ spine-protocol = { path = "crates/spine-protocol" }
 spine-net = { path = "crates/spine-net" }
 spine-cluster = { path = "crates/spine-cluster" }
 spine-artifact = { path = "crates/spine-artifact" }
-spine-workflow = { path = "crates/spine-workflow" }
 spine-migration = { path = "crates/spine-migration" }
 
 tokio = { version = "1.38", features = ["full"] }

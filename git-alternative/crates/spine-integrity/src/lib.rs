@@ -656,7 +656,6 @@ mod tests {
     use super::*;
     use spine_core::{AnnotatedTag, Commit, HashAlgorithm, TreeEntry};
     use spine_format::{serialize_annotated_tag, serialize_commit, serialize_tree};
-    use spine_merge::MergeState;
     use spine_object_store::catalog::PackCatalog;
     use spine_object_store::{
         catalog::PackMetadata,

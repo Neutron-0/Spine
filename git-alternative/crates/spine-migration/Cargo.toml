@@ -12,7 +12,6 @@ spine-format.workspace = true
 spine-object-store.workspace = true
 spine-history.workspace = true
 spine-artifact.workspace = true
-spine-workflow.workspace = true
 
 tokio.workspace = true
 blake3.workspace = true
@@ -28,7 +27,6 @@ uuid = { version = "1.8", features = ["v4", "serde"] }
 hex.workspace = true
 thiserror.workspace = true
 anyhow.workspace = true
-tempfile.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
