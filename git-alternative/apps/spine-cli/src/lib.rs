@@ -3862,7 +3862,7 @@ pub async fn cli_main() -> Result<()> {
                 let token = creds.map(|c| c.token);
                 let sync_client = ops_sync::SyncClient::new(&host, token);
                 let decision =
-                    ops_sync::resolve_push_protocol(&sync_client, &repo_slug, &target_branch, native_sync)
+                    ops_sync::resolve_sync_protocol(&sync_client, &repo_slug, &target_branch, native_sync)
                         .await?;
                 match decision {
                     ops_sync::SyncProtocolDecision::Native => {
@@ -4052,18 +4052,46 @@ pub async fn cli_main() -> Result<()> {
                     "sha256" | "SHA256" => spine_core::HashAlgorithm::Sha256,
                     _ => spine_core::HashAlgorithm::Blake3,
                 };
-                ops_forge::cmd_forge_pull(
-                    &worktree_root,
-                    &head_spine_dir,
-                    &spine_dir,
-                    &remote,
-                    &r.url,
-                    &target_branch,
-                    hash_algo,
-                    force,
-                )
-                .await?;
-                return Ok(());
+                let (host, owner, repo_name) = ops_forge::parse_forge_remote(&r.url)?;
+                let repo_slug = format!("{}/{}", owner, repo_name);
+                let creds = ops_forge::load_credentials(&host)?;
+                let token = creds.map(|c| c.token);
+                let sync_client = ops_sync::SyncClient::new(&host, token);
+                let decision =
+                    ops_sync::resolve_sync_protocol(&sync_client, &repo_slug, &target_branch, false)
+                        .await?;
+                match decision {
+                    ops_sync::SyncProtocolDecision::Native => {
+                        let store = open_store(&spine_dir, &config)?;
+                        ops_sync::cmd_native_pull(
+                            &sync_client,
+                            &store,
+                            &repo_slug,
+                            &spine_dir,
+                            &head_spine_dir,
+                            &worktree_root,
+                            &remote,
+                            &target_branch,
+                        )
+                        .await?;
+                        return Ok(());
+                    }
+                    ops_sync::SyncProtocolDecision::Json { reason } => {
+                        println!("Note: {}", reason);
+                        ops_forge::cmd_forge_pull(
+                            &worktree_root,
+                            &head_spine_dir,
+                            &spine_dir,
+                            &remote,
+                            &r.url,
+                            &target_branch,
+                            hash_algo,
+                            force,
+                        )
+                        .await?;
+                        return Ok(());
+                    }
+                }
             }
             let store = open_store(&spine_dir, &config)?;
             let auth_override = ops_forge::resolve_remote_auth(&r.url, "read").await;

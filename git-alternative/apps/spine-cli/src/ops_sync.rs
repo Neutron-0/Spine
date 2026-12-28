@@ -47,7 +47,10 @@
 use anyhow::{bail, Context, Result};
 use sha2::Digest;
 use spine_core::{HashAlgorithm, ObjectId, ObjectType};
+use spine_history::{get_commit, is_ancestor};
+use spine_index::Index;
 use spine_object_store::{CompositeObjectStore, ObjectStore};
+use spine_worktree::execute_switch;
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::OnceLock;
@@ -770,7 +773,7 @@ pub async fn sync_push(
 
 // ===== CLI orchestration =====
 
-/// Which sync protocol `nerve push` should use for an HTTP(S) forge remote.
+/// Which sync protocol a forge command should use for an HTTP(S) remote.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SyncProtocolDecision {
     /// The repository is natively managed, or native migration was explicitly
@@ -788,7 +791,7 @@ pub enum SyncProtocolDecision {
 /// - Otherwise probes `/spine-sync/refs`: repos that already carry native sync
 ///   state stay native; repos without it (web-managed) and servers without the
 ///   protocol fall back to JSON.
-pub async fn resolve_push_protocol(
+pub async fn resolve_sync_protocol(
     client: &SyncClient,
     repo: &str,
     branch: &str,
@@ -926,6 +929,106 @@ pub async fn cmd_native_push(
     Ok(())
 }
 
+/// Pulls a branch from an HTTP(S) forge over native content-addressed sync:
+/// fetches the remote tip's object closure, refreshes the remote-tracking
+/// ref, and fast-forwards the local branch + worktree when possible.
+/// Diverged branches are left for an explicit `nerve merge <remote-tip>`
+/// (mirroring the native `spine://` pull semantics; the fetched objects make
+/// that merge work fully offline).
+#[allow(clippy::too_many_arguments)]
+pub async fn cmd_native_pull(
+    client: &SyncClient,
+    store: &CompositeObjectStore,
+    repo: &str,
+    spine_dir: &Path,
+    head_spine_dir: &Path,
+    worktree_root: &Path,
+    remote_name: &str,
+    branch: &str,
+) -> Result<()> {
+    validate_repo_slug(repo).map_err(|e| anyhow::anyhow!(e))?;
+    validate_sync_ref_name(&format!("refs/heads/{}", branch)).map_err(|e| anyhow::anyhow!(e))?;
+
+    // 1. Advertise refs; the remote branch must exist.
+    let refs = client.fetch_refs(repo).await?;
+    let remote_ref_name = format!("refs/heads/{}", branch);
+    let remote_oid = match refs.refs.get(&remote_ref_name) {
+        Some(oid) => *oid,
+        None => {
+            println!(
+                "Your branch is up to date (remote has no branch '{}').",
+                branch
+            );
+            return Ok(());
+        }
+    };
+
+    // 2. Local tip.
+    let local_ref_file = spine_dir.join("refs").join("heads").join(branch);
+    if !local_ref_file.exists() {
+        bail!("Local branch '{}' does not exist.", branch);
+    }
+    let local_oid = ObjectId::from_hex(std::fs::read_to_string(&local_ref_file)?.trim())?;
+
+    if local_oid == remote_oid {
+        println!("Already up to date.");
+        return Ok(());
+    }
+
+    // 3. Fetch the remote tip's object closure.
+    let have = vec![local_oid];
+    let summary = sync_pull_objects(client, store, repo, &[remote_oid], &have).await?;
+    if !summary.up_to_date {
+        println!(
+            "Fetched {} object(s) from {}.",
+            summary.fetched_objects, repo
+        );
+    }
+
+    // 4. Refresh the remote-tracking ref.
+    let tracking_path = spine_dir
+        .join("refs")
+        .join("remotes")
+        .join(remote_name)
+        .join(branch);
+    crate::ops_forge::write_ref_file(&tracking_path, &format!("{}\n", remote_oid))?;
+
+    // 5. Fast-forward the local branch + worktree when possible.
+    if !is_ancestor(store, &local_oid, &remote_oid)? {
+        eprintln!("warning: Divergent branches detected!");
+        eprintln!(
+            "Local tip {} and remote tip {} have diverged.",
+            &local_oid.to_hex()[..7],
+            &remote_oid.to_hex()[..7]
+        );
+        bail!(
+            "Branches have diverged; automatic fast-forward not possible. Run 'nerve merge {}' to merge changes (remote objects already fetched).",
+            &remote_oid.to_hex()[..7]
+        );
+    }
+
+    crate::ops_forge::write_ref_file(&local_ref_file, &format!("{}\n", remote_oid))?;
+    let local_commit = get_commit(store, &local_oid)?;
+    let remote_commit = get_commit(store, &remote_oid)?;
+    let mut index =
+        Index::load_from_file(head_spine_dir.join("index")).unwrap_or_else(|_| Index::new());
+    execute_switch(
+        worktree_root,
+        &mut index,
+        store,
+        Some(&local_commit.root_tree),
+        &remote_commit.root_tree,
+    )?;
+    index.save_to_file(head_spine_dir.join("index"))?;
+
+    println!(
+        "Updating {}..{} — fast-forward complete.",
+        &local_oid.to_hex()[..7],
+        &remote_oid.to_hex()[..7]
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -935,6 +1038,7 @@ mod tests {
     use std::collections::HashMap;
     use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream};
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
     use std::thread::JoinHandle;
@@ -1789,20 +1893,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_resolve_push_protocol_decisions() {
+    async fn test_resolve_sync_protocol_decisions() {
         let forge = TestForge::spawn(None);
         let a = forge.seed_commit(&[], &[("f.txt", b"A\n")]);
         let client = SyncClient::new(&forge.base_url(), None);
 
         // No native sync refs + no force => JSON fallback (web-managed repo).
-        let decision = resolve_push_protocol(&client, TEST_REPO, "main", false)
+        let decision = resolve_sync_protocol(&client, TEST_REPO, "main", false)
             .await
             .unwrap();
         assert!(matches!(decision, SyncProtocolDecision::Json { .. }));
 
         // Repo carrying native sync state => stays native.
         forge.set_ref("refs/heads/main", a);
-        let decision = resolve_push_protocol(&client, TEST_REPO, "main", false)
+        let decision = resolve_sync_protocol(&client, TEST_REPO, "main", false)
             .await
             .unwrap();
         assert_eq!(decision, SyncProtocolDecision::Native);
@@ -1810,20 +1914,20 @@ mod tests {
         // Explicit --native-sync always wins (even with no refs).
         let forge_empty = TestForge::spawn(None);
         let client_empty = SyncClient::new(&forge_empty.base_url(), None);
-        let decision = resolve_push_protocol(&client_empty, TEST_REPO, "main", true)
+        let decision = resolve_sync_protocol(&client_empty, TEST_REPO, "main", true)
             .await
             .unwrap();
         assert_eq!(decision, SyncProtocolDecision::Native);
 
         // Unreachable server + no force => JSON fallback.
         let unreachable = SyncClient::new("http://127.0.0.1:1", None);
-        let decision = resolve_push_protocol(&unreachable, TEST_REPO, "main", false)
+        let decision = resolve_sync_protocol(&unreachable, TEST_REPO, "main", false)
             .await
             .unwrap();
         assert!(matches!(decision, SyncProtocolDecision::Json { .. }));
 
         // Unreachable server + force => propagate the error.
-        let err = resolve_push_protocol(&unreachable, TEST_REPO, "main", true)
+        let err = resolve_sync_protocol(&unreachable, TEST_REPO, "main", true)
             .await
             .unwrap_err();
         assert!(format!("{:#}", err).contains("--native-sync"));
@@ -1920,6 +2024,214 @@ mod tests {
         assert_eq!(
             ObjectId::from_hex(std::fs::read_to_string(&tracking_path).unwrap().trim()).unwrap(),
             b
+        );
+    }
+
+    /// Sets up a local repo skeleton (store + refs + worktree) for pull tests.
+    struct LocalRepo {
+        _dir: tempfile::TempDir,
+        spine_dir: PathBuf,
+        worktree: PathBuf,
+        store: CompositeObjectStore,
+    }
+
+    impl LocalRepo {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let spine_dir = dir.path().join(".spine");
+            let worktree = dir.path().join("worktree");
+            std::fs::create_dir_all(&spine_dir).unwrap();
+            std::fs::create_dir_all(&worktree).unwrap();
+            let store = CompositeObjectStore::new(&spine_dir, HashAlgorithm::Blake3, 3).unwrap();
+            Self {
+                _dir: dir,
+                spine_dir,
+                worktree,
+                store,
+            }
+        }
+
+        fn set_branch(&self, branch: &str, oid: ObjectId) {
+            write_local_ref(&self.spine_dir, &format!("refs/heads/{}", branch), oid);
+        }
+
+        fn branch(&self, branch: &str) -> Option<ObjectId> {
+            let path = self.spine_dir.join("refs").join("heads").join(branch);
+            std::fs::read_to_string(path)
+                .ok()
+                .and_then(|s| ObjectId::from_hex(s.trim()).ok())
+        }
+
+        fn tracking(&self, remote: &str, branch: &str) -> Option<ObjectId> {
+            let path = self
+                .spine_dir
+                .join("refs")
+                .join("remotes")
+                .join(remote)
+                .join(branch);
+            std::fs::read_to_string(path)
+                .ok()
+                .and_then(|s| ObjectId::from_hex(s.trim()).ok())
+        }
+    }
+
+    #[tokio::test]
+    async fn test_cmd_native_pull_fast_forwards_worktree() {
+        let forge = TestForge::spawn(None);
+        let client = SyncClient::new(&forge.base_url(), None);
+        let local = LocalRepo::new();
+
+        // Seed local commit A and publish it to the forge.
+        let a = seed_local_repo(&local.store, b"A\n");
+        local.set_branch("main", a);
+        cmd_native_push(
+            &client,
+            &local.store,
+            TEST_REPO,
+            &local.spine_dir,
+            "origin",
+            "main",
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+
+        // Forge advances main to B (child of A).
+        let b = forge.seed_commit(&[a], &[("f.txt", b"B\n")]);
+        forge.set_ref("refs/heads/main", b);
+
+        cmd_native_pull(
+            &client,
+            &local.store,
+            TEST_REPO,
+            &local.spine_dir,
+            &local.spine_dir,
+            &local.worktree,
+            "origin",
+            "main",
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(local.branch("main"), Some(b), "local branch fast-forwarded");
+        assert_eq!(
+            local.tracking("origin", "main"),
+            Some(b),
+            "tracking ref updated"
+        );
+        let worktree_file = std::fs::read(local.worktree.join("f.txt")).unwrap();
+        assert_eq!(worktree_file, b"B\n", "worktree checked out at remote tip");
+        assert!(local.store.has_object(&b), "remote objects ingested");
+    }
+
+    #[tokio::test]
+    async fn test_cmd_native_pull_up_to_date_and_missing_branch() {
+        let forge = TestForge::spawn(None);
+        let client = SyncClient::new(&forge.base_url(), None);
+        let local = LocalRepo::new();
+
+        let a = seed_local_repo(&local.store, b"A\n");
+        local.set_branch("main", a);
+        cmd_native_push(
+            &client,
+            &local.store,
+            TEST_REPO,
+            &local.spine_dir,
+            "origin",
+            "main",
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+
+        // Up to date: no changes, refs untouched.
+        cmd_native_pull(
+            &client,
+            &local.store,
+            TEST_REPO,
+            &local.spine_dir,
+            &local.spine_dir,
+            &local.worktree,
+            "origin",
+            "main",
+        )
+        .await
+        .unwrap();
+        assert_eq!(local.branch("main"), Some(a));
+
+        // Remote branch missing: friendly no-op.
+        let forge2 = TestForge::spawn(None);
+        let client2 = SyncClient::new(&forge2.base_url(), None);
+        cmd_native_pull(
+            &client2,
+            &local.store,
+            TEST_REPO,
+            &local.spine_dir,
+            &local.spine_dir,
+            &local.worktree,
+            "origin",
+            "feature",
+        )
+        .await
+        .unwrap();
+        assert_eq!(local.branch("main"), Some(a), "refs untouched");
+    }
+
+    #[tokio::test]
+    async fn test_cmd_native_pull_diverged_defers_to_merge() {
+        let forge = TestForge::spawn(None);
+        let client = SyncClient::new(&forge.base_url(), None);
+        let local = LocalRepo::new();
+
+        let a = seed_local_repo(&local.store, b"A\n");
+        local.set_branch("main", a);
+        cmd_native_push(
+            &client,
+            &local.store,
+            TEST_REPO,
+            &local.spine_dir,
+            "origin",
+            "main",
+            false,
+            None,
+        )
+        .await
+        .unwrap();
+
+        // Forge advances to C; local advances to B (divergent).
+        let c = forge.seed_commit(&[a], &[("f.txt", b"C\n")]);
+        forge.set_ref("refs/heads/main", c);
+        let b = local_commit_on_top(&local.store, a, "f.txt", b"B\n", "B");
+        local.set_branch("main", b);
+
+        let err = cmd_native_pull(
+            &client,
+            &local.store,
+            TEST_REPO,
+            &local.spine_dir,
+            &local.spine_dir,
+            &local.worktree,
+            "origin",
+            "main",
+        )
+        .await
+        .unwrap_err();
+        let msg = format!("{:#}", err);
+        assert!(msg.contains("diverged"), "unexpected error: {}", msg);
+        assert!(
+            msg.contains("nerve merge"),
+            "missing merge guidance: {}",
+            msg
+        );
+
+        // Local branch untouched; tracking updated; remote objects fetched.
+        assert_eq!(local.branch("main"), Some(b));
+        assert_eq!(local.tracking("origin", "main"), Some(c));
+        assert!(
+            local.store.has_object(&c),
+            "remote tip fetched for offline merge"
         );
     }
 
