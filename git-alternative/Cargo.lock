@@ -1822,6 +1822,7 @@ dependencies = [
  "spine-protocol",
  "spine-worktree",
  "tempfile",
+ "thiserror 1.0.69",
  "tokio",
  "tokio-rustls",
  "toml",

@@ -49,6 +49,7 @@ uuid.workspace = true
 tempfile.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
 toml.workspace = true
 tokio-rustls.workspace = true
 rustls.workspace = true

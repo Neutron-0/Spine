@@ -4,6 +4,7 @@ pub mod ops_forge;
 pub mod ops_history;
 pub mod ops_lfs;
 pub mod ops_migration;
+pub mod ops_sync;
 pub mod ops_tag;
 pub mod ops_worktree;
 
