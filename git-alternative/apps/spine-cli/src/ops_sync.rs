@@ -818,6 +818,39 @@ mod tests {
 
     // ===== Codec tests =====
 
+    /// Cross-language contract: these domain-separated OID vectors are pinned
+    /// by the spine-web sync codec tests (`src/lib/spine-sync/codec.test.ts`).
+    /// Any change to `ObjectId::compute` here must be mirrored there.
+    #[test]
+    fn test_cross_language_oid_fixtures_match_spine_web() {
+        let payload = b"hello spine sync\n";
+        assert_eq!(
+            ObjectId::compute(HashAlgorithm::Blake3, ObjectType::Blob, payload).to_hex(),
+            "f10d63b251539d9938a4fe3249c3d43f0b426628ba422666636c1122d2243a3d"
+        );
+        assert_eq!(
+            ObjectId::compute(HashAlgorithm::Sha256, ObjectType::Blob, payload).to_hex(),
+            "7f72afa11fc213d568d068682c9a6f67486c7e0d9c0afd84a2797c691cb3c32d"
+        );
+        let tree_payload = serialize_tree(&[TreeEntry {
+            mode: FileMode::Regular,
+            name: "hello.txt".to_string(),
+            object_id: ObjectId::compute(HashAlgorithm::Blake3, ObjectType::Blob, payload),
+        }]);
+        assert_eq!(tree_payload.len(), 51);
+        assert_eq!(
+            ObjectId::compute(HashAlgorithm::Blake3, ObjectType::Tree, &tree_payload).to_hex(),
+            "82c391f8f65f2914e96ed97690e79c1061598f4558727dbb795504d6a9acb910"
+        );
+        let mut binary: Vec<u8> = (0u8..=255).collect();
+        binary.extend_from_slice(b"tail");
+        assert_eq!(binary.len(), 260);
+        assert_eq!(
+            ObjectId::compute(HashAlgorithm::Blake3, ObjectType::Blob, &binary).to_hex(),
+            "8ed38d37e11b8cf87b8d62bbf9f76c5aba4a4ef9c6b660f212460a9cb74efd77"
+        );
+    }
+
     #[test]
     fn test_sync_stream_roundtrip() {
         let (_dir, store) = fresh_store();
@@ -1875,6 +1908,277 @@ mod tests {
 
         let wrong = SyncClient::new(&forge.base_url(), Some("wrong".to_string()));
         assert!(wrong.fetch_refs(TEST_REPO).await.is_err());
+    }
+
+    /// Opt-in end-to-end test against a live Spine Forge implementing the
+    /// /spine-sync protocol. Skipped unless `SPINE_SYNC_E2E_URL`,
+    /// `SPINE_SYNC_E2E_TOKEN`, and `SPINE_SYNC_E2E_REPO` (owner/name, writable
+    /// by the token) are set. Pushes to a unique `refs/heads/spine-sync-e2e-*`
+    /// ref (the protocol has no ref deletion, so the branch remains on the
+    /// dedicated test repository).
+    #[tokio::test]
+    async fn test_e2e_push_fetch_against_live_forge() {
+        let Ok(base_url) = std::env::var("SPINE_SYNC_E2E_URL") else {
+            eprintln!("[e2e] SPINE_SYNC_E2E_URL not set; skipping live forge E2E test");
+            return;
+        };
+        let Ok(token) = std::env::var("SPINE_SYNC_E2E_TOKEN") else {
+            eprintln!("[e2e] SPINE_SYNC_E2E_TOKEN not set; skipping live forge E2E test");
+            return;
+        };
+        let Ok(repo) = std::env::var("SPINE_SYNC_E2E_REPO") else {
+            eprintln!("[e2e] SPINE_SYNC_E2E_REPO not set; skipping live forge E2E test");
+            return;
+        };
+
+        let client = SyncClient::new(&base_url, Some(token));
+        let unique = uuid::Uuid::new_v4().to_string().replace('-', "");
+        let e2e_ref = format!("refs/heads/spine-sync-e2e-{}", &unique[..12]);
+
+        // 1. Build commit A locally and push it.
+        // Content is unique per run so repeated runs against the same test
+        // repository exercise real uploads instead of server-side dedup.
+        let (_dir_a, store_a) = fresh_store();
+        let blob_a_content = format!("e2e content {} A\n", &unique[..12]);
+        let blob_a = store_a
+            .write_object(ObjectType::Blob, blob_a_content.as_bytes())
+            .unwrap();
+        let tree_a = store_a
+            .write_object(
+                ObjectType::Tree,
+                &serialize_tree(&[TreeEntry {
+                    mode: FileMode::Regular,
+                    name: "e2e.txt".to_string(),
+                    object_id: blob_a,
+                }]),
+            )
+            .unwrap();
+        let commit_a = Commit::new_simple(
+            tree_a,
+            vec![],
+            "E2E".to_string(),
+            "e2e@example.com".to_string(),
+            1,
+            "e2e A".to_string(),
+        );
+        let tip_a = store_a
+            .write_object(ObjectType::Commit, &serialize_commit(&commit_a))
+            .unwrap();
+
+        let summary = sync_push_objects(&client, &store_a, &repo, tip_a, &[])
+            .await
+            .expect("e2e initial push upload");
+        assert_eq!(summary.uploaded_objects, 3, "e2e: root commit closure");
+
+        let results = client
+            .push_refs(
+                &repo,
+                &[RefUpdateRequest {
+                    ref_name: e2e_ref.clone(),
+                    old_oid: None,
+                    new_oid: tip_a,
+                    force: false,
+                }],
+            )
+            .await
+            .expect("e2e ref create");
+        assert!(
+            results[0].accepted,
+            "e2e: ref creation rejected: {:?}",
+            results
+        );
+
+        // 2. Refs advertisement reflects the new ref.
+        let refs = client.fetch_refs(&repo).await.expect("e2e fetch refs");
+        assert_eq!(refs.refs.get(&e2e_ref), Some(&tip_a));
+
+        // 3. Fresh client clones the pushed history.
+        let (_dir_b, store_b) = fresh_store();
+        let pull = sync_pull_objects(&client, &store_b, &repo, &[tip_a], &[])
+            .await
+            .expect("e2e fresh clone pull");
+        assert!(!pull.up_to_date);
+        assert_eq!(pull.fetched_objects, 3);
+        let (_, commit_payload) = store_b.read_object(&tip_a).unwrap();
+        let commit = spine_format::deserialize_commit(&commit_payload).unwrap();
+        let (_, tree_payload) = store_b.read_object(&commit.root_tree).unwrap();
+        let entries = spine_format::deserialize_tree(&tree_payload).unwrap();
+        let (_, blob_payload) = store_b.read_object(&entries[0].object_id).unwrap();
+        assert_eq!(blob_payload, blob_a_content.as_bytes());
+
+        // 4. Up-to-date pull returns 204.
+        let again = sync_pull_objects(&client, &store_b, &repo, &[tip_a], &[tip_a])
+            .await
+            .expect("e2e up-to-date pull");
+        assert!(again.up_to_date);
+
+        // 5. Fast-forward push A -> B.
+        let blob_b_content = format!("e2e content {} B\n", &unique[..12]);
+        let blob_b = store_a
+            .write_object(ObjectType::Blob, blob_b_content.as_bytes())
+            .unwrap();
+        let tree_b = store_a
+            .write_object(
+                ObjectType::Tree,
+                &serialize_tree(&[TreeEntry {
+                    mode: FileMode::Regular,
+                    name: "e2e.txt".to_string(),
+                    object_id: blob_b,
+                }]),
+            )
+            .unwrap();
+        let commit_b = Commit::new_simple(
+            tree_b,
+            vec![tip_a],
+            "E2E".to_string(),
+            "e2e@example.com".to_string(),
+            2,
+            "e2e B".to_string(),
+        );
+        let tip_b = store_a
+            .write_object(ObjectType::Commit, &serialize_commit(&commit_b))
+            .unwrap();
+        let summary_b = sync_push_objects(&client, &store_a, &repo, tip_b, &[tip_a])
+            .await
+            .expect("e2e incremental push");
+        assert_eq!(summary_b.uploaded_objects, 3);
+        let results = client
+            .push_refs(
+                &repo,
+                &[RefUpdateRequest {
+                    ref_name: e2e_ref.clone(),
+                    old_oid: Some(tip_a),
+                    new_oid: tip_b,
+                    force: false,
+                }],
+            )
+            .await
+            .expect("e2e FF push");
+        assert!(results[0].accepted, "e2e: FF push rejected: {:?}", results);
+
+        // 6. Stale update is rejected (compare-and-swap).
+        let results = client
+            .push_refs(
+                &repo,
+                &[RefUpdateRequest {
+                    ref_name: e2e_ref.clone(),
+                    old_oid: Some(tip_a),
+                    new_oid: tip_b,
+                    force: false,
+                }],
+            )
+            .await
+            .expect("e2e stale push");
+        assert!(!results[0].accepted);
+        assert_eq!(results[0].reason.as_deref(), Some("stale-old"));
+
+        // 7. Fresh client fetches the full B closure (B + A history = 6 objects).
+        let (_dir_c, store_c) = fresh_store();
+        let pull_b = sync_pull_objects(&client, &store_c, &repo, &[tip_b], &[])
+            .await
+            .expect("e2e clone at B");
+        assert_eq!(pull_b.fetched_objects, 6, "e2e: B closure is 6 objects");
+        assert!(store_c.has_object(&tip_a), "e2e: history preserved");
+
+        // 8. A sha256-hashed stream must be rejected: the repository's hash
+        // algorithm was initialized to blake3 by the first upload.
+        let sha_dir = tempfile::tempdir().unwrap();
+        let sha_spine = sha_dir.path().join(".spine");
+        std::fs::create_dir_all(&sha_spine).unwrap();
+        let sha_store = CompositeObjectStore::new(&sha_spine, HashAlgorithm::Sha256, 3).unwrap();
+        let sha_blob = sha_store
+            .write_object(ObjectType::Blob, b"e2e sha256 content\n")
+            .unwrap();
+        let sha_tree = sha_store
+            .write_object(
+                ObjectType::Tree,
+                &serialize_tree(&[TreeEntry {
+                    mode: FileMode::Regular,
+                    name: "sha.txt".to_string(),
+                    object_id: sha_blob,
+                }]),
+            )
+            .unwrap();
+        let sha_commit = Commit::new_simple(
+            sha_tree,
+            vec![],
+            "E2E".to_string(),
+            "e2e@example.com".to_string(),
+            3,
+            "e2e sha256".to_string(),
+        );
+        let sha_tip = sha_store
+            .write_object(ObjectType::Commit, &serialize_commit(&sha_commit))
+            .unwrap();
+        let err = sync_push_objects(&client, &sha_store, &repo, sha_tip, &[])
+            .await
+            .unwrap_err();
+        let msg = format!("{:#}", err);
+        assert!(
+            msg.contains("HTTP 400") && msg.to_lowercase().contains("algorithm"),
+            "e2e: expected algorithm-mismatch rejection, got: {}",
+            msg
+        );
+
+        // 9. Optional large-payload verification (P1: >10MB blobs). Opt in
+        // with SPINE_SYNC_E2E_LARGE=1; pushes a ~12 MiB binary blob and
+        // round-trips it through a fresh clone.
+        if std::env::var("SPINE_SYNC_E2E_LARGE").ok().as_deref() == Some("1") {
+            let large_content: Vec<u8> = (0..12 * 1024 * 1024).map(|i| (i % 251) as u8).collect();
+            let large_blob = store_a
+                .write_object(ObjectType::Blob, &large_content)
+                .unwrap();
+            let large_tree = store_a
+                .write_object(
+                    ObjectType::Tree,
+                    &serialize_tree(&[TreeEntry {
+                        mode: FileMode::Regular,
+                        name: "large.bin".to_string(),
+                        object_id: large_blob,
+                    }]),
+                )
+                .unwrap();
+            let large_commit = Commit::new_simple(
+                large_tree,
+                vec![tip_b],
+                "E2E".to_string(),
+                "e2e@example.com".to_string(),
+                4,
+                "e2e large blob".to_string(),
+            );
+            let tip_large = store_a
+                .write_object(ObjectType::Commit, &serialize_commit(&large_commit))
+                .unwrap();
+            let large_summary = sync_push_objects(&client, &store_a, &repo, tip_large, &[tip_b])
+                .await
+                .expect("e2e large push");
+            assert_eq!(large_summary.uploaded_objects, 3, "e2e large: delta upload");
+            let results = client
+                .push_refs(
+                    &repo,
+                    &[RefUpdateRequest {
+                        ref_name: e2e_ref.clone(),
+                        old_oid: Some(tip_b),
+                        new_oid: tip_large,
+                        force: false,
+                    }],
+                )
+                .await
+                .expect("e2e large ref update");
+            assert!(results[0].accepted, "e2e large: ref update rejected");
+
+            let (_dir_large, store_large) = fresh_store();
+            let large_pull = sync_pull_objects(&client, &store_large, &repo, &[tip_large], &[])
+                .await
+                .expect("e2e large clone");
+            assert!(!large_pull.up_to_date);
+            let (_, large_payload) = store_large.read_object(&large_blob).unwrap();
+            assert_eq!(large_payload.len(), large_content.len());
+            assert_eq!(
+                large_payload, large_content,
+                "e2e large: byte-identical roundtrip"
+            );
+        }
     }
 
     #[tokio::test]
