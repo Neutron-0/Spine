@@ -1258,7 +1258,7 @@
 - `FsckReport` gains `index_errors` and `pack_errors` fields (included in `is_healthy()`); CLI prints them under dedicated `index:`/`pack:` error sections.
 - `run_fsck` now: treats unreadable HEAD as an invalid ref; rejects symlinked/non-regular ref entries as invalid refs; validates every index entry's object type is Blob (reporting non-Blob/unreadable entries as corrupt); validates base_commit in merge-state; checks `after_state.branch_tip` presence; validates pack catalog format version, pack id path safety, pack/index count agreement, pack-vs-index object-ID set equality, and pack/index integrity per catalog entry; reports pack catalog read/parse failures as pack errors.
 - `check_tree` now validates each non-directory tree entry's object type is Blob, reporting mismatches as corrupt objects.
-- **Verified:** `cargo clippy -p spine-integrity --all-targets -- -D warnings` + `cargo test -p spine-integrity` (1 passed, 0 failed) + `cargo test --workspace` (78 suites, 0 failed).
+- **Verified:** `cargo clippy -p spine-integrity --all-targets -- -D warnings` + `cargo test -p spine-integrity` (6 passed, 0 failed) + `cargo test --workspace` (78 suites, 0 failed).
 
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`) for `nerve` `clone`/`pull`/`push` (>500 files, >10MB, binary blobs, fast-forward/3-way merge on `pull`).
