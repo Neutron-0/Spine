@@ -34,15 +34,17 @@ cargo +stable-x86_64-pc-windows-gnu <command>
 - `cargo fmt --check` has pre-existing unformatted files in `apps/spine-cli/src/lib.rs`, `spine-worktree/src/lib.rs`, `spine-worktree/src/stash.rs` — not regressions.
 - spine-web (Node 26): `node --test src/lib/spine-sync/` runs TypeScript tests natively (type stripping; `npm run test:sync`); `npx.cmd tsc --noEmit` + `npm.cmd run build` for type/build gates. spine-web `node_modules` was missing at session start and was restored with `npm.cmd ci`.
 
-## Recent Iteration History (see `.agent/AUTONOMOUS_ENGINEERING_LOG.md` for all 212)
-- **208** (`ff1a117`): harden pack & pack-index parsing (`spine-object-store/src/pack.rs`, `pack_index.rs`)
-- **209** (`f33aad2`): fsck hardening — index/pack errors, symlink ref validation, tree entry type checks, merge-state base validation, journal after-state tips, pack catalog cross-validation (`spine-integrity/src/lib.rs`, `apps/spine-cli/src/lib.rs`)
+## Recent Iteration History (see `.agent/AUTONOMOUS_ENGINEERING_LOG.md` for all 216)
 - **210** (`cb7039e`): restore zero-warning clippy gate — dead import + 5 unused deps removed under cargo 1.101 `unused_dependencies` lint
 - **211** (`ef37a4a`): content-addressed HTTPS sync **client engine** (`apps/spine-cli/src/ops_sync.rs`) — sync stream codec v1, `SyncClient` (`/spine-sync/*`), pull/push flows with `spine_net` negotiation + `objects/check` dedup, in-process test reference forge (HTTP keep-alive)
-- **212** (`spine-web` `3eeeb77`, `Spine` `87f7683`): content-addressed HTTPS sync **server** (`spine-web/src/lib/spine-sync/*` + `/spine-sync/*` routes; `hash-wasm` blake3; 29 `node --test` tests) + opt-in live-forge E2E test in Rust; E2E-verified incl. 12 MiB blob roundtrip
+- **212** (`spine-web` `3eeeb77`, `Spine` `87f7683`): content-addressed HTTPS sync **server** (`spine-web/src/lib/spine-sync/*` + `/spine-sync/*` routes; `hash-wasm` blake3; `node --test` tests) + opt-in live-forge E2E test in Rust; E2E-verified incl. 12 MiB blob roundtrip
+- **213** (`spine-web` `dd3b9f8`): push→web-view **projection bridge** (`flattenCommitTree`, single-transaction `db.json` projection with real commit OIDs) + push closure validation + protected-branch enforcement
+- **214** (`e61dbbc`): `nerve push` native wiring — protocol probe/auto-detection, `--native-sync`, FF + CAS (`--force-with-lease`) ref updates, JSON fallback
+- **215** (`33d0318`): `nerve pull` native wiring — closure fetch + FF checkout (`execute_switch`), diverged branches defer to `nerve merge <remote-tip>` on fetched objects
+- **216** (`1b379bc`): `nerve clone` native wiring (history-preserving clone) + fix pre-existing JSON-clone relative-destination bug (`commit_worktree_snapshot` canonicalization)
 
 ## Remaining Backlog (from log)
-- **P1:** True content-addressed HTTPS sync — client (211) + server (212) done & E2E-verified. Remaining: wire `nerve clone/pull/push` to native sync with JSON fallback; worktree checkout + 3-way merge on native pull; bidirectional web-UI/object-store bridge.
+- **P1:** True content-addressed HTTPS sync — **COMPLETE** (client 211, server 212, bridge 213, CLI wiring 214–216; all E2E/live-verified). Non-blocking follow-ups: reverse bridge (web edits → synthesized objects); JSON-clone test infrastructure; optional auto-merge on diverged native pull.
 - **P1:** `spine-web` transactional DB (`better-sqlite3`/Postgres) & content-addressed blob deduplication.
 
 ## Key Conventions
