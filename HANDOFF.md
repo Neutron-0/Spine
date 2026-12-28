@@ -3,43 +3,27 @@
 ## Session Context
 - **Workspace:** `C:\vault\Spine`
 - **Project:** Spine Native VCS & Spine Forge Code Hosting Ecosystem
-- **Current State:** Autonomous Engineering Session (Iteration 209) - Completed
-- **Last Commit:** `2509e01 chore: record iteration 209 and add fsck regression tests`
-- **Current Branch:** `main`
-- **Git Status:** Clean (no uncommitted changes except log file)
+- **Current State:** Autonomous Engineering Session — Iteration 212 complete, loop continuing
+- **Current Branch:** `main` (24+ commits ahead of origin; never push)
+- **Git Status:** Clean except this handoff/log docs commits
 
-## Completed Work
-### Iteration 209 - FSck Hardening: Index/Pack Errors, Symlink Validation, Tree Entry Checks (`spine-integrity`)
-- **Commit:** `f33aad2` 
-- **Files Modified:** 
-  - `git-alternative/crates/spine-integrity/src/lib.rs` (344 lines)
-  - `git-alternative/apps/spine-cli/src/lib.rs` (17 lines)
-- **Key Changes:**
-  - `FsckReport` gains `index_errors` and `pack_errors` fields (included in `is_healthy()`)
-  - CLI prints index/pack errors under dedicated `index:`/`pack:` sections
-  - `run_fsck` now: treats unreadable HEAD as invalid ref; rejects symlinked/non-regular ref entries as invalid refs; validates every index entry's object type is Blob; validates base_commit in merge-state; checks `after_state.branch_tip` presence; validates pack catalog format version, pack id path safety, pack/index count agreement, pack-vs-index object-ID set equality, and pack/index integrity per catalog entry; reports pack catalog read/parse failures as pack errors.
-  - `check_tree` now validates each non-directory tree entry's object type is Blob, reporting mismatches as corrupt objects.
-- **Tests Added:** 6 regression tests in spine-integrity
-- **Verification:** 
-  - `cargo clippy -p spine-integrity --all-targets -- -D warnings` (passed)
-  - `cargo test -p spine-integrity` (6 passed, 0 failed) 
-  - `cargo test --workspace` (78 suites, 0 failed)
+## Completed Work (this session, iterations 210–212)
+- **210** (`cb7039e`): Restored the zero-warning clippy gate — removed a dead `spine_merge::MergeState` test import (iteration 209 leftover) and 5 unused dependencies flagged by cargo 1.101's new `unused_dependencies` lint (spine-index `tempfile`, spine-merge `spine-index`, spine-workflow `chrono`+`hex`, spine-migration `spine-workflow` + workspace manifest entry). Also repaired the spine-web baseline (`node_modules` was missing; `npm ci` → tsc/build green).
+- **211** (`ef37a4a`): Content-addressed HTTPS sync **client engine** — `git-alternative/apps/spine-cli/src/ops_sync.rs`: strict sync stream codec v1, `SyncClient` for `/spine-sync/*`, `sync_pull_objects`/`sync_push_objects`/`sync_push` flows (reusing `spine_net::compute_missing_objects` + `objects/check` dedup), repo/ref validation, and an in-process HTTP test reference forge (keep-alive; fixes hyper pool races). 12 tests.
+- **212** (`spine-web` `3eeeb77`, `Spine` `87f7683`): Content-addressed HTTPS sync **server** — `spine-web/src/lib/spine-sync/*` (codec with hash-wasm blake3 + node sha256, per-repo object store with atomic meta + per-repo mutex, negotiation port, commit/tree parsers) + 5 routes under `src/app/spine-sync/` (refs, objects/check, objects, fetch, push) with bearer-PAT auth, permission/archived enforcement, FF + CAS ref semantics. 29 `node --test` tests (`npm run test:sync`, Node 26 type stripping, zero test-framework deps). Opt-in Rust E2E test (`SPINE_SYNC_E2E_URL/TOKEN/REPO`, optional `SPINE_SYNC_E2E_LARGE=1`) — **verified live** against `next start` on port 3117: push/clone/FF/stale-old/algorithm-mismatch all pass; 12 MiB blob round-trips byte-identically.
 
-## Documentation Updates
-- Updated `.agent/AUTONOMOUS_ENGINEERING_LOG.md` with iteration 209 details and corrected test count (6 passed)
-- Added `docs/rollback_test_report.md` with regression test details (optional)
+## Key Decisions
+- Sync stream is an uncompressed record format with SHA-256 trailer (Node-portable; HTTPS handles transport compression); per-object domain-separated OID verification on both ends.
+- `hash-wasm` chosen for server blake3 (the `blake3` npm family is broken on the registry — nonexistent `@c4312/blake3-internal@2.1.7` dependency).
+- Cross-language OID vectors pinned in both test suites (`test_cross_language_oid_fixtures_match_spine_web` ↔ `codec.test.ts`).
+- Sync namespace is intentionally separate from `db.json` branches in v1 (no divergence/fake data); bidirectional bridge deferred to the DB migration iteration.
 
 ## Next Steps
-1. Continue autonomous engineering work on remaining backlog items
-2. Next candidate: P1 True content-addressed HTTPS sync (`/spine-sync/{refs,fetch,objects/check,push}`)
-3. Next candidate: spine-web transactional DB (`better-sqlite3`/Postgres) & content-addressed blob deduplication
+1. Continue autonomous engineering loop.
+2. Next candidate: wire `nerve clone/pull/push` to native sync — probe `/spine-sync/refs`, fall back to JSON file sync when absent; resolve credentials per forge host; worktree checkout + 3-way merge (`merge_3way_trees`/`execute_switch`) on native pull.
+3. Then: bidirectional web-UI/object-store bridge and/or `spine-web` transactional DB migration.
 
 ## Completion Status
-- All 78 test suites passing on workspace
-- All clippy warnings resolved 
-- All integration tests passing
-- No uncommitted changes except log file
-- All required dependencies and tooling configured
-
-## Handoff Note
-This session is complete for Iteration 209. The autonomous engineering session can now be closed. The next autonomous agent can continue with the next P1 item in the backlog: True content-addressed HTTPS sync.
+- All 78 Rust test suites passing; clippy workspace gate clean (zero warnings).
+- spine-web: tsc + build green; 29 sync tests green; E2E against live server green.
+- No uncommitted code changes (docs only).
