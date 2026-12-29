@@ -4,7 +4,7 @@
 - **Workspace:** `C:\vault\Spine` (Rust VCS + forge docs) and `C:\vault\spine-web` (Next.js forge)
 - **Project:** Spine Native VCS & Spine Forge Code Hosting Ecosystem
 - **State:** Session **stopped by user command** after iteration 217. All work committed locally.
-- **Branches:** `main` in both repos. **Local commits only — nothing pushed** (project convention: never push without explicit authorization; `main` is ahead of `origin/main`).
+- **Branches:** `main` in both repos. All commits through iteration 217 have been pushed to `origin/main` in both `Spine` (`56297a5`+) and `spine-web` (`452878d`).
 - **Git status:** both working trees clean at handoff.
 
 ## What Was Built This Session (iterations 210–217)
