@@ -1336,6 +1336,31 @@
 - **NOT completed (interrupted by the session stop command):** the fresh-install (no pre-existing `db.json`) live smoke test. The empty-store path is unit-covered (empty store → saveDoc) and `createInitialDb` is unchanged, but this specific path has not been exercised against a running server — verify on the next session before relying on it.
 - **Scope note:** this is the document-in-SQLite first slice (transactional atomicity + cross-process serialization + durability). Relational normalization (per-collection tables, partial reads, indexing) and cross-repo content-addressed blob deduplication remain future work; the Postgres SQL migrations under `migrations/` remain an unwired idealized schema (Postgres unavailable in this environment).
 
+### Iteration 218 - SQLite Multi-Process Concurrency & Fresh-Install Verification (`spine-web`)
+- **Commit:** `spine-web` (`f6a5b05`)
+- Added `PRAGMA busy_timeout = 5000` in `openStore` (`src/lib/server-db-sqlite.ts`) so concurrent processes wait on write-lock contention instead of failing immediately with `SQLITE_BUSY`.
+- Serialized empty-store seeding (`readDb`) and one-time `db.json`→`spine.db` migration (`migrateJsonToSqliteIfNeeded`) inside `transaction()` (`src/lib/server-db.ts`) by re-checking `loadDoc(store)` under the write lock, preventing simultaneous startups from overwriting each other's initial DB or bootstrap password.
+- Added multi-process concurrency test to `src/lib/server-db-sqlite.test.ts` (two child `node` processes performing 25 concurrent read-modify-write increments each = 50 exact updates, 0 lost updates).
+- **Live fresh-install verification:** started `next start` on port 3120 with an empty `SPINE_DATA_DIR` (no `db.json`); verified `neo` login, repo creation (`fresh-smoke`), `spine.db` creation (no `db.json`), and persistence across server restart.
+- **Verified:** `npx tsc --noEmit` (0 errors), `node --test src/lib/server-db-sqlite.test.ts` (8 pass), `npm run test:sync` (44 pass), `npm run build` (exit 0).
+
+### Iteration 219 - Reverse Sync Bridge: Web-UI Edits → Native `/spine-sync` Objects (`spine-web`)
+- **Commit:** `spine-web` (`3495f28`)
+- Added `src/lib/spine-sync/synthesize.ts` (`serializeTree`, `serializeCommitV2`, `synthesizeCommitFromFiles`) to materialize web-UI `fileContents` into canonical content-addressed blobs, nested trees, and v2 commits (`SPCM` magic) for both BLAKE3 and SHA-256 stores.
+- Added `src/lib/spine-sync/db-reverse-bridge.ts` (`syncWebCommitToNativeStore`, `syncWebBranchCreateToNativeStore`, `syncWebBranchDeleteToNativeStore`) and wired it into `files` (`PUT`/`DELETE`), `commits` (`POST`), `pulls/[id]/merge` (`POST`), and `branches` (`POST`/`DELETE`) so web-UI edits on natively-synced repos advance `refs/heads/<branch>` and align `headCommitId`/commit SHA in `spine.db` to the real OID. Non-native repos are left untouched.
+- Added 4 tests in `src/lib/spine-sync/synthesize.test.ts` verifying canonical tree/commit round-trips, `validatePushObjectClosure`, and `flattenCommitTree` round-trips across both BLAKE3 and SHA-256.
+- **Verified:** `npx tsc --noEmit` (0 errors), `npm run test:sync` (48 pass), `npm run build` (exit 0).
+
+### Iteration 220 - Remove Duplicate `tempfile` Dependency in `spine-journal` (`Spine`)
+- **Commit:** `Spine` (`83420a9`)
+- Removed `tempfile = { workspace = true }` from `[dependencies]` in `git-alternative/crates/spine-journal/Cargo.toml` (keeping it in `[dev-dependencies]` where `lib.rs` tests use it), eliminating the `unused_dependencies` compiler warning.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0, 0 warnings), `cargo test -p spine-journal` (4 passed, 0 failed).
+
+### Iteration 221 - Guard `localStorage.setItem` in Settings Password Update (`spine-web`)
+- **Commit:** `spine-web` (`c29b61f`)
+- Wrapped `localStorage.setItem("spine_auth_token_v1", data.token)` in `src/app/settings/page.tsx` with `try/catch` so restricted browser storage does not trigger a false `"Network error updating password."` banner after a successful server password change.
+- **Verified:** `npx tsc --noEmit` (0 errors), `npm run test:sync` (48 pass), `node --test src/lib/server-db-sqlite.test.ts` (8 pass), `npm run build` (exit 0).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync — **COMPLETE**: client engine (211), server (212), push→web-view bridge (213), push/pull/clone CLI wiring (214/215/216), all E2E- and live-CLI-verified. Follow-ups (not blocking): reverse bridge (web-edited commits → synthesized objects) so web UI edits flow to native-synced repos; JSON-clone regression test infrastructure (archive-endpoint mocking); native pull could optionally auto-merge clean divergences instead of deferring to `nerve merge`.
 - **P1:** `spine-web` transactional DB — **first slice done (217): SQLite document store + migration**. Remaining: (a) live-verify the fresh-install (no db.json) path; (b) relational normalization if partial reads/indexing are ever needed; (c) cross-repo content-addressed blob deduplication (needs an object GC/reference-tracking design); (d) multi-process concurrency load test (two server processes against one spine.db).
