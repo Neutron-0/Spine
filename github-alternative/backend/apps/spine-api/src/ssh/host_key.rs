@@ -46,6 +46,12 @@ pub fn load_or_generate_host_key(storage_root: &Path) -> Result<PrivateKey> {
     let tmp_path = ssh_dir.join("host_key_ed25519.tmp");
     fs::write(&tmp_path, pem.as_bytes())
         .with_context(|| format!("Failed to write tmp host key to {:?}", tmp_path))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600))
+            .with_context(|| format!("Failed to restrict permissions on {:?}", tmp_path))?;
+    }
     fs::rename(&tmp_path, &key_path)
         .with_context(|| format!("Failed to rename host key into place at {:?}", key_path))?;
 

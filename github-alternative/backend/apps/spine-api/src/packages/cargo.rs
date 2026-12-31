@@ -96,13 +96,16 @@ impl CargoRegistryAdapter {
     }
 
     pub fn crate_prefix(name: &str) -> String {
-        let name = name.to_lowercase();
-        match name.len() {
+        let lower = name.to_lowercase();
+        if !lower.is_ascii() {
+            return String::new();
+        }
+        match lower.len() {
             0 => String::new(),
             1 => "1".to_string(),
             2 => "2".to_string(),
-            3 => format!("3/{}", &name[0..1]),
-            _ => format!("{}/{}", &name[0..2], &name[2..4]),
+            3 => format!("3/{}", &lower[0..1]),
+            _ => format!("{}/{}", &lower[0..2], &lower[2..4]),
         }
     }
 
@@ -124,10 +127,15 @@ impl CargoRegistryAdapter {
         }
 
         let json_len = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
-        let json_start = 4;
-        let json_end = json_start + json_len;
+        let json_start = 4usize;
+        let json_end = json_start.checked_add(json_len).ok_or_else(|| {
+            ForgeError::BadRequest("Malformed cargo publish header: length overflow".to_string())
+        })?;
+        let crate_len_end = json_end.checked_add(4).ok_or_else(|| {
+            ForgeError::BadRequest("Malformed cargo publish header: length overflow".to_string())
+        })?;
 
-        if bytes.len() < json_end + 4 {
+        if bytes.len() < crate_len_end {
             return Err(ForgeError::BadRequest(
                 "Malformed cargo publish header: unexpected EOF".to_string(),
             ));
@@ -144,12 +152,19 @@ impl CargoRegistryAdapter {
             bytes[json_end + 2],
             bytes[json_end + 3],
         ]) as usize;
-        let crate_start = json_end + 4;
-        let crate_end = crate_start + crate_len;
+        let crate_start = crate_len_end;
+        let crate_end = crate_start.checked_add(crate_len).ok_or_else(|| {
+            ForgeError::BadRequest("Malformed crate payload: length overflow".to_string())
+        })?;
 
         if bytes.len() < crate_end {
             return Err(ForgeError::BadRequest(
                 "Malformed crate payload: tarball bytes truncated".to_string(),
+            ));
+        }
+        if bytes.len() != crate_end {
+            return Err(ForgeError::BadRequest(
+                "Malformed crate payload: unexpected trailing bytes".to_string(),
             ));
         }
 
