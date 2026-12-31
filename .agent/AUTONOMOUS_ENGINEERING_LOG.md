@@ -1485,6 +1485,10 @@
 - Clamped `list_webhook_deliveries` `limit` to `1..=200` and changed `routes_activity` `.min(100)` to `.clamp(1, 100)`, preventing negative or unbounded `LIMIT` queries across all `limit.unwrap_or(...)` endpoints in `spine-api`.
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0), `webhook_delivery_test` (3/3 passed).
 
+### Iteration 241 - Third `spine-api` Integration Verification Sweep (`github-alternative/backend`)
+- **Verification-only iteration** confirming archive extraction safety, provisioning, search, security hardening, and VCS browsing suites under `sqlx 0.8.6`.
+- **Verified:** `archive_extraction_safety_test` (6/6), `provisioning_test` (2/2), `search_test` (1/1), `security_hardening_audit_test` (3/3), `vcs_browsing_test` (2/2) — all passed, 0 failed.
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync — **COMPLETE**: client engine (211), server (212), push→web-view bridge (213), push/pull/clone CLI wiring (214/215/216), reverse bridge (219, rollback 222), repo lifecycle management (223), normalized lock keys (225), all E2E- and live-CLI-verified. Follow-ups (not blocking): JSON-clone regression test infrastructure (archive-endpoint mocking); native pull could optionally auto-merge clean divergences instead of deferring to `nerve merge`.
 - **P1:** `spine-web` transactional DB — **DONE (217–218): SQLite document store, migration, `busy_timeout`, serialized startup, fresh-install live-verified, multi-process concurrency unit-tested**. Remaining (optional future work): relational normalization if partial reads/indexing are ever needed; cross-repo content-addressed blob deduplication (needs an object GC/reference-tracking design).
