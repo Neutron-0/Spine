@@ -1489,6 +1489,18 @@
 - **Verification-only iteration** confirming archive extraction safety, provisioning, search, security hardening, and VCS browsing suites under `sqlx 0.8.6`.
 - **Verified:** `archive_extraction_safety_test` (6/6), `provisioning_test` (2/2), `search_test` (1/1), `security_hardening_audit_test` (3/3), `vcs_browsing_test` (2/2) — all passed, 0 failed.
 
+### Iteration 242 - Fourth `spine-api` Integration Verification Sweep (`github-alternative/backend`)
+- **Verification-only iteration** confirming capability, code review, DB pool config, read-only health diagnostics, hostile workflow, and workflow starvation prevention suites under `sqlx 0.8.6`.
+- **Verified:** `capability_test` (2/2), `code_review_test` (1/1), `db_pool_configuration_test` (1/1), `health_diagnostics_readonly_test` (1/1), `hostile_workflow_test` (5/5), `workflow_starvation_prevention_test` (2/2) — all passed, 0 failed.
+
+### Iteration 243 - P0: Block Self-Issuance of Privileged Admin Scopes in `create_pat` (`spine-api`)
+- **Commit:** `Spine` (`5d3efe4`)
+- **Files:** `github-alternative/backend/apps/spine-api/src/api/routes_users.rs`
+- **Root cause:** `create_pat` accepted arbitrary user-supplied `scopes` (including `"admin"`, `"system:admin"`, and `"*"`) while `routes_admin::verify_admin_auth` grants full cluster administrative access to any active user holding a PAT with those scopes — allowing any ordinary authenticated user to self-escalate to cluster admin.
+- Added `validate_user_pat_scopes` rejecting empty/oversized scope lists (`1..=20`, each `1..=64` chars) and rejecting privileged scopes (`admin`, `system:admin`, `*`, `admin:*`, `system:*`, case-insensitive after trimming) with `403 Forbidden`.
+- Added 2 unit tests (`test_validate_user_pat_scopes_allows_normal_and_defaults`, `test_validate_user_pat_scopes_rejects_privileged_and_invalid`).
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0), `cargo test --lib` (3/3), `auth_test` (7/7), `forge_e2e_test` (1/1), `security_authorization_regression_test` (1/1).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync — **COMPLETE**: client engine (211), server (212), push→web-view bridge (213), push/pull/clone CLI wiring (214/215/216), reverse bridge (219, rollback 222), repo lifecycle management (223), normalized lock keys (225), all E2E- and live-CLI-verified. Follow-ups (not blocking): JSON-clone regression test infrastructure (archive-endpoint mocking); native pull could optionally auto-merge clean divergences instead of deferring to `nerve merge`.
 - **P1:** `spine-web` transactional DB — **DONE (217–218): SQLite document store, migration, `busy_timeout`, serialized startup, fresh-install live-verified, multi-process concurrency unit-tested**. Remaining (optional future work): relational normalization if partial reads/indexing are ever needed; cross-repo content-addressed blob deduplication (needs an object GC/reference-tracking design).
