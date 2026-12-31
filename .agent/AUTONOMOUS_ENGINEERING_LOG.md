@@ -1501,6 +1501,26 @@
 - Added 2 unit tests (`test_validate_user_pat_scopes_allows_normal_and_defaults`, `test_validate_user_pat_scopes_rejects_privileged_and_invalid`).
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0), `cargo test --lib` (3/3), `auth_test` (7/7), `forge_e2e_test` (1/1), `security_authorization_regression_test` (1/1).
 
+### Iteration 244 - Auth Input Caps & Cookie Helper Deduplication (`spine-api`)
+- **Commit:** `Spine` (`49f3e52`)
+- **Files:** `github-alternative/backend/apps/spine-api/src/api/routes_auth.rs`
+- Capped `login` password length at 512 bytes before invoking Argon2id verification (CPU/memory DoS hardening), returning the generic `Invalid username or password` error.
+- Added `email.len() <= 254` and trimmed 100-char `display_name` cap in `register`.
+- Extracted `build_session_cookie` helper shared across `register`, `login`, and `logout`.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0), `auth_test` (7/7), `security_center_test` (1/1).
+
+### Iteration 245 - Enforce `MAX_PASSWORD_BYTES` Centrally in `auth/password.rs` (`spine-api`)
+- **Commit:** `Spine` (`aea2aaf`)
+- **Files:** `github-alternative/backend/apps/spine-api/src/auth/password.rs`
+- Added `MAX_PASSWORD_BYTES = 512` and enforced it in `validate_password_strength`, `hash_password`, and `verify_password`, protecting `register`, `login`, `change_password`, `complete_password_reset`, and `authenticate_git_user` from oversized Argon2id inputs in one place.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0), `auth_test` (7/7).
+
+### Iteration 246 - Enforce Overall Upload Stream Deadline (`spine-api`)
+- **Commit:** `Spine` (`012ae85`)
+- **Files:** `github-alternative/backend/apps/spine-api/src/api/streaming.rs`
+- Replaced per-chunk `tokio::time::timeout(timeout_duration, stream.next())` with a fixed `deadline = Instant::now() + timeout_duration` using `tokio::time::timeout_at(deadline, stream.next())`, matching the function's contract and closing slowloris upload-slot exhaustion.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0), `upload_streaming_and_auth_test` (5/5).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync — **COMPLETE**: client engine (211), server (212), push→web-view bridge (213), push/pull/clone CLI wiring (214/215/216), reverse bridge (219, rollback 222), repo lifecycle management (223), normalized lock keys (225), all E2E- and live-CLI-verified. Follow-ups (not blocking): JSON-clone regression test infrastructure (archive-endpoint mocking); native pull could optionally auto-merge clean divergences instead of deferring to `nerve merge`.
 - **P1:** `spine-web` transactional DB — **DONE (217–218): SQLite document store, migration, `busy_timeout`, serialized startup, fresh-install live-verified, multi-process concurrency unit-tested**. Remaining (optional future work): relational normalization if partial reads/indexing are ever needed; cross-repo content-addressed blob deduplication (needs an object GC/reference-tracking design).
