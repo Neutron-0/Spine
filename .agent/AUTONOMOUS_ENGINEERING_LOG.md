@@ -1406,6 +1406,12 @@
 - Added `type="button"` and `aria-pressed` to `CodeViewer`'s Code / Blame / Raw mode toggles, and reset draft path/code/commit message/error when toggling the header `Edit`/`Cancel` button off.
 - **Verified:** `npx tsc --noEmit` (0 errors), `npm run build` (exit 0).
 
+### Iteration 228 - Align `/new` Input Caps & Loading Theme (`spine-web`)
+- **Commit:** `spine-web` (`d206545`)
+- **Files:** `src/app/new/page.tsx`
+- Added `maxLength={80}` on repository name and `maxLength={500}` on description matching `POST /api/v1/repos` server caps, and aligned the auth-loading spinner with the `#000000`/`#C6FF00` theme used by the Suspense fallback.
+- **Verified:** `npx tsc --noEmit` (0 errors), `npm run build` (exit 0).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync — **COMPLETE**: client engine (211), server (212), push→web-view bridge (213), push/pull/clone CLI wiring (214/215/216), all E2E- and live-CLI-verified. Follow-ups (not blocking): reverse bridge (web-edited commits → synthesized objects) so web UI edits flow to native-synced repos; JSON-clone regression test infrastructure (archive-endpoint mocking); native pull could optionally auto-merge clean divergences instead of deferring to `nerve merge`.
 - **P1:** `spine-web` transactional DB — **first slice done (217): SQLite document store + migration**. Remaining: (a) live-verify the fresh-install (no db.json) path; (b) relational normalization if partial reads/indexing are ever needed; (c) cross-repo content-addressed blob deduplication (needs an object GC/reference-tracking design); (d) multi-process concurrency load test (two server processes against one spine.db).
