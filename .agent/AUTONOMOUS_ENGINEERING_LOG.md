@@ -1472,6 +1472,19 @@
 - Guarded `fetchRepoPullRequest` state update in `PullRequestsView` with `detailed.files !== undefined` to prevent re-fetch loops if an API response omits `files`.
 - **Verified:** `npx tsc --noEmit` (0 errors), `npm run build` (exit 0).
 
+### Iteration 239 - Clamp Workflow Runs Limit & Validate Secret Names (`spine-api`)
+- **Commit:** `Spine` (`b9a2b38`)
+- **Files:** `github-alternative/backend/apps/spine-api/src/api/routes_workflows.rs`, `github-alternative/backend/apps/spine-api/src/api/routes_secrets.rs`
+- Clamped `list_runs` `limit` query parameter to `1..=200` (preventing negative `LIMIT` errors or unbounded result sets).
+- Added `validate_secret_name` enforcing `^[A-Z_][A-Z0-9_]{0,127}$` on repo and org secret upserts.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0), `workflow_ci_e2e_test` (1/1 passed).
+
+### Iteration 240 - Clamp Webhook Delivery & Activity Query Limits (`spine-api`)
+- **Commit:** `Spine` (`fd07348`)
+- **Files:** `github-alternative/backend/apps/spine-api/src/api/routes_webhooks.rs`, `github-alternative/backend/apps/spine-api/src/api/routes_activity.rs`
+- Clamped `list_webhook_deliveries` `limit` to `1..=200` and changed `routes_activity` `.min(100)` to `.clamp(1, 100)`, preventing negative or unbounded `LIMIT` queries across all `limit.unwrap_or(...)` endpoints in `spine-api`.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0), `webhook_delivery_test` (3/3 passed).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync — **COMPLETE**: client engine (211), server (212), push→web-view bridge (213), push/pull/clone CLI wiring (214/215/216), reverse bridge (219, rollback 222), repo lifecycle management (223), normalized lock keys (225), all E2E- and live-CLI-verified. Follow-ups (not blocking): JSON-clone regression test infrastructure (archive-endpoint mocking); native pull could optionally auto-merge clean divergences instead of deferring to `nerve merge`.
 - **P1:** `spine-web` transactional DB — **DONE (217–218): SQLite document store, migration, `busy_timeout`, serialized startup, fresh-install live-verified, multi-process concurrency unit-tested**. Remaining (optional future work): relational normalization if partial reads/indexing are ever needed; cross-repo content-addressed blob deduplication (needs an object GC/reference-tracking design).
