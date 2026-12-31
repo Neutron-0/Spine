@@ -1438,6 +1438,23 @@
 - Removed unused `User`, `KeyRound`, `Mail` imports; added `type="button"` and `aria-pressed` on the Sign in / Create account tab switcher; aligned signup `maxLength` caps (`username: 30`, `displayName: 100`, `email: 254`, `password: 512`, `bio: 300`) with `registerUserServer`; replaced legacy `text-[#e6edf3]` on the Bio label with `text-zinc-200`.
 - **Verified:** `npx tsc --noEmit` (0 errors), `npm run build` (exit 0).
 
+### Iteration 233 - Post-`sqlx 0.8.6` Integration Test Sweep (`github-alternative/backend`)
+- **Verification-only iteration** confirming runtime behavior after the `sqlx 0.7.4 → 0.8.6` upgrade and `lfs_error_json` fix.
+- **Verified:** `auth_test` (7/7), `git_lfs_adversarial_test` (16/16), `permissions_test` (3/3), `security_authorization_regression_test` (1/1), `git_smart_http_test` (6/6), `issues_test` (1/1), `merge_safety_test` (1/1), `pull_requests_test` (1/1), `webhook_delivery_test` (3/3) — 40/40 integration tests passed, 0 failed.
+
+### Iteration 234 - Constant-Time Admin Token Compare & Empty-Token Skip (`spine-api`)
+- **Commit:** `Spine` (`ae9598e`)
+- **Files:** `github-alternative/backend/apps/spine-api/src/api/routes_admin.rs`
+- Replaced non-constant-time `raw_token == expected` in `verify_admin_auth` with `subtle::ConstantTimeEq` comparison (after length check).
+- Trimmed and filtered out empty `SPINE_ADMIN_TOKEN` / `ADMIN_TOKEN` / `SPINE_ADMIN_TOKEN_FILE` values so an empty env var no longer shadows a configured token file.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0); `maintenance_barrier_endpoint_test`: 5/5 Rust API tests passed (2 bash-script tests failed due to missing WSL `/bin/bash` on this Windows host — environment limitation).
+
+### Iteration 235 - Use Trimmed Artifact Name & Version Consistently (`spine-api`)
+- **Commit:** `Spine` (`6f46595`)
+- **Files:** `github-alternative/backend/apps/spine-api/src/api/routes_artifacts.rs`
+- Updated `upload_artifact_version` conflict check, error message, stored filename, and persisted `ArtifactVersion` fields to use `trimmed_artifact`/`trimmed_version` (matching the validation performed earlier in the handler).
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0), `artifact_storage_test` (3/3), `upload_streaming_and_auth_test` (5/5).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync — **COMPLETE**: client engine (211), server (212), push→web-view bridge (213), push/pull/clone CLI wiring (214/215/216), reverse bridge (219, rollback 222), repo lifecycle management (223), normalized lock keys (225), all E2E- and live-CLI-verified. Follow-ups (not blocking): JSON-clone regression test infrastructure (archive-endpoint mocking); native pull could optionally auto-merge clean divergences instead of deferring to `nerve merge`.
 - **P1:** `spine-web` transactional DB — **DONE (217–218): SQLite document store, migration, `busy_timeout`, serialized startup, fresh-install live-verified, multi-process concurrency unit-tested**. Remaining (optional future work): relational normalization if partial reads/indexing are ever needed; cross-repo content-addressed blob deduplication (needs an object GC/reference-tracking design).
