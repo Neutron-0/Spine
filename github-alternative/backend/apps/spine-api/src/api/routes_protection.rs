@@ -53,18 +53,42 @@ pub async fn set_branch_protection(
         .check_admin_access(Some(&caller), &repo)
         .await?;
 
+    let branch_pattern = payload.branch_pattern.trim();
+    if branch_pattern.is_empty()
+        || branch_pattern.len() > 256
+        || branch_pattern.chars().any(|c| c.is_control())
+    {
+        return Err(ForgeError::BadRequest(
+            "Branch pattern must be 1..=256 characters without control characters".into(),
+        ));
+    }
+    let required_approvals = payload.required_approvals.unwrap_or(1);
+    if required_approvals < 0 {
+        return Err(ForgeError::BadRequest(
+            "required_approvals must be non-negative".into(),
+        ));
+    }
+    let required_status_checks: Vec<String> = payload
+        .required_status_checks
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .take(50)
+        .collect();
+
     let now = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
     let rule = BranchProtectionRule {
         id: format!("bpr_{}", uuid::Uuid::new_v4().simple()),
         repo_id: repo.id.clone(),
-        branch_pattern: payload.branch_pattern.trim().to_string(),
+        branch_pattern: branch_pattern.to_string(),
         require_pull_request: payload.require_pull_request.unwrap_or(true),
-        required_approvals: payload.required_approvals.unwrap_or(1),
+        required_approvals,
         prevent_self_approval: payload.prevent_self_approval.unwrap_or(true),
         require_changes_addressed: payload.require_changes_addressed.unwrap_or(true),
         dismiss_stale_reviews_on_push: payload.dismiss_stale_reviews_on_push.unwrap_or(true),
         restrict_merges_to_admins: payload.restrict_merges_to_admins.unwrap_or(false),
-        required_status_checks: payload.required_status_checks.unwrap_or_default(),
+        required_status_checks,
         created_at_nanos: now,
         updated_at_nanos: now,
     };
