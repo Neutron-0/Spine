@@ -1412,7 +1412,20 @@
 - Added `maxLength={80}` on repository name and `maxLength={500}` on description matching `POST /api/v1/repos` server caps, and aligned the auth-loading spinner with the `#000000`/`#C6FF00` theme used by the Suspense fallback.
 - **Verified:** `npx tsc --noEmit` (0 errors), `npm run build` (exit 0).
 
+### Iteration 230 - Propagate `CoordinatorStore` Errors in `AllocateRepository` (`spine-coordinator`)
+- **Commit:** `Spine` (`eca22a0`)
+- **Files:** `git-alternative/apps/spine-coordinator/src/server.rs`
+- Replaced `let _ = ...` ignored store errors in `AllocateRepository` (`create_repository`, `set_placement`, `update_replica_state`, `update_ownership_epoch`) with propagated error responses so failed allocations never return false `AllocationResult` success.
+- Changed `get_placement(&repo_id)` match wildcard `_` to explicit `Ok(None)` and `Err(e)` so store read failures never fall through to overwrite an existing placement.
+- **Verified:** `cargo clippy -p spine-coordinator --all-targets -- -D warnings` (exit 0), `cargo test -p spine-coordinator` (3 unit + 1 integration passed).
+
+### Iteration 229 - Upgrade `sqlx` to `0.8.6` & Restore Zero-Warning Clippy (`github-alternative/backend`)
+- **Commit:** `Spine` (`c9c4160`)
+- **Files:** `github-alternative/backend/Cargo.toml`, `github-alternative/backend/Cargo.lock`, `github-alternative/backend/apps/spine-api/Cargo.toml`, `github-alternative/backend/apps/spine-api/src/api/routes_lfs.rs`, `github-alternative/backend/apps/spine-api/tests/backup_cleanup_fault_injection_test.rs`
+- Upgraded `sqlx` from `0.7.4` (`runtime-tokio-rustls`) to `0.8.6` (`runtime-tokio`, `tls-rustls`), resolving the Rust 1.101 compilation failure (`E0277` never-type inference in `sqlx-postgres-0.7.4/src/copy.rs:350`, Rust issue #148922).
+- Removed unused `spine-config` dependency, moved test-only `tower` to `[dev-dependencies]`, replaced deprecated `fetch_update` with `try_update` in `backup_cleanup_fault_injection_test.rs`, and eliminated `clippy::needless_late_init` in `routes_lfs.rs`.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0, 0 warnings across all `spine-api` targets).
+
 ## 4. Remaining Backlog (For Future Iterations)
-- **P1:** `github-alternative/backend` (`sqlx 0.7.4`) build failure under Rust 1.101: `cargo +stable-x86_64-pc-windows-gnu clippy --workspace --all-targets -- -D warnings` fails in `sqlx-postgres-0.7.4/src/copy.rs:350` with `E0277: the trait bound !: sqlx_core::io::Decode<'_> is not satisfied` (Rust issue #148922 never-type inference change). Requires a coordinated `sqlx 0.7` → `0.8.x` migration.
 - **P1:** True content-addressed HTTPS sync — **COMPLETE**: client engine (211), server (212), push→web-view bridge (213), push/pull/clone CLI wiring (214/215/216), reverse bridge (219, rollback 222), repo lifecycle management (223), normalized lock keys (225), all E2E- and live-CLI-verified. Follow-ups (not blocking): JSON-clone regression test infrastructure (archive-endpoint mocking); native pull could optionally auto-merge clean divergences instead of deferring to `nerve merge`.
 - **P1:** `spine-web` transactional DB — **DONE (217–218): SQLite document store, migration, `busy_timeout`, serialized startup, fresh-install live-verified, multi-process concurrency unit-tested**. Remaining (optional future work): relational normalization if partial reads/indexing are ever needed; cross-repo content-addressed blob deduplication (needs an object GC/reference-tracking design).
