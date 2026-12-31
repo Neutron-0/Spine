@@ -1527,6 +1527,18 @@
 - Changed `if (init.body && !headers.has("Content-Type"))` to check `typeof init.body === "string"` so `FormData`, `Blob`, and `URLSearchParams` payloads keep their native `Content-Type`/boundary headers.
 - **Verified:** `npx tsc --noEmit` (0 errors), `npm run build` (exit 0).
 
+### Iteration 248 - Acquire Maintenance Barrier Write Permits in `routes_reviews.rs` (`spine-api`)
+- **Commit:** `Spine` (`c7bae56`)
+- **Files:** `github-alternative/backend/apps/spine-api/src/api/routes_reviews.rs`
+- Added `state.consistency_barrier.acquire_write_permit().await?` to all 5 mutating handlers (`create_review`, `dismiss_review`, `request_reviewer`, `create_review_comment`, `resolve_review_comment`) so PR review writes drain properly during cluster maintenance barriers.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0), `code_review_test` (1/1), `merge_safety_test` (1/1).
+
+### Iteration 249 - Acquire Maintenance Barrier Write Permits in Notifications, Security, & Discovery (`spine-api`)
+- **Commit:** `Spine` (`bc9d78a`)
+- **Files:** `routes_notifications.rs`, `routes_security.rs`, `routes_discovery.rs`
+- Added `state.consistency_barrier.acquire_write_permit().await?` to 8 mutating handlers: `mark_notification_read`, `mark_all_notifications_read`, `trigger_secret_scan`, `remediate_secret_finding`, `trigger_dependency_audit`, `remediate_vulnerability`, `update_profile`, and `set_repo_topics`.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0), `discovery_test` (1/1), `notifications_test` (1/1), `security_center_test` (1/1).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync — **COMPLETE**: client engine (211), server (212), push→web-view bridge (213), push/pull/clone CLI wiring (214/215/216), reverse bridge (219, rollback 222), repo lifecycle management (223), normalized lock keys (225), all E2E- and live-CLI-verified. Follow-ups (not blocking): JSON-clone regression test infrastructure (archive-endpoint mocking); native pull could optionally auto-merge clean divergences instead of deferring to `nerve merge`.
 - **P1:** `spine-web` transactional DB — **DONE (217–218): SQLite document store, migration, `busy_timeout`, serialized startup, fresh-install live-verified, multi-process concurrency unit-tested**. Remaining (optional future work): relational normalization if partial reads/indexing are ever needed; cross-repo content-addressed blob deduplication (needs an object GC/reference-tracking design).
