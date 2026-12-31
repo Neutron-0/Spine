@@ -85,7 +85,7 @@ impl RepositoryService {
             role: PermissionRole::Owner,
             created_at_nanos: now,
         };
-        let _ = self.db.create_permission(perm).await;
+        self.db.create_permission(perm).await?;
 
         // 3. Queue durable Provisioning Job (outbox)
         let job = ProvisioningJob {
@@ -98,7 +98,7 @@ impl RepositoryService {
             created_at_nanos: now,
             updated_at_nanos: now,
         };
-        let _ = self.db.create_provisioning_job(job).await;
+        self.db.create_provisioning_job(job).await?;
 
         // 4. Audit event
         let audit = AuditEvent {
@@ -160,6 +160,9 @@ impl RepositoryService {
             .await?
             .ok_or_else(|| ForgeError::NotFound("Repository not found".into()))?;
 
+        self.permissions
+            .check_read_access(Some(caller), &repo)
+            .await?;
         self.permissions
             .check_delete_access(Some(caller), &repo)
             .await?;
