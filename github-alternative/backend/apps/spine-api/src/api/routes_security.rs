@@ -50,6 +50,7 @@ pub async fn trigger_secret_scan(
     Path((owner, repo_name)): Path<(String, String)>,
     Json(payload): Json<TriggerScanRequest>,
 ) -> Result<impl IntoResponse, ForgeError> {
+    let _permit = state.consistency_barrier.acquire_write_permit().await?;
     let Extension(user) =
         user.ok_or_else(|| ForgeError::Unauthorized("Authentication required".into()))?;
     let repo_id = resolve_repo(&state, &owner, &repo_name).await?;
@@ -83,6 +84,7 @@ pub async fn remediate_secret_finding(
     Path((owner, repo_name, id)): Path<(String, String, String)>,
     Json(payload): Json<RemediateFindingRequest>,
 ) -> Result<impl IntoResponse, ForgeError> {
+    let _permit = state.consistency_barrier.acquire_write_permit().await?;
     let Extension(user) =
         user.ok_or_else(|| ForgeError::Unauthorized("Authentication required".into()))?;
     let repo_id = resolve_repo(&state, &owner, &repo_name).await?;
@@ -101,6 +103,7 @@ pub async fn trigger_dependency_audit(
     Path((owner, repo_name)): Path<(String, String)>,
     Json(payload): Json<TriggerScanRequest>,
 ) -> Result<impl IntoResponse, ForgeError> {
+    let _permit = state.consistency_barrier.acquire_write_permit().await?;
     let Extension(user) =
         user.ok_or_else(|| ForgeError::Unauthorized("Authentication required".into()))?;
     let repo_id = resolve_repo(&state, &owner, &repo_name).await?;
@@ -146,6 +149,7 @@ pub async fn remediate_vulnerability(
     Path((owner, repo_name, id)): Path<(String, String, String)>,
     Json(payload): Json<RemediateVulnRequest>,
 ) -> Result<impl IntoResponse, ForgeError> {
+    let _permit = state.consistency_barrier.acquire_write_permit().await?;
     let Extension(user) =
         user.ok_or_else(|| ForgeError::Unauthorized("Authentication required".into()))?;
     let repo_id = resolve_repo(&state, &owner, &repo_name).await?;

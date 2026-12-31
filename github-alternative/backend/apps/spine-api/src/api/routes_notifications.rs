@@ -35,6 +35,7 @@ pub async fn mark_notification_read(
     user: Option<Extension<User>>,
     Path(notif_id): Path<String>,
 ) -> Result<impl IntoResponse, ForgeError> {
+    let _permit = state.consistency_barrier.acquire_write_permit().await?;
     let caller = user.ok_or_else(|| ForgeError::Unauthorized("Authentication required".into()))?;
     state
         .db
@@ -47,6 +48,7 @@ pub async fn mark_all_notifications_read(
     State(state): State<AppState>,
     user: Option<Extension<User>>,
 ) -> Result<impl IntoResponse, ForgeError> {
+    let _permit = state.consistency_barrier.acquire_write_permit().await?;
     let caller = user.ok_or_else(|| ForgeError::Unauthorized("Authentication required".into()))?;
     state.db.mark_all_notifications_read(&caller.id).await?;
     Ok(StatusCode::OK)

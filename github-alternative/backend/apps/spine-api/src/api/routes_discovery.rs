@@ -59,6 +59,7 @@ pub async fn update_profile(
     Path(username): Path<String>,
     Json(payload): Json<UpdateProfileRequest>,
 ) -> Result<impl IntoResponse, ForgeError> {
+    let _permit = state.consistency_barrier.acquire_write_permit().await?;
     let Extension(user) =
         user.ok_or_else(|| ForgeError::Unauthorized("Authentication required".into()))?;
     if user.username.to_lowercase() != username.to_lowercase() {
@@ -122,6 +123,7 @@ pub async fn set_repo_topics(
     Path((owner, repo_name)): Path<(String, String)>,
     Json(payload): Json<SetTopicsRequest>,
 ) -> Result<impl IntoResponse, ForgeError> {
+    let _permit = state.consistency_barrier.acquire_write_permit().await?;
     let Extension(user) =
         user.ok_or_else(|| ForgeError::Unauthorized("Authentication required".into()))?;
     let repo_id = resolve_repo(&state, &owner, &repo_name).await?;
