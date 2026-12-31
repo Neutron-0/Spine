@@ -4,10 +4,17 @@ use argon2::{
     Argon2,
 };
 
+pub const MAX_PASSWORD_BYTES: usize = 512;
+
 pub fn validate_password_strength(password: &str) -> Result<(), ForgeError> {
     if password.len() < 8 {
         return Err(ForgeError::BadRequest(
             "Password must be at least 8 characters long".into(),
+        ));
+    }
+    if password.len() > MAX_PASSWORD_BYTES {
+        return Err(ForgeError::BadRequest(
+            "Password must not exceed 512 bytes".into(),
         ));
     }
     let has_uppercase = password.chars().any(|c| c.is_uppercase());
@@ -23,6 +30,11 @@ pub fn validate_password_strength(password: &str) -> Result<(), ForgeError> {
 }
 
 pub fn hash_password(password: &str) -> Result<String, ForgeError> {
+    if password.len() > MAX_PASSWORD_BYTES {
+        return Err(ForgeError::BadRequest(
+            "Password must not exceed 512 bytes".into(),
+        ));
+    }
     let salt = SaltString::generate(&mut OsRng);
     let argon2 = Argon2::default();
     let hash = argon2
@@ -33,6 +45,9 @@ pub fn hash_password(password: &str) -> Result<String, ForgeError> {
 }
 
 pub fn verify_password(password: &str, hash_str: &str) -> Result<bool, ForgeError> {
+    if password.len() > MAX_PASSWORD_BYTES {
+        return Ok(false);
+    }
     let parsed_hash = match PasswordHash::new(hash_str) {
         Ok(h) => h,
         Err(_) => return Ok(false),
