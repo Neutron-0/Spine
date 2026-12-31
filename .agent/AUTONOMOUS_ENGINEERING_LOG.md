@@ -1593,6 +1593,21 @@
 - Bounded SSH `UploadPack` negotiation buffer to `16 MiB` and `ReceivePack` buffer to `256 MiB` in `SshHandler::data`, clearing buffer and closing the channel on overflow to prevent OOM DoS.
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0), `git_ssh_test` (7/7).
 
+### Iteration 258 - Validate `website_url` Scheme & Cap Profile Fields (`spine-api`)
+- **Commit:** `Spine` (pending hash)
+- **Files:** `github-alternative/backend/apps/spine-api/src/discovery/service.rs`
+- Validated `website_url` in `DiscoveryService::update_user_profile` to allow only `http://`/`https://` (or empty, max 200 chars), blocking stored `javascript:`/`data:` URL injection.
+- Capped `bio` (500), `company` (100), `location` (100), `twitter_username` (64), and `profile_readme` (65,536).
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0), `discovery_test` (1/1).
+
+### Iteration 259 - Webhook Backoff/Header Hardening & Cross-Repo Discussion Category Guard (`spine-api`)
+- **Commit:** `Spine` (`65b0a76`)
+- **Files:** `github-alternative/backend/apps/spine-api/src/webhook/worker.rs`, `github-alternative/backend/apps/spine-api/src/discussions/service.rs`
+- Clamped webhook retry exponential backoff shift to `0..=12` (max 4096s) with saturating arithmetic, preventing shift overflow / negative timestamps when `max_attempts >= 64`.
+- Included non-default port in the HTTP `Host` header and rejected CRLF (`\r`/`\n`) in `target_resource`, `host_header`, and `event_type`.
+- Added `if cat.repo_id != repo_id` check in `DiscussionService::create_discussion` returning `404` so discussions cannot reference categories from another repository.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0), `discussions_test` (1/1), `webhook_delivery_test` (3/3).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync — **COMPLETE**: client engine (211), server (212), push→web-view bridge (213), push/pull/clone CLI wiring (214/215/216), reverse bridge (219, rollback 222), repo lifecycle management (223), normalized lock keys (225), all E2E- and live-CLI-verified. Follow-ups (not blocking): JSON-clone regression test infrastructure (archive-endpoint mocking); native pull could optionally auto-merge clean divergences instead of deferring to `nerve merge`.
 - **P1:** `spine-web` transactional DB — **DONE (217–218): SQLite document store, migration, `busy_timeout`, serialized startup, fresh-install live-verified, multi-process concurrency unit-tested**. Remaining (optional future work): relational normalization if partial reads/indexing are ever needed; cross-repo content-addressed blob deduplication (needs an object GC/reference-tracking design).
