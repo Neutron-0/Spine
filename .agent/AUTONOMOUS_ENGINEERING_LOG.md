@@ -1432,6 +1432,12 @@
 - Added `lfs_error_json` helper using `serde_json::json!({ "message": ... })` and replaced all 15 raw `format!("{{\"message\":\"{}\"}}\n", ...)` error responses (which produced malformed/injectable JSON when user-controlled OIDs, usernames, or error strings contained `"`, `\`, or newlines).
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0), `cargo test --lib` (1 passed), `cargo test --test git_lfs_http_test` (3 passed, 0 failed).
 
+### Iteration 232 - `AuthModal` Cleanup, Input Caps, & Toggle Accessibility (`spine-web`)
+- **Commit:** `spine-web` (`819c7bb`)
+- **Files:** `src/components/auth-modal.tsx`
+- Removed unused `User`, `KeyRound`, `Mail` imports; added `type="button"` and `aria-pressed` on the Sign in / Create account tab switcher; aligned signup `maxLength` caps (`username: 30`, `displayName: 100`, `email: 254`, `password: 512`, `bio: 300`) with `registerUserServer`; replaced legacy `text-[#e6edf3]` on the Bio label with `text-zinc-200`.
+- **Verified:** `npx tsc --noEmit` (0 errors), `npm run build` (exit 0).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync — **COMPLETE**: client engine (211), server (212), push→web-view bridge (213), push/pull/clone CLI wiring (214/215/216), reverse bridge (219, rollback 222), repo lifecycle management (223), normalized lock keys (225), all E2E- and live-CLI-verified. Follow-ups (not blocking): JSON-clone regression test infrastructure (archive-endpoint mocking); native pull could optionally auto-merge clean divergences instead of deferring to `nerve merge`.
 - **P1:** `spine-web` transactional DB — **DONE (217–218): SQLite document store, migration, `busy_timeout`, serialized startup, fresh-install live-verified, multi-process concurrency unit-tested**. Remaining (optional future work): relational normalization if partial reads/indexing are ever needed; cross-repo content-addressed blob deduplication (needs an object GC/reference-tracking design).
