@@ -306,6 +306,14 @@ pub async fn git_info_refs(
             None => return unauthorized_response(),
         };
 
+        if state
+            .permissions
+            .check_read_access(Some(&user), &repo)
+            .await
+            .is_err()
+        {
+            return (StatusCode::NOT_FOUND, "Repository not found\n").into_response();
+        }
         if let Err(e) = state
             .permissions
             .check_write_access(Some(&user), &repo)
@@ -446,7 +454,15 @@ pub async fn git_receive_pack(
         _ => return (StatusCode::NOT_FOUND, "Repository not found\n").into_response(),
     };
 
-    // 3. Permission check: BEFORE reading body
+    // 3. Permission check: BEFORE reading body (404 for unreadable private repos)
+    if state
+        .permissions
+        .check_read_access(Some(&user), &repo)
+        .await
+        .is_err()
+    {
+        return (StatusCode::NOT_FOUND, "Repository not found\n").into_response();
+    }
     if let Err(e) = state
         .permissions
         .check_write_access(Some(&user), &repo)
