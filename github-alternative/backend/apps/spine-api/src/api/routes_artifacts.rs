@@ -145,13 +145,13 @@ pub async fn upload_artifact_version(
     // 5. Version conflict check: BEFORE reading body
     if state
         .db
-        .get_artifact_version(&ns.id, &artifact_name, &version)
+        .get_artifact_version(&ns.id, trimmed_artifact, trimmed_version)
         .await?
         .is_some()
     {
         return Err(ForgeError::Conflict(format!(
             "Version '{}' of artifact '{}' already exists",
-            version, artifact_name
+            trimmed_version, trimmed_artifact
         )));
     }
 
@@ -172,7 +172,7 @@ pub async fn upload_artifact_version(
         .store_object_reader(
             &ns.owner_type,
             &ns.owner_id,
-            &format!("{}-{}.bin", artifact_name, version),
+            &format!("{}-{}.bin", trimmed_artifact, trimmed_version),
             Some("application/octet-stream".to_string()),
             tempfile.into_file(),
             Some(total_bytes),
@@ -187,8 +187,8 @@ pub async fn upload_artifact_version(
     let ver = ArtifactVersion {
         id: uuid::Uuid::new_v4().to_string(),
         namespace_id: ns.id,
-        artifact_name: artifact_name.clone(),
-        version: version.clone(),
+        artifact_name: trimmed_artifact.to_string(),
+        version: trimmed_version.to_string(),
         manifest_id: stored.id.clone(),
         whole_hash: stored.whole_object_hash.clone(),
         size_bytes: stored.total_size,
