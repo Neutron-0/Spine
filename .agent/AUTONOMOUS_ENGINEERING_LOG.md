@@ -1552,6 +1552,12 @@
 - Added `is_safe_git_ref_name` rejecting non-`refs/` names, `..`, `\`, control chars, spaces, and leading/trailing `.`/`.lock` components before constructing `spine_dir.join("refs").join(rel_path)`.
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0), `git_lfs_http_test` (3/3), `git_smart_http_test` (6/6).
 
+### Iteration 252 - Fail-Closed LFS Lock Conflict Check (`spine-api`)
+- **Commit:** `Spine` (`520dd06`)
+- **Files:** `github-alternative/backend/apps/spine-api/src/api/routes_git_http.rs`
+- Changed `get_lfs_lock_by_path` error handling in `process_git_receive_pack` from silently ignoring errors (`if let Ok(Some(lock))`) to returning HTTP `500`, making all three pre-receive security gates (branch protection, LFS presence, LFS lock conflicts) fail closed.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0), `git_lfs_http_test` (3/3), `git_smart_http_test` (6/6).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync — **COMPLETE**: client engine (211), server (212), push→web-view bridge (213), push/pull/clone CLI wiring (214/215/216), reverse bridge (219, rollback 222), repo lifecycle management (223), normalized lock keys (225), all E2E- and live-CLI-verified. Follow-ups (not blocking): JSON-clone regression test infrastructure (archive-endpoint mocking); native pull could optionally auto-merge clean divergences instead of deferring to `nerve merge`.
 - **P1:** `spine-web` transactional DB — **DONE (217–218): SQLite document store, migration, `busy_timeout`, serialized startup, fresh-install live-verified, multi-process concurrency unit-tested**. Remaining (optional future work): relational normalization if partial reads/indexing are ever needed; cross-repo content-addressed blob deduplication (needs an object GC/reference-tracking design).
