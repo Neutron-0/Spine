@@ -81,6 +81,38 @@ pub async fn list_pats(
     Ok(Json(dtos))
 }
 
+fn validate_user_pat_scopes(scopes: Option<Vec<String>>) -> Result<Vec<String>, ForgeError> {
+    let scopes = scopes.unwrap_or_else(|| vec!["repo:read".into(), "repo:write".into()]);
+    if scopes.is_empty() || scopes.len() > 20 {
+        return Err(ForgeError::BadRequest(
+            "Token scopes must contain between 1 and 20 entries".into(),
+        ));
+    }
+    let normalized_scopes: Vec<String> = scopes
+        .into_iter()
+        .map(|s| s.trim().to_string())
+        .collect();
+    for scope in &normalized_scopes {
+        if scope.is_empty() || scope.len() > 64 {
+            return Err(ForgeError::BadRequest(
+                "Each token scope must be 1-64 characters".into(),
+            ));
+        }
+        let lower = scope.to_ascii_lowercase();
+        if lower == "admin"
+            || lower == "system:admin"
+            || lower == "*"
+            || lower.starts_with("admin:")
+            || lower.starts_with("system:")
+        {
+            return Err(ForgeError::Forbidden(
+                "Privileged administrative scopes cannot be self-issued via this endpoint".into(),
+            ));
+        }
+    }
+    Ok(normalized_scopes)
+}
+
 pub async fn create_pat(
     State(state): State<AppState>,
     Extension(user): Extension<User>,
@@ -94,9 +126,7 @@ pub async fn create_pat(
         ));
     }
 
-    let scopes = payload
-        .scopes
-        .unwrap_or_else(|| vec!["repo:read".into(), "repo:write".into()]);
+    let normalized_scopes = validate_user_pat_scopes(payload.scopes)?;
     let days = payload.expiry_days.unwrap_or(30).clamp(1, 365);
     let now = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
     let expires_at = now + (days * 24 * 3600 * 1_000_000_000);
@@ -110,7 +140,7 @@ pub async fn create_pat(
         user_id: user.id.clone(),
         name: name.to_string(),
         token_hash,
-        scopes: scopes.clone(),
+        scopes: normalized_scopes,
         expires_at_nanos: expires_at,
         created_at_nanos: now,
         last_used_at_nanos: None,
@@ -207,4 +237,44 @@ pub async fn delete_ssh_key(
     let _permit = state.consistency_barrier.acquire_write_permit().await?;
     state.db.revoke_user_ssh_key(&key_id, &user.id).await?;
     Ok((StatusCode::NO_CONTENT, ()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_user_pat_scopes;
+    use crate::core::error::ForgeError;
+
+    #[test]
+    fn test_validate_user_pat_scopes_allows_normal_and_defaults() {
+        assert_eq!(
+            validate_user_pat_scopes(None).unwrap(),
+            vec!["repo:read".to_string(), "repo:write".to_string()]
+        );
+        assert_eq!(
+            validate_user_pat_scopes(Some(vec![" repo:read ".into(), "packages:write".into()]))
+                .unwrap(),
+            vec!["repo:read".to_string(), "packages:write".to_string()]
+        );
+    }
+
+    #[test]
+    fn test_validate_user_pat_scopes_rejects_privileged_and_invalid() {
+        for forbidden in ["admin", "ADMIN", "system:admin", "*", "admin:write", "system:ops"] {
+            let err = validate_user_pat_scopes(Some(vec![forbidden.to_string()])).unwrap_err();
+            assert!(
+                matches!(err, ForgeError::Forbidden(_)),
+                "expected Forbidden for scope {:?}, got {:?}",
+                forbidden,
+                err
+            );
+        }
+        assert!(matches!(
+            validate_user_pat_scopes(Some(vec![])),
+            Err(ForgeError::BadRequest(_))
+        ));
+        assert!(matches!(
+            validate_user_pat_scopes(Some(vec!["   ".into()])),
+            Err(ForgeError::BadRequest(_))
+        ));
+    }
 }
