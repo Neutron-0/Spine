@@ -1558,6 +1558,34 @@
 - Changed `get_lfs_lock_by_path` error handling in `process_git_receive_pack` from silently ignoring errors (`if let Ok(Some(lock))`) to returning HTTP `500`, making all three pre-receive security gates (branch protection, LFS presence, LFS lock conflicts) fail closed.
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0), `git_lfs_http_test` (3/3), `git_smart_http_test` (6/6).
 
+### Iteration 253 - Bound `RateLimiter` Memory & Hide Runner `token_hash` (`spine-api`)
+- **Commit:** `Spine` (`7bef5ea`)
+- **Files:** `github-alternative/backend/apps/spine-api/src/auth/rate_limit.rs`, `github-alternative/backend/apps/spine-api/src/api/routes_runners.rs`
+- Added expired-key eviction in `RateLimiter::check_and_record` when keys exceed `10_000`, saturating window arithmetic, and poison-tolerant `RwLock::write()`.
+- Added `RunnerSummaryDto` omitting `token_hash` in `list_runners` (previously returned raw `RunnerRegistration` including `token_hash` to any authenticated user).
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0), `auth_test` (7/7), `workflow_ci_e2e_test` (1/1).
+
+### Iteration 254 - Cargo Publish Parser Hardening & SSH Host Key Permissions (`spine-api`)
+- **Commit:** `Spine` (`2c90571`)
+- **Files:** `github-alternative/backend/apps/spine-api/src/packages/cargo.rs`, `github-alternative/backend/apps/spine-api/src/ssh/host_key.rs`
+- Used `checked_add` for length offsets in `CargoRegistryAdapter::parse_publish_payload`, rejected unexpected trailing bytes, and guarded `crate_prefix` against non-ASCII UTF-8 slice panics.
+- Added `#[cfg(unix)]` `0o600` permission restriction on generated `host_key_ed25519` before atomic rename.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0), `cargo_registry_test` (1/1).
+
+### Iteration 255 - Repository Creation Error Propagation & Delete Existence Leak (`spine-api`)
+- **Commit:** `Spine` (`c2535c2`)
+- **Files:** `github-alternative/backend/apps/spine-api/src/repository/service.rs`
+- Propagated errors from `create_permission` and `create_provisioning_job` in `RepositoryService::create_repository` instead of swallowing them with `let _ = ...`.
+- Added `check_read_access` before `check_delete_access` in `RepositoryService::delete_repository` so unreadable private repos return `404` instead of `403`.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0), `permissions_test` (3/3), `provisioning_test` (2/2), `security_authorization_regression_test` (1/1).
+
+### Iteration 256 - Prevent Quota Overflow Bypass & Truncating `i64` Cast (`spine-api`)
+- **Commit:** `Spine` (`5c7c49a`)
+- **Files:** `github-alternative/backend/apps/spine-api/src/artifact/service.rs`
+- Replaced unchecked `(quota.used_logical_bytes as u64) + total_size` with `used.saturating_add(total_size) > limit` (clamping negative DB values with `.max(0)`) in both `create_upload_session` and `store_object_reader`, preventing `u64` wrap-around quota bypass.
+- Replaced truncating `total_size as i64` casts with checked `i64::try_from(total_size)`.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0), `artifact_storage_test` (3/3).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync — **COMPLETE**: client engine (211), server (212), push→web-view bridge (213), push/pull/clone CLI wiring (214/215/216), reverse bridge (219, rollback 222), repo lifecycle management (223), normalized lock keys (225), all E2E- and live-CLI-verified. Follow-ups (not blocking): JSON-clone regression test infrastructure (archive-endpoint mocking); native pull could optionally auto-merge clean divergences instead of deferring to `nerve merge`.
 - **P1:** `spine-web` transactional DB — **DONE (217–218): SQLite document store, migration, `busy_timeout`, serialized startup, fresh-install live-verified, multi-process concurrency unit-tested**. Remaining (optional future work): relational normalization if partial reads/indexing are ever needed; cross-repo content-addressed blob deduplication (needs an object GC/reference-tracking design).
