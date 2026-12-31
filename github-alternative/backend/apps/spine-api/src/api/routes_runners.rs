@@ -115,6 +115,21 @@ pub async fn register_runner(
     Ok((StatusCode::CREATED, Json(resp)))
 }
 
+#[derive(Serialize)]
+pub struct RunnerSummaryDto {
+    pub id: String,
+    pub name: String,
+    pub hostname: String,
+    pub os: String,
+    pub arch: String,
+    pub labels: Vec<String>,
+    pub max_concurrency: i32,
+    pub active_jobs: i32,
+    pub status: String,
+    pub last_heartbeat_at_nanos: i64,
+    pub created_at_nanos: i64,
+}
+
 pub async fn list_runners(
     State(state): State<AppState>,
     user: Option<Extension<User>>,
@@ -123,7 +138,23 @@ pub async fn list_runners(
         user.ok_or_else(|| ForgeError::Unauthorized("Authentication required".into()))?;
 
     let runners = state.db.list_runners().await?;
-    Ok(Json(runners))
+    let summaries: Vec<RunnerSummaryDto> = runners
+        .into_iter()
+        .map(|r| RunnerSummaryDto {
+            id: r.id,
+            name: r.name,
+            hostname: r.hostname,
+            os: r.os,
+            arch: r.arch,
+            labels: r.labels,
+            max_concurrency: r.max_concurrency,
+            active_jobs: r.active_jobs,
+            status: r.status,
+            last_heartbeat_at_nanos: r.last_heartbeat_at_nanos,
+            created_at_nanos: r.created_at_nanos,
+        })
+        .collect();
+    Ok(Json(summaries))
 }
 
 pub async fn heartbeat(
