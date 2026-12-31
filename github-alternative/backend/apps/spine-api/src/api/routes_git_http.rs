@@ -748,7 +748,17 @@ pub async fn process_git_receive_pack(
     };
     let mut detected_lock_conflict: Option<(String, String)> = None;
     for path in &changed_paths {
-        if let Ok(Some(lock)) = state.db.get_lfs_lock_by_path(&repo.id, path).await {
+        let lock_opt = state
+            .db
+            .get_lfs_lock_by_path(&repo.id, path)
+            .await
+            .map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("Failed to check LFS locks for '{}': {}\n", path, e),
+                )
+            })?;
+        if let Some(lock) = lock_opt {
             if lock.owner_id != actor_user_id {
                 let _ = state
                     .db
