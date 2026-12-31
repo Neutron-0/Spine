@@ -1426,6 +1426,12 @@
 - Removed unused `spine-config` dependency, moved test-only `tower` to `[dev-dependencies]`, replaced deprecated `fetch_update` with `try_update` in `backup_cleanup_fault_injection_test.rs`, and eliminated `clippy::needless_late_init` in `routes_lfs.rs`.
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0, 0 warnings across all `spine-api` targets).
 
+### Iteration 231 - Fix Raw JSON Interpolation in LFS Error Responses (`spine-api`)
+- **Commit:** `Spine` (`09298ab`)
+- **Files:** `github-alternative/backend/apps/spine-api/src/api/routes_lfs.rs`
+- Added `lfs_error_json` helper using `serde_json::json!({ "message": ... })` and replaced all 15 raw `format!("{{\"message\":\"{}\"}}\n", ...)` error responses (which produced malformed/injectable JSON when user-controlled OIDs, usernames, or error strings contained `"`, `\`, or newlines).
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0), `cargo test --lib` (1 passed), `cargo test --test git_lfs_http_test` (3 passed, 0 failed).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync — **COMPLETE**: client engine (211), server (212), push→web-view bridge (213), push/pull/clone CLI wiring (214/215/216), reverse bridge (219, rollback 222), repo lifecycle management (223), normalized lock keys (225), all E2E- and live-CLI-verified. Follow-ups (not blocking): JSON-clone regression test infrastructure (archive-endpoint mocking); native pull could optionally auto-merge clean divergences instead of deferring to `nerve merge`.
 - **P1:** `spine-web` transactional DB — **DONE (217–218): SQLite document store, migration, `busy_timeout`, serialized startup, fresh-install live-verified, multi-process concurrency unit-tested**. Remaining (optional future work): relational normalization if partial reads/indexing are ever needed; cross-repo content-addressed blob deduplication (needs an object GC/reference-tracking design).
