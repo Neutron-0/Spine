@@ -60,6 +60,21 @@ pub struct GenericMessageResponse {
     pub message: &'static str,
 }
 
+fn build_session_cookie(state: &AppState, token: &str, max_age: u64) -> HeaderValue {
+    let secure_flag = if state.public_origin.starts_with("https://")
+        || state.profile == crate::core::profile::DeploymentProfile::CoreForge
+    {
+        "; Secure"
+    } else {
+        ""
+    };
+    let cookie = format!(
+        "spine_session={}; HttpOnly; SameSite=Lax; Path=/; Max-Age={}{}",
+        token, max_age, secure_flag
+    );
+    HeaderValue::from_str(&cookie).unwrap()
+}
+
 pub async fn register(
     State(state): State<AppState>,
     Json(payload): Json<RegisterRequest>,
@@ -81,7 +96,7 @@ pub async fn register(
     }
 
     let email = payload.email.trim();
-    if !email.contains('@') || !email.contains('.') {
+    if email.len() > 254 || !email.contains('@') || !email.contains('.') {
         return Err(ForgeError::BadRequest("Invalid email address".into()));
     }
 
@@ -90,7 +105,11 @@ pub async fn register(
     let pwd_hash = hash_password(&payload.password)?;
     let now = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
     let user_id = format!("usr_{}", uuid::Uuid::new_v4().simple());
-    let display = payload.display_name.unwrap_or_else(|| username.to_string());
+    let display = payload
+        .display_name
+        .map(|s| s.trim().chars().take(100).collect::<String>())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| username.to_string());
 
     let user = User {
         id: user_id.clone(),
@@ -142,20 +161,11 @@ pub async fn register(
         )
         .await;
 
-    // Cookie
-    let secure_flag = if state.public_origin.starts_with("https://")
-        || state.profile == crate::core::profile::DeploymentProfile::CoreForge
-    {
-        "; Secure"
-    } else {
-        ""
-    };
-    let cookie = format!(
-        "spine_session={}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800{}",
-        token, secure_flag
-    );
     let mut headers = HeaderMap::new();
-    headers.insert(header::SET_COOKIE, HeaderValue::from_str(&cookie).unwrap());
+    headers.insert(
+        header::SET_COOKIE,
+        build_session_cookie(&state, &token, 604800),
+    );
 
     let resp = AuthSuccessResponse {
         user: UserDto::from(&created_user),
@@ -173,6 +183,11 @@ pub async fn login(
     let login_str = payload.login.trim();
     if login_str.is_empty() || payload.password.is_empty() {
         return Err(ForgeError::BadRequest("Credentials required".into()));
+    }
+    if payload.password.len() > 512 {
+        return Err(ForgeError::Unauthorized(
+            "Invalid username or password".into(),
+        ));
     }
 
     // Rate limiting
@@ -228,19 +243,11 @@ pub async fn login(
     };
     state.db.create_session(session).await?;
 
-    let secure_flag = if state.public_origin.starts_with("https://")
-        || state.profile == crate::core::profile::DeploymentProfile::CoreForge
-    {
-        "; Secure"
-    } else {
-        ""
-    };
-    let cookie = format!(
-        "spine_session={}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800{}",
-        token, secure_flag
-    );
     let mut headers = HeaderMap::new();
-    headers.insert(header::SET_COOKIE, HeaderValue::from_str(&cookie).unwrap());
+    headers.insert(
+        header::SET_COOKIE,
+        build_session_cookie(&state, &token, 604800),
+    );
 
     let resp = AuthSuccessResponse {
         user: UserDto::from(&user),
@@ -259,19 +266,8 @@ pub async fn logout(
         state.db.revoke_session(&sess.id).await?;
     }
 
-    let secure_flag = if state.public_origin.starts_with("https://")
-        || state.profile == crate::core::profile::DeploymentProfile::CoreForge
-    {
-        "; Secure"
-    } else {
-        ""
-    };
-    let cookie = format!(
-        "spine_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0{}",
-        secure_flag
-    );
     let mut headers = HeaderMap::new();
-    headers.insert(header::SET_COOKIE, HeaderValue::from_str(&cookie).unwrap());
+    headers.insert(header::SET_COOKIE, build_session_cookie(&state, "", 0));
 
     Ok((
         StatusCode::OK,
