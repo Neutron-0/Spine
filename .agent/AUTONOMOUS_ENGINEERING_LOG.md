@@ -1586,6 +1586,13 @@
 - Replaced truncating `total_size as i64` casts with checked `i64::try_from(total_size)`.
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0), `artifact_storage_test` (3/3).
 
+### Iteration 257 - Enforce RPC I/O Timeout & Bound SSH Pack Buffers (`spine-api`)
+- **Commit:** `Spine` (`4145a19`)
+- **Files:** `github-alternative/backend/apps/spine-api/src/coordinator/client.rs`, `github-alternative/backend/apps/spine-api/src/ssh/server.rs`
+- Wrapped `ClusterNodeClient::send_rpc` write+flush+read I/O in `tokio::time::timeout(self.timeout_duration, ...)` (previously only `TcpStream::connect` had a timeout, allowing stalled cluster nodes to hang callers indefinitely).
+- Bounded SSH `UploadPack` negotiation buffer to `16 MiB` and `ReceivePack` buffer to `256 MiB` in `SshHandler::data`, clearing buffer and closing the channel on overflow to prevent OOM DoS.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0), `git_ssh_test` (7/7).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync — **COMPLETE**: client engine (211), server (212), push→web-view bridge (213), push/pull/clone CLI wiring (214/215/216), reverse bridge (219, rollback 222), repo lifecycle management (223), normalized lock keys (225), all E2E- and live-CLI-verified. Follow-ups (not blocking): JSON-clone regression test infrastructure (archive-endpoint mocking); native pull could optionally auto-merge clean divergences instead of deferring to `nerve merge`.
 - **P1:** `spine-web` transactional DB — **DONE (217–218): SQLite document store, migration, `busy_timeout`, serialized startup, fresh-install live-verified, multi-process concurrency unit-tested**. Remaining (optional future work): relational normalization if partial reads/indexing are ever needed; cross-repo content-addressed blob deduplication (needs an object GC/reference-tracking design).
