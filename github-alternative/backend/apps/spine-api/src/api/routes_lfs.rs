@@ -1580,8 +1580,7 @@ pub async fn git_lfs_unlock(
         }
     };
 
-    let action_str;
-    if lock.owner_id != user.id {
+    let action_str = if lock.owner_id != user.id {
         if !force {
             return (
                 StatusCode::FORBIDDEN,
@@ -1606,10 +1605,10 @@ pub async fn git_lfs_unlock(
             )
                 .into_response();
         }
-        action_str = "FORCE_UNLOCK";
+        "FORCE_UNLOCK"
     } else {
-        action_str = "UNLOCK";
-    }
+        "UNLOCK"
+    };
 
     let deleted = match state.db.delete_lfs_lock(&lock_id).await {
         Ok(Some(l)) => l,

@@ -22,14 +22,12 @@ spine-diff.workspace = true
 spine-merge.workspace = true
 spine-cluster.workspace = true
 spine-net.workspace = true
-spine-config.workspace = true
 spine-artifact.workspace = true
 spine-workflow.workspace = true
 spine-migration.workspace = true
 
 tokio.workspace = true
 axum.workspace = true
-tower.workspace = true
 tower-http.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -64,3 +62,4 @@ test-support = []
 
 [dev-dependencies]
 spine-api = { path = ".", features = ["test-support"] }
+tower.workspace = true

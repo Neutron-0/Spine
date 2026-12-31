@@ -727,7 +727,7 @@ async fn spawn_pg_fault_proxy(
                                         if text.contains("_cluster_maintenance_barrier")
                                             && text.contains("TRUE")
                                             && drops_c
-                                                .fetch_update(
+                                                .try_update(
                                                     Ordering::SeqCst,
                                                     Ordering::SeqCst,
                                                     |v| if v > 0 { Some(v - 1) } else { None },
