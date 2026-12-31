@@ -94,6 +94,7 @@ pub async fn create_review(
     Path((owner, repo_name, number)): Path<(String, String, i64)>,
     Json(payload): Json<CreateReviewRequest>,
 ) -> Result<impl IntoResponse, ForgeError> {
+    let _permit = state.consistency_barrier.acquire_write_permit().await?;
     let caller =
         user.ok_or_else(|| ForgeError::Unauthorized("Authentication required to review".into()))?;
     let repo = state
@@ -161,6 +162,7 @@ pub async fn dismiss_review(
     user: Option<Extension<User>>,
     Path((owner, repo_name, number, review_id)): Path<(String, String, i64, String)>,
 ) -> Result<impl IntoResponse, ForgeError> {
+    let _permit = state.consistency_barrier.acquire_write_permit().await?;
     let caller = user.ok_or_else(|| ForgeError::Unauthorized("Authentication required".into()))?;
     let repo = state
         .repositories
@@ -198,6 +200,7 @@ pub async fn request_reviewer(
     Path((owner, repo_name, number)): Path<(String, String, i64)>,
     Json(payload): Json<RequestReviewerRequest>,
 ) -> Result<impl IntoResponse, ForgeError> {
+    let _permit = state.consistency_barrier.acquire_write_permit().await?;
     let caller = user.ok_or_else(|| ForgeError::Unauthorized("Authentication required".into()))?;
     let repo = state
         .repositories
@@ -293,6 +296,7 @@ pub async fn create_review_comment(
     Path((owner, repo_name, number)): Path<(String, String, i64)>,
     Json(payload): Json<CreateReviewCommentRequest>,
 ) -> Result<impl IntoResponse, ForgeError> {
+    let _permit = state.consistency_barrier.acquire_write_permit().await?;
     let caller =
         user.ok_or_else(|| ForgeError::Unauthorized("Authentication required to comment".into()))?;
     let repo = state
@@ -344,6 +348,7 @@ pub async fn resolve_review_comment(
     Path((owner, repo_name, number, comment_id)): Path<(String, String, i64, String)>,
     Json(payload): Json<ResolveCommentRequest>,
 ) -> Result<impl IntoResponse, ForgeError> {
+    let _permit = state.consistency_barrier.acquire_write_permit().await?;
     let caller = user.ok_or_else(|| ForgeError::Unauthorized("Authentication required".into()))?;
     let repo = state
         .repositories
