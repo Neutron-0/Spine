@@ -10,6 +10,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
+use subtle::ConstantTimeEq;
 
 #[derive(Deserialize, Debug, Default)]
 pub struct AcquireMaintenanceRequest {
@@ -54,14 +55,20 @@ async fn verify_admin_auth(
     // 1. Check direct configured SPINE_ADMIN_TOKEN / SPINE_ADMIN_TOKEN_FILE
     let env_token = std::env::var("SPINE_ADMIN_TOKEN")
         .or_else(|_| std::env::var("ADMIN_TOKEN"))
-        .ok();
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     let file_token = std::env::var("SPINE_ADMIN_TOKEN_FILE")
         .ok()
         .and_then(|p| std::fs::read_to_string(p).ok())
-        .map(|s| s.trim().to_string());
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
 
     if let Some(ref expected) = env_token.or(file_token) {
-        if !raw_token.is_empty() && raw_token == expected {
+        if !raw_token.is_empty()
+            && raw_token.len() == expected.len()
+            && bool::from(raw_token.as_bytes().ct_eq(expected.as_bytes()))
+        {
             return Ok(());
         }
     }
