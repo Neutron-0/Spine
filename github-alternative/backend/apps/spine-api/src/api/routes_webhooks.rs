@@ -242,7 +242,7 @@ pub async fn list_webhook_deliveries(
 
     check_webhook_admin_access(&state, &caller, &sub).await?;
 
-    let limit = query.limit.unwrap_or(50);
+    let limit = query.limit.unwrap_or(50).clamp(1, 200);
     let deliveries = state.db.list_webhook_deliveries(&id, limit).await?;
     Ok(Json(deliveries))
 }

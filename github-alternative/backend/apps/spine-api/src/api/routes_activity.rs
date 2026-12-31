@@ -24,7 +24,7 @@ pub async fn list_repo_activity(
         .get_repository(caller, &owner, &repo_name)
         .await?;
 
-    let limit = query.limit.unwrap_or(30).min(100);
+    let limit = query.limit.unwrap_or(30).clamp(1, 100);
     let events = state
         .db
         .list_activity_events_for_repo(&repo.id, limit)
