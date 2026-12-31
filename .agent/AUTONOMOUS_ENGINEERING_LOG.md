@@ -1455,6 +1455,12 @@
 - Updated `upload_artifact_version` conflict check, error message, stored filename, and persisted `ArtifactVersion` fields to use `trimmed_artifact`/`trimmed_version` (matching the validation performed earlier in the handler).
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0), `artifact_storage_test` (3/3), `upload_streaming_and_auth_test` (5/5).
 
+### Iteration 236 - Validate Branch Protection Rule Inputs (`spine-api`)
+- **Commit:** `Spine` (`73731eb`)
+- **Files:** `github-alternative/backend/apps/spine-api/src/api/routes_protection.rs`
+- Added input validation in `set_branch_protection`: rejects empty, >256-char, or control-character `branch_pattern` values; rejects negative `required_approvals`; trims, deduplicates empty entries, and caps `required_status_checks` at 50 entries.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0), `merge_safety_test` (1/1), `permissions_test` (3/3).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync — **COMPLETE**: client engine (211), server (212), push→web-view bridge (213), push/pull/clone CLI wiring (214/215/216), reverse bridge (219, rollback 222), repo lifecycle management (223), normalized lock keys (225), all E2E- and live-CLI-verified. Follow-ups (not blocking): JSON-clone regression test infrastructure (archive-endpoint mocking); native pull could optionally auto-merge clean divergences instead of deferring to `nerve merge`.
 - **P1:** `spine-web` transactional DB — **DONE (217–218): SQLite document store, migration, `busy_timeout`, serialized startup, fresh-install live-verified, multi-process concurrency unit-tested**. Remaining (optional future work): relational normalization if partial reads/indexing are ever needed; cross-repo content-addressed blob deduplication (needs an object GC/reference-tracking design).
