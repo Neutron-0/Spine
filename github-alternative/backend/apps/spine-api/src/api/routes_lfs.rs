@@ -43,6 +43,10 @@ pub fn resolve_lfs_secret_salt() -> Vec<u8> {
 
 pub const LFS_MEDIA_TYPE: &str = "application/vnd.git-lfs+json";
 
+fn lfs_error_json(message: impl std::fmt::Display) -> String {
+    format!("{}\n", serde_json::json!({ "message": message.to_string() }))
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct LfsBatchRequest {
     pub operation: String, // "upload" | "download"
@@ -301,7 +305,7 @@ pub async fn git_lfs_batch(
             return (
                 StatusCode::BAD_REQUEST,
                 [(header::CONTENT_TYPE, LFS_MEDIA_TYPE)],
-                format!("{{\"message\":\"Invalid Batch API JSON: {}\"}}\n", e),
+                lfs_error_json(format_args!("Invalid Batch API JSON: {}", e)),
             )
                 .into_response();
         }
@@ -361,7 +365,7 @@ pub async fn git_lfs_batch(
             return (
                 StatusCode::BAD_REQUEST,
                 [(header::CONTENT_TYPE, LFS_MEDIA_TYPE)],
-                format!("{{\"message\":\"Invalid SHA-256 OID: {}\"}}\n", obj.oid),
+                lfs_error_json(format_args!("Invalid SHA-256 OID: {}", obj.oid)),
             )
                 .into_response();
         }
@@ -382,7 +386,7 @@ pub async fn git_lfs_batch(
             return (
                 StatusCode::FORBIDDEN,
                 [(header::CONTENT_TYPE, LFS_MEDIA_TYPE)],
-                format!("{{\"message\":\"Write permission denied: {}\"}}\n", e),
+                lfs_error_json(format_args!("Write permission denied: {}", e)),
             )
                 .into_response();
         }
@@ -615,7 +619,7 @@ pub async fn git_lfs_upload_object(
                 return (
                     StatusCode::FORBIDDEN,
                     [(header::CONTENT_TYPE, LFS_MEDIA_TYPE)],
-                    format!("{{\"message\":\"Write permission denied: {}\"}}\n", e),
+                    lfs_error_json(format_args!("Write permission denied: {}", e)),
                 )
                     .into_response();
             }
@@ -665,7 +669,7 @@ pub async fn git_lfs_upload_object(
                 return (
                     StatusCode::BAD_REQUEST,
                     [(header::CONTENT_TYPE, LFS_MEDIA_TYPE)],
-                    format!("{{\"message\":\"{}\"}}\n", e),
+                    lfs_error_json(e),
                 )
                     .into_response();
             }
@@ -734,7 +738,7 @@ pub async fn git_lfs_upload_object(
                     return (
                         StatusCode::INTERNAL_SERVER_ERROR,
                         [(header::CONTENT_TYPE, LFS_MEDIA_TYPE)],
-                        format!("{{\"message\":\"Failed to store artifact: {}\"}}\n", e),
+                        lfs_error_json(format_args!("Failed to store artifact: {}", e)),
                     )
                         .into_response();
                 }
@@ -833,7 +837,7 @@ pub async fn git_lfs_verify_object(
                 return (
                     StatusCode::FORBIDDEN,
                     [(header::CONTENT_TYPE, LFS_MEDIA_TYPE)],
-                    format!("{{\"message\":\"Write permission denied: {}\"}}\n", e),
+                    lfs_error_json(format_args!("Write permission denied: {}", e)),
                 )
                     .into_response();
             }
@@ -1232,7 +1236,7 @@ pub async fn git_lfs_create_lock(
         return (
             StatusCode::FORBIDDEN,
             [(header::CONTENT_TYPE, LFS_MEDIA_TYPE)],
-            format!("{{\"message\":\"Write permission denied: {}\"}}\n", e),
+            lfs_error_json(format_args!("Write permission denied: {}", e)),
         )
             .into_response();
     }
@@ -1304,7 +1308,7 @@ pub async fn git_lfs_create_lock(
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 [(header::CONTENT_TYPE, LFS_MEDIA_TYPE)],
-                format!("{{\"message\":\"Failed to create lock: {}\"}}\n", e),
+                lfs_error_json(format_args!("Failed to create lock: {}", e)),
             )
                 .into_response();
         }
@@ -1364,7 +1368,7 @@ pub async fn git_lfs_list_locks(
         return (
             StatusCode::FORBIDDEN,
             [(header::CONTENT_TYPE, LFS_MEDIA_TYPE)],
-            format!("{{\"message\":\"Read permission denied: {}\"}}\n", e),
+            lfs_error_json(format_args!("Read permission denied: {}", e)),
         )
             .into_response();
     }
@@ -1421,7 +1425,7 @@ pub async fn git_lfs_list_locks(
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             [(header::CONTENT_TYPE, LFS_MEDIA_TYPE)],
-            format!("{{\"message\":\"Failed to list locks: {}\"}}\n", e),
+            lfs_error_json(format_args!("Failed to list locks: {}", e)),
         )
             .into_response(),
     }
@@ -1461,7 +1465,7 @@ pub async fn git_lfs_verify_locks(
         return (
             StatusCode::FORBIDDEN,
             [(header::CONTENT_TYPE, LFS_MEDIA_TYPE)],
-            format!("{{\"message\":\"Write permission denied: {}\"}}\n", e),
+            lfs_error_json(format_args!("Write permission denied: {}", e)),
         )
             .into_response();
     }
@@ -1498,7 +1502,7 @@ pub async fn git_lfs_verify_locks(
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             [(header::CONTENT_TYPE, LFS_MEDIA_TYPE)],
-            format!("{{\"message\":\"Failed to verify locks: {}\"}}\n", e),
+            lfs_error_json(format_args!("Failed to verify locks: {}", e)),
         )
             .into_response(),
     }
@@ -1550,7 +1554,7 @@ pub async fn git_lfs_unlock(
         return (
             StatusCode::FORBIDDEN,
             [(header::CONTENT_TYPE, LFS_MEDIA_TYPE)],
-            format!("{{\"message\":\"Write permission denied: {}\"}}\n", e),
+            lfs_error_json(format_args!("Write permission denied: {}", e)),
         )
             .into_response();
     }
@@ -1585,10 +1589,10 @@ pub async fn git_lfs_unlock(
             return (
                 StatusCode::FORBIDDEN,
                 [(header::CONTENT_TYPE, LFS_MEDIA_TYPE)],
-                format!(
-                    "{{\"message\":\"Lock belongs to '{}'; cannot unlock without force\"}}\n",
+                lfs_error_json(format_args!(
+                    "Lock belongs to '{}'; cannot unlock without force",
                     lock.owner_username
-                ),
+                )),
             )
                 .into_response();
         }
