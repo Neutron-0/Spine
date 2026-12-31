@@ -260,7 +260,8 @@ async fn handle_coordinator_connection(
                 repo_id,
                 placement: existing_plan,
             },
-            _ => match store.list_nodes() {
+            Err(e) => ClusterRpcResponse::Error(format!("Checking existing placement failed: {}", e)),
+            Ok(None) => match store.list_nodes() {
                 Ok(nodes) => {
                     match PlacementScheduler::schedule_placement(
                         &repo_id,
@@ -282,25 +283,34 @@ async fn handle_coordinator_connection(
                                 created_at_nanos: now,
                                 updated_at_nanos: now,
                             };
-                            let _ = store.create_repository(meta);
-                            let _ = store.set_placement(plan.clone());
-                            let _ = store.update_replica_state(
-                                &repo_id,
-                                &plan.primary_node_id,
-                                true,
-                                0,
-                                true,
-                                now,
-                            );
-                            for rep in &plan.replica_node_ids {
-                                let _ =
-                                    store.update_replica_state(&repo_id, rep, false, 0, true, now);
-                            }
-                            let _ =
-                                store.update_ownership_epoch(&repo_id, 1, &plan.primary_node_id);
-                            ClusterRpcResponse::AllocationResult {
-                                repo_id,
-                                placement: plan,
+                            let persist_res = (|| -> Result<()> {
+                                store.create_repository(meta)?;
+                                store.set_placement(plan.clone())?;
+                                store.update_replica_state(
+                                    &repo_id,
+                                    &plan.primary_node_id,
+                                    true,
+                                    0,
+                                    true,
+                                    now,
+                                )?;
+                                for rep in &plan.replica_node_ids {
+                                    store.update_replica_state(
+                                        &repo_id, rep, false, 0, true, now,
+                                    )?;
+                                }
+                                store.update_ownership_epoch(&repo_id, 1, &plan.primary_node_id)?;
+                                Ok(())
+                            })();
+                            match persist_res {
+                                Ok(()) => ClusterRpcResponse::AllocationResult {
+                                    repo_id,
+                                    placement: plan,
+                                },
+                                Err(e) => ClusterRpcResponse::Error(format!(
+                                    "Persisting repository allocation failed: {}",
+                                    e
+                                )),
                             }
                         }
                         Err(e) => ClusterRpcResponse::Error(format!("Scheduling failed: {}", e)),
