@@ -148,6 +148,12 @@ impl DiscussionService {
             .ok_or_else(|| {
                 ForgeError::NotFound(format!("Discussion category '{}' not found", category_id))
             })?;
+        if cat.repo_id != repo_id {
+            return Err(ForgeError::NotFound(format!(
+                "Discussion category '{}' not found",
+                category_id
+            )));
+        }
 
         let now = Utc::now().timestamp_nanos_opt().unwrap_or(0);
         let disc = Discussion {

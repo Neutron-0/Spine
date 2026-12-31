@@ -233,10 +233,13 @@ impl WebhookOutboxWorker {
                 .update_webhook_outbox_status(&event.id, "FAILED", Some(&err_msg), 0)
                 .await?;
         } else {
-            // Exponential backoff: base (1s) * 2^(attempts-1) in nanoseconds
-            let backoff_secs = 1i64 << (attempts - 1);
-            let next_scheduled_nanos =
-                Utc::now().timestamp_nanos_opt().unwrap_or(0) + (backoff_secs * 1_000_000_000);
+            // Exponential backoff: base (1s) * 2^(attempts-1), capped at 4096s (~68m)
+            let shift = (attempts.saturating_sub(1)).clamp(0, 12) as u32;
+            let backoff_secs = 1i64 << shift;
+            let next_scheduled_nanos = Utc::now()
+                .timestamp_nanos_opt()
+                .unwrap_or(0)
+                .saturating_add(backoff_secs.saturating_mul(1_000_000_000));
             self.db
                 .update_webhook_outbox_status(
                     &event.id,
@@ -259,6 +262,10 @@ impl WebhookOutboxWorker {
 
         timeout(self.timeout_duration, async {
             let host = url.host_str().unwrap_or("localhost");
+            let host_header = match url.port() {
+                Some(p) => format!("{}:{}", host, p),
+                None => host.to_string(),
+            };
             let path = if url.path().is_empty() {
                 "/"
             } else {
@@ -266,6 +273,14 @@ impl WebhookOutboxWorker {
             };
             let query = url.query().map(|q| format!("?{}", q)).unwrap_or_default();
             let target_resource = format!("{}{}", path, query);
+            if target_resource.contains(['\r', '\n'])
+                || host_header.contains(['\r', '\n'])
+                || event.event_type.contains(['\r', '\n'])
+            {
+                return Err(anyhow::anyhow!(
+                    "Webhook request contains invalid CRLF characters"
+                ));
+            }
 
             let payload_str = serde_json::to_string(&event.payload)?;
             let signature =
@@ -297,7 +312,7 @@ impl WebhookOutboxWorker {
                  Content-Length: {}\r\n\
                  Connection: close\r\n\r\n{}",
                 target_resource,
-                host,
+                host_header,
                 event.event_type,
                 event.id,
                 signature,
