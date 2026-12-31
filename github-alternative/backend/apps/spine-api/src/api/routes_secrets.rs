@@ -27,6 +27,22 @@ pub struct SecretSummaryDto {
     pub updated_at_nanos: i64,
 }
 
+fn validate_secret_name(raw: &str) -> Result<String, ForgeError> {
+    let upper = raw.trim().to_uppercase();
+    if upper.is_empty()
+        || upper.len() > 128
+        || !upper
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+        || upper.as_bytes()[0].is_ascii_digit()
+    {
+        return Err(ForgeError::BadRequest(
+            "Secret name must match ^[A-Z_][A-Z0-9_]{0,127}$".into(),
+        ));
+    }
+    Ok(upper)
+}
+
 pub async fn upsert_repo_secret(
     State(state): State<AppState>,
     user: Option<Extension<User>>,
@@ -44,12 +60,13 @@ pub async fn upsert_repo_secret(
         .check_admin_access(Some(&caller), &repo)
         .await?;
 
+    let normalized_name = validate_secret_name(&secret_name)?;
     let now_nanos = Utc::now().timestamp_nanos_opt().unwrap_or(0);
     let secret = WorkflowSecret {
         id: Uuid::new_v4().to_string(),
         owner_type: "REPO".to_string(),
         owner_id: repo.id.clone(),
-        name: secret_name.to_uppercase(),
+        name: normalized_name,
         ciphertext: payload.value,
         created_at_nanos: now_nanos,
         updated_at_nanos: now_nanos,
@@ -139,12 +156,13 @@ pub async fn upsert_org_secret(
 
     state.permissions.check_org_admin(&caller, &org.id).await?;
 
+    let normalized_name = validate_secret_name(&secret_name)?;
     let now_nanos = Utc::now().timestamp_nanos_opt().unwrap_or(0);
     let secret = WorkflowSecret {
         id: Uuid::new_v4().to_string(),
         owner_type: "ORG".to_string(),
         owner_id: org.id.clone(),
-        name: secret_name.to_uppercase(),
+        name: normalized_name,
         ciphertext: payload.value,
         created_at_nanos: now_nanos,
         updated_at_nanos: now_nanos,

@@ -134,7 +134,7 @@ pub async fn list_runs(
         .repositories
         .get_repository(caller, &owner, &repo_name)
         .await?;
-    let limit = query.limit.unwrap_or(50);
+    let limit = query.limit.unwrap_or(50).clamp(1, 200);
     let runs = state.workflows.list_runs(&repo.id, limit).await?;
     Ok(Json(runs))
 }
