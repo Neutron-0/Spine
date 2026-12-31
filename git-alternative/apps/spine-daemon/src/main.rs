@@ -101,14 +101,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Configure Key Registry
     let key_registry = Arc::new(KeyRegistry::new());
     if let Some(auth_path) = &args.authorized_keys {
-        match key_registry.load_from_file(auth_path) {
-            Ok(count) => println!(
-                "Loaded {} authorized key(s) from {}",
-                count,
-                auth_path.display()
-            ),
-            Err(e) => eprintln!("Warning: Failed to load authorized keys: {}", e),
-        }
+        let count = key_registry.load_from_file(auth_path).map_err(|e| {
+            format!(
+                "Failed to load authorized keys from {}: {}",
+                auth_path.display(),
+                e
+            )
+        })?;
+        println!(
+            "Loaded {} authorized key(s) from {}",
+            count,
+            auth_path.display()
+        );
     }
 
     let replay_cache = Arc::new(BoundedReplayCache::new());

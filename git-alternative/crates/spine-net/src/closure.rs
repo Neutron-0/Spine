@@ -68,13 +68,13 @@ pub fn validate_push_object_closure(
                             )?;
                         }
                         ObjectType::Blob => {
-                            match store.read_object(&tag.target_object) {
-                                Ok((ObjectType::Blob, _)) => {
+                            match store.read_object_type(&tag.target_object) {
+                                Ok(ObjectType::Blob) => {
                                     if visited.insert(tag.target_object) {
                                         verified_count += 1;
                                     }
                                 }
-                                Ok((other, _)) => {
+                                Ok(other) => {
                                     return Err(ClosureError::CorruptObject(
                                         tag.target_object,
                                         format!("Expected Blob object, got {:?}", other),
@@ -161,8 +161,10 @@ fn validate_tree_closure(
             spine_core::FileMode::Directory => {
                 validate_tree_closure(store, &entry.object_id, visited, verified_count)?;
             }
-            spine_core::FileMode::Regular | spine_core::FileMode::Executable => {
-                // Verify blob presence and type without full decompression
+            spine_core::FileMode::Regular
+            | spine_core::FileMode::Executable
+            | spine_core::FileMode::Symlink => {
+                // Verify blob/symlink-target presence and type without full decompression
                 let blob_type = match store.read_object_type(&entry.object_id) {
                     Ok(t) => t,
                     Err(ObjectStoreError::NotFound(oid)) => {
@@ -178,17 +180,6 @@ fn validate_tree_closure(
                     ));
                 }
 
-                visited.insert(entry.object_id);
-                *verified_count += 1;
-            }
-            spine_core::FileMode::Symlink => {
-                // Verify symlink object
-                if !store.has_object(&entry.object_id) {
-                    return Err(ClosureError::MissingObject(
-                        entry.object_id,
-                        ObjectType::Blob,
-                    ));
-                }
                 visited.insert(entry.object_id);
                 *verified_count += 1;
             }
@@ -306,5 +297,37 @@ mod tests {
             }
             other => panic!("Expected MissingObject, got {:?}", other),
         }
+    }
+
+    #[test]
+    fn test_closure_validation_rejects_non_blob_symlink_target() {
+        let temp = tempdir().unwrap();
+        let store = CompositeObjectStore::new(temp.path(), HashAlgorithm::Blake3, 3).unwrap();
+
+        let wrong_type_oid = store
+            .write_object(ObjectType::Tree, &serialize_tree(&[]))
+            .unwrap();
+        let root_entries = vec![TreeEntry {
+            name: "link".to_string(),
+            mode: FileMode::Symlink,
+            object_id: wrong_type_oid,
+        }];
+        let root_tree_oid = store
+            .write_object(ObjectType::Tree, &serialize_tree(&root_entries))
+            .unwrap();
+        let commit = Commit::new_simple(
+            root_tree_oid,
+            vec![],
+            "Author".to_string(),
+            "author@example.com".to_string(),
+            100,
+            "Commit with bad symlink target".to_string(),
+        );
+        let commit_oid = store
+            .write_object(ObjectType::Commit, &serialize_commit(&commit))
+            .unwrap();
+
+        let err = validate_push_object_closure(&store, &commit_oid, &HashSet::new()).unwrap_err();
+        assert!(matches!(err, ClosureError::CorruptObject(oid, _) if oid == wrong_type_oid));
     }
 }
