@@ -1608,6 +1608,14 @@
 - Added `if cat.repo_id != repo_id` check in `DiscussionService::create_discussion` returning `404` so discussions cannot reference categories from another repository.
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0), `discussions_test` (1/1), `webhook_delivery_test` (3/3).
 
+### Iteration 260 - Fix UTF-8 Snippet Panic, Code-Search Guards, & Webhook `N²` Fan-Out (`spine-api`)
+- **Commit:** `Spine` (`5a1bd5e`)
+- **Files:** `github-alternative/backend/apps/spine-api/src/search/service.rs`, `github-alternative/backend/apps/spine-api/src/webhook/service.rs`
+- Fixed UTF-8 char-boundary panic in `extract_snippet` using `floor_char_boundary`/`ceil_char_boundary` and clamping the lowercased byte index to `text.len()`.
+- Updated `search_code_in_dir` to use `entry.file_type()` (skipping symlinks instead of following them) and skip files larger than `2 MiB` before `read_to_string`.
+- Fixed `N²` duplicate webhook delivery bug in `WebhookService::dispatch_event` by enqueueing a single outbox item per matching `(owner, event_type)` since `WebhookOutboxWorker::process_batch` already fans each item out to all matching active subscriptions.
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0), `search_test` (1/1), `webhook_crash_recovery_test` (2/2), `webhook_delivery_test` (3/3), `webhook_worker_daemon_test` (3/3).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync — **COMPLETE**: client engine (211), server (212), push→web-view bridge (213), push/pull/clone CLI wiring (214/215/216), reverse bridge (219, rollback 222), repo lifecycle management (223), normalized lock keys (225), all E2E- and live-CLI-verified. Follow-ups (not blocking): JSON-clone regression test infrastructure (archive-endpoint mocking); native pull could optionally auto-merge clean divergences instead of deferring to `nerve merge`.
 - **P1:** `spine-web` transactional DB — **DONE (217–218): SQLite document store, migration, `busy_timeout`, serialized startup, fresh-install live-verified, multi-process concurrency unit-tested**. Remaining (optional future work): relational normalization if partial reads/indexing are ever needed; cross-repo content-addressed blob deduplication (needs an object GC/reference-tracking design).
