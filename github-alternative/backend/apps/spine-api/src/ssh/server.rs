@@ -12,6 +12,9 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+const MAX_SSH_UPLOAD_PACK_NEGOTIATION_BYTES: usize = 16 * 1024 * 1024;
+const MAX_SSH_RECEIVE_PACK_BYTES: usize = 256 * 1024 * 1024;
+
 #[derive(Clone, Debug)]
 pub enum SshIdentity {
     User(User),
@@ -570,6 +573,20 @@ impl Handler for SshHandler {
                 if *finished {
                     return Ok(());
                 }
+                if in_buf.len().saturating_add(data.len()) > MAX_SSH_UPLOAD_PACK_NEGOTIATION_BYTES {
+                    *finished = true;
+                    in_buf.clear();
+                    let _ = session.extended_data(
+                        channel,
+                        1,
+                        Bytes::from_static(
+                            b"FATAL: Upload-pack negotiation request exceeds size limit.\n",
+                        ),
+                    );
+                    let _ = session.exit_status_request(channel, 1);
+                    let _ = session.close(channel);
+                    return Ok(());
+                }
                 in_buf.extend_from_slice(data);
 
                 // Check if git client sent "done\n" indicating upload-pack negotiation is complete
@@ -596,7 +613,24 @@ impl Handler for SshHandler {
                 }
             }
 
-            ChannelState::ReceivePack { in_buf, .. } => {
+            ChannelState::ReceivePack {
+                in_buf, finished, ..
+            } => {
+                if *finished {
+                    return Ok(());
+                }
+                if in_buf.len().saturating_add(data.len()) > MAX_SSH_RECEIVE_PACK_BYTES {
+                    *finished = true;
+                    in_buf.clear();
+                    let _ = session.extended_data(
+                        channel,
+                        1,
+                        Bytes::from_static(b"FATAL: Receive-pack payload exceeds 256 MiB limit.\n"),
+                    );
+                    let _ = session.exit_status_request(channel, 1);
+                    let _ = session.close(channel);
+                    return Ok(());
+                }
                 in_buf.extend_from_slice(data);
             }
         }
