@@ -136,43 +136,37 @@ impl WebhookService {
             .list_webhook_subscriptions(owner_type, owner_id)
             .await?;
 
-        let now_nanos = Utc::now().timestamp_nanos_opt().unwrap_or(0);
-        let mut queued_count = 0;
+        let has_matching_sub = subscriptions.iter().any(|sub| {
+            sub.is_active
+                && sub
+                    .events
+                    .split(',')
+                    .map(|s| s.trim())
+                    .any(|e| e == "*" || e == event_type)
+        });
 
-        for sub in subscriptions {
-            if !sub.is_active {
-                continue;
-            }
-
-            // Check if subscription matches event type
-            let matches = sub
-                .events
-                .split(',')
-                .map(|s| s.trim())
-                .any(|e| e == "*" || e == event_type);
-
-            if !matches {
-                continue;
-            }
-
-            let item = WebhookOutboxItem {
-                id: Uuid::new_v4().to_string(),
-                event_type: event_type.to_string(),
-                owner_type: owner_type.to_string(),
-                owner_id: owner_id.to_string(),
-                payload: payload.clone(),
-                attempts: 0,
-                max_attempts: 5,
-                status: "PENDING".to_string(),
-                last_error: None,
-                created_at_nanos: now_nanos,
-                next_attempt_at_nanos: now_nanos,
-            };
-
-            self.db.enqueue_webhook_outbox(item).await?;
-            queued_count += 1;
+        if !has_matching_sub {
+            return Ok(0);
         }
 
-        Ok(queued_count)
+        // Enqueue a single outbox event per (owner, event_type); the outbox worker
+        // fans it out to every matching active subscription (avoids N^2 delivery).
+        let now_nanos = Utc::now().timestamp_nanos_opt().unwrap_or(0);
+        let item = WebhookOutboxItem {
+            id: Uuid::new_v4().to_string(),
+            event_type: event_type.to_string(),
+            owner_type: owner_type.to_string(),
+            owner_id: owner_id.to_string(),
+            payload: payload.clone(),
+            attempts: 0,
+            max_attempts: 5,
+            status: "PENDING".to_string(),
+            last_error: None,
+            created_at_nanos: now_nanos,
+            next_attempt_at_nanos: now_nanos,
+        };
+
+        self.db.enqueue_webhook_outbox(item).await?;
+        Ok(1)
     }
 }

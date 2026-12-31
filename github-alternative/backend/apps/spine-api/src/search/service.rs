@@ -259,14 +259,22 @@ impl SearchService {
 }
 
 fn extract_snippet(text: &str, query: &str) -> String {
-    if let Some(idx) = text.to_lowercase().find(query) {
-        let start = idx.saturating_sub(40);
-        let end = std::cmp::min(idx + query.len() + 60, text.len());
+    let lower = text.to_lowercase();
+    if let Some(idx) = lower.find(query) {
+        let clamped_idx = idx.min(text.len());
+        let start = text.floor_char_boundary(clamped_idx.saturating_sub(40));
+        let end = text.ceil_char_boundary(
+            clamped_idx
+                .saturating_add(query.len())
+                .saturating_add(60)
+                .min(text.len()),
+        );
         let prefix = if start > 0 { "..." } else { "" };
         let suffix = if end < text.len() { "..." } else { "" };
         format!("{}{}{}", prefix, &text[start..end], suffix)
     } else if text.len() > 100 {
-        format!("{}...", &text[..100])
+        let end = text.floor_char_boundary(100);
+        format!("{}...", &text[..end])
     } else {
         text.to_string()
     }
@@ -278,6 +286,7 @@ fn search_code_in_dir(
     repo_name: &str,
     query_lower: &str,
 ) -> Vec<SearchHit> {
+    const MAX_CODE_SEARCH_FILE_BYTES: u64 = 2 * 1024 * 1024;
     let mut hits = Vec::new();
     let mut stack = vec![root.to_path_buf()];
 
@@ -288,6 +297,13 @@ fn search_code_in_dir(
         };
 
         for entry in read_dir.flatten() {
+            let file_type = match entry.file_type() {
+                Ok(ft) => ft,
+                Err(_) => continue,
+            };
+            if file_type.is_symlink() {
+                continue;
+            }
             let path = entry.path();
             let file_name = entry.file_name().to_string_lossy().to_string();
 
@@ -296,9 +312,16 @@ fn search_code_in_dir(
                 continue;
             }
 
-            if path.is_dir() {
+            if file_type.is_dir() {
                 stack.push(path);
-            } else if path.is_file() {
+            } else if file_type.is_file() {
+                let meta = match entry.metadata() {
+                    Ok(m) => m,
+                    Err(_) => continue,
+                };
+                if meta.len() > MAX_CODE_SEARCH_FILE_BYTES {
+                    continue;
+                }
                 // Check if file is text/code
                 if let Ok(content) = std::fs::read_to_string(&path) {
                     let rel_path = path
