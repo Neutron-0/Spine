@@ -49,14 +49,19 @@ impl ArtifactService {
         durability_policy: DurabilityPolicy,
         ttl_seconds: i64,
     ) -> Result<ArtifactUploadSession, ForgeError> {
-        // 1. Quota check
+        // 1. Quota check (saturating to prevent u64 overflow bypass)
         let quota = self.db.get_or_create_quota(owner_type, owner_id).await?;
-        if (quota.used_logical_bytes as u64) + total_size > quota.logical_quota_bytes as u64 {
+        let used = quota.used_logical_bytes.max(0) as u64;
+        let limit = quota.logical_quota_bytes.max(0) as u64;
+        if used.saturating_add(total_size) > limit {
             return Err(ForgeError::BadRequest(format!(
                 "Storage quota exceeded: requested {} bytes, currently using {}/{} bytes",
                 total_size, quota.used_logical_bytes, quota.logical_quota_bytes
             )));
         }
+        let total_size_i64 = i64::try_from(total_size).map_err(|_| {
+            ForgeError::BadRequest("Requested upload size exceeds maximum representable limit".into())
+        })?;
 
         let session_id = uuid::Uuid::new_v4().to_string();
         let chunk_size = if chunk_size == 0 {
@@ -80,7 +85,7 @@ impl ArtifactService {
             owner_type: owner_type.to_string(),
             owner_id: owner_id.to_string(),
             state: format!("{:?}", session.state),
-            total_size: total_size as i64,
+            total_size: total_size_i64,
             chunk_size: chunk_size as i32,
             expected_chunks: session.expected_chunks as i32,
             durability_policy: format!("{:?}", durability_policy),
@@ -225,14 +230,19 @@ impl ArtifactService {
 
         let total_size = res.manifest.total_size;
 
-        // Post-stream quota check against actual bytes ingested
+        // Post-stream quota check against actual bytes ingested (saturating to prevent overflow)
         let quota = self.db.get_or_create_quota(owner_type, owner_id).await?;
-        if (quota.used_logical_bytes as u64) + total_size > quota.logical_quota_bytes as u64 {
+        let used = quota.used_logical_bytes.max(0) as u64;
+        let limit = quota.logical_quota_bytes.max(0) as u64;
+        if used.saturating_add(total_size) > limit {
             return Err(ForgeError::BadRequest(format!(
                 "Storage quota exceeded: requested {} bytes, currently using {}/{} bytes",
                 total_size, quota.used_logical_bytes, quota.logical_quota_bytes
             )));
         }
+        let total_size_i64 = i64::try_from(total_size).map_err(|_| {
+            ForgeError::BadRequest("Uploaded size exceeds maximum representable limit".into())
+        })?;
 
         // Register in-flight upload lease protecting newly written CAS chunks from GC
         let lease_id = format!("lease_upl_{}", uuid::Uuid::new_v4().simple());
@@ -282,7 +292,7 @@ impl ArtifactService {
             id: manifest_id,
             artifact_id: artifact_id.to_string(),
             whole_object_hash: res.manifest.whole_object_hash.clone(),
-            total_size: total_size as i64,
+            total_size: total_size_i64,
             chunk_size: DEFAULT_CHUNK_SIZE as i32,
             chunk_count: res.manifest.chunks.len() as i32,
             content_type,
