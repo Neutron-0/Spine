@@ -1393,6 +1393,19 @@
 - Skipped redundant `saveMeta` writes in `POST /spine-sync/objects` when `meta.algorithm` was already initialized and matched the uploaded stream.
 - **Verified:** `npx tsc --noEmit` (0 errors), `npm run test:sync` (52 pass), `npm run build` (exit 0).
 
+### Iteration 226 - Reject NUL-Byte Binary Payloads in Web Commit & File PUT Routes (`spine-web`)
+- **Commit:** `spine-web` (`66c8b5d`)
+- **Files:** `src/app/api/v1/repos/[owner]/[name]/commits/route.ts`, `src/app/api/v1/repos/[owner]/[name]/files/route.ts`
+- Added NUL-byte (`0x00`) rejection to `contentBase64` and `content` in `POST .../commits` and `content` in `PUT .../files`, aligning text-only web storage with `/spine-sync` projection's binary detection.
+- **Verified:** `npx tsc --noEmit` (0 errors), `npm run build` (exit 0).
+
+### Iteration 227 - UI Input Caps, Edit-Draft Reset, & Toggle Accessibility (`spine-web`)
+- **Commit:** `spine-web` (`cef7ad1`)
+- **Files:** `src/components/edit-profile-modal.tsx`, `src/components/code-viewer.tsx`
+- Added `maxLength` attributes in `EditProfileModal` matching server limits (`displayName: 100`, `bio: 300`, `company: 100`, `location: 100`, `website: 200`, `twitter: 64`) and `maxLength={1024}` on `CodeViewer`'s commit message input.
+- Added `type="button"` and `aria-pressed` to `CodeViewer`'s Code / Blame / Raw mode toggles, and reset draft path/code/commit message/error when toggling the header `Edit`/`Cancel` button off.
+- **Verified:** `npx tsc --noEmit` (0 errors), `npm run build` (exit 0).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync — **COMPLETE**: client engine (211), server (212), push→web-view bridge (213), push/pull/clone CLI wiring (214/215/216), all E2E- and live-CLI-verified. Follow-ups (not blocking): reverse bridge (web-edited commits → synthesized objects) so web UI edits flow to native-synced repos; JSON-clone regression test infrastructure (archive-endpoint mocking); native pull could optionally auto-merge clean divergences instead of deferring to `nerve merge`.
 - **P1:** `spine-web` transactional DB — **first slice done (217): SQLite document store + migration**. Remaining: (a) live-verify the fresh-install (no db.json) path; (b) relational normalization if partial reads/indexing are ever needed; (c) cross-repo content-addressed blob deduplication (needs an object GC/reference-tracking design); (d) multi-process concurrency load test (two server processes against one spine.db).
