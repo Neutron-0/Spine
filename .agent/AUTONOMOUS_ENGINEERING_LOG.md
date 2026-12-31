@@ -1539,6 +1539,12 @@
 - Added `state.consistency_barrier.acquire_write_permit().await?` to 8 mutating handlers: `mark_notification_read`, `mark_all_notifications_read`, `trigger_secret_scan`, `remediate_secret_finding`, `trigger_dependency_audit`, `remediate_vulnerability`, `update_profile`, and `set_repo_topics`.
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0), `discovery_test` (1/1), `notifications_test` (1/1), `security_center_test` (1/1).
 
+### Iteration 250 - Close Private-Repo Existence Leak in Git Receive-Pack (`spine-api`)
+- **Commit:** `Spine` (`8ec6414`)
+- **Files:** `github-alternative/backend/apps/spine-api/src/api/routes_git_http.rs`
+- Added `check_read_access` before `check_write_access` in both `git_info_refs?service=git-receive-pack` and `git_receive_pack`, returning `404 Repository not found` instead of `403 Write permission denied` for private repositories the authenticated caller cannot read (matching `git-upload-pack` and REST endpoints).
+- **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0), `git_smart_http_test` (6/6), `security_authorization_regression_test` (1/1).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync — **COMPLETE**: client engine (211), server (212), push→web-view bridge (213), push/pull/clone CLI wiring (214/215/216), reverse bridge (219, rollback 222), repo lifecycle management (223), normalized lock keys (225), all E2E- and live-CLI-verified. Follow-ups (not blocking): JSON-clone regression test infrastructure (archive-endpoint mocking); native pull could optionally auto-merge clean divergences instead of deferring to `nerve merge`.
 - **P1:** `spine-web` transactional DB — **DONE (217–218): SQLite document store, migration, `busy_timeout`, serialized startup, fresh-install live-verified, multi-process concurrency unit-tested**. Remaining (optional future work): relational normalization if partial reads/indexing are ever needed; cross-repo content-addressed blob deduplication (needs an object GC/reference-tracking design).
