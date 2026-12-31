@@ -631,6 +631,25 @@ pub fn collect_changed_paths_from_commits<S: spine_object_store::ObjectStore>(
     Ok(paths.into_iter().collect())
 }
 
+fn is_safe_git_ref_name(ref_name: &str) -> bool {
+    let Some(rel) = ref_name.strip_prefix("refs/") else {
+        return false;
+    };
+    if rel.is_empty()
+        || rel.contains('\\')
+        || rel.contains("..")
+        || rel.chars().any(|c| c.is_control() || c == ' ')
+    {
+        return false;
+    }
+    rel.split('/').all(|part| {
+        !part.is_empty()
+            && !part.starts_with('.')
+            && !part.ends_with('.')
+            && !part.ends_with(".lock")
+    })
+}
+
 pub async fn process_git_receive_pack(
     state: &AppState,
     repo: &ForgeRepository,
@@ -697,7 +716,12 @@ pub async fn process_git_receive_pack(
         .db
         .list_branch_protection_rules(&repo.id)
         .await
-        .unwrap_or_default();
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Failed to load branch protection rules: {}\n", e),
+            )
+        })?;
 
     let store = match CompositeObjectStore::new(&spine_dir, HashAlgorithm::Blake3, 3) {
         Ok(s) => s,
@@ -747,6 +771,15 @@ pub async fn process_git_receive_pack(
 
     for cmd in &commands {
         let ref_name = &cmd.ref_name;
+
+        // Reject unsafe ref names before any filesystem path construction
+        if !is_safe_git_ref_name(ref_name) {
+            ref_results.push((
+                ref_name.clone(),
+                Err("push rejected: invalid or unsafe reference name".to_string()),
+            ));
+            continue;
+        }
 
         // If secret was detected, reject all ref updates
         if let Some(ref sec) = detected_secret {
