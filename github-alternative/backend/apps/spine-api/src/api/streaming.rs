@@ -27,9 +27,10 @@ pub async fn stream_body_to_tempfile(
     let mut stream = body.into_data_stream();
     let mut hasher = Sha256::new();
     let mut total_bytes = 0u64;
+    let deadline = tokio::time::Instant::now() + timeout_duration;
 
     loop {
-        let chunk_res = tokio::time::timeout(timeout_duration, stream.next()).await;
+        let chunk_res = tokio::time::timeout_at(deadline, stream.next()).await;
         let chunk_opt = match chunk_res {
             Ok(Some(res)) => res.map_err(|e| {
                 ForgeError::BadRequest(format!("Stream read error or client aborted: {}", e))
