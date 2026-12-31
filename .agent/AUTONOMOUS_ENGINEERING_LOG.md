@@ -1521,6 +1521,12 @@
 - Replaced per-chunk `tokio::time::timeout(timeout_duration, stream.next())` with a fixed `deadline = Instant::now() + timeout_duration` using `tokio::time::timeout_at(deadline, stream.next())`, matching the function's contract and closing slowloris upload-slot exhaustion.
 - **Verified:** `cargo clippy --workspace --all-targets -- -D warnings` (exit 0), `upload_streaming_and_auth_test` (5/5).
 
+### Iteration 247 - Guard `apiFetch` Default `Content-Type` (`spine-web`)
+- **Commit:** `spine-web` (`66c48b9`)
+- **Files:** `src/lib/api-client.ts`
+- Changed `if (init.body && !headers.has("Content-Type"))` to check `typeof init.body === "string"` so `FormData`, `Blob`, and `URLSearchParams` payloads keep their native `Content-Type`/boundary headers.
+- **Verified:** `npx tsc --noEmit` (0 errors), `npm run build` (exit 0).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync — **COMPLETE**: client engine (211), server (212), push→web-view bridge (213), push/pull/clone CLI wiring (214/215/216), reverse bridge (219, rollback 222), repo lifecycle management (223), normalized lock keys (225), all E2E- and live-CLI-verified. Follow-ups (not blocking): JSON-clone regression test infrastructure (archive-endpoint mocking); native pull could optionally auto-merge clean divergences instead of deferring to `nerve merge`.
 - **P1:** `spine-web` transactional DB — **DONE (217–218): SQLite document store, migration, `busy_timeout`, serialized startup, fresh-install live-verified, multi-process concurrency unit-tested**. Remaining (optional future work): relational normalization if partial reads/indexing are ever needed; cross-repo content-addressed blob deduplication (needs an object GC/reference-tracking design).
