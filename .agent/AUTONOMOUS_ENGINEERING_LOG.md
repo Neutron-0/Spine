@@ -1361,6 +1361,38 @@
 - Wrapped `localStorage.setItem("spine_auth_token_v1", data.token)` in `src/app/settings/page.tsx` with `try/catch` so restricted browser storage does not trigger a false `"Network error updating password."` banner after a successful server password change.
 - **Verified:** `npx tsc --noEmit` (0 errors), `npm run test:sync` (48 pass), `node --test src/lib/server-db-sqlite.test.ts` (8 pass), `npm run build` (exit 0).
 
+### Iteration 222 - Wire Reverse Sync Bridge into Rollback Route (`spine-web`)
+- **Commit:** `spine-web` (`576a7db`)
+- **Files:** `src/app/api/v1/repos/[owner]/[name]/rollback/route.ts`
+- Wired `syncWebCommitToNativeStore` into `POST /api/v1/repos/[owner]/[name]/rollback` (previously omitted despite being documented in `db-reverse-bridge.ts`), so Web UI rollbacks on natively-synced repos synthesize a real content-addressed commit, advance `refs/heads/<branch>`, and replace the temporary SHA in `spine.db` and the response payload.
+- Explicitly returned response fields without leaking internal `syncInfo`.
+- **Verified:** `npx tsc --noEmit` (0 errors), `npm run test:sync` (48 pass), `npm run build` (exit 0).
+
+### Iteration 223 - `/spine-sync` Repository Lifecycle Management (`spine-web`)
+- **Commit:** `spine-web` (`f591dd3`)
+- **Files:** `src/lib/spine-sync/store.ts`, `src/lib/spine-sync/store.test.ts`, `src/app/api/v1/repos/[owner]/[name]/route.ts`, `src/app/api/v1/repos/[owner]/[name]/fork/route.ts`
+- Added deadlock-free (`withRepoLocks` in sorted key order) lifecycle helpers: `moveRepoSyncDir`, `removeRepoSyncDir`, and `copyRepoSyncDir` (with empty owner-dir pruning, stale destination cleanup, and partial-copy rollback).
+- Wired `moveRepoSyncDir` into `PATCH /api/v1/repos/[owner]/[name]` (covers rename and ownership transfer, closing orphaned sync dirs and cross-repo history inheritance), `removeRepoSyncDir` into `DELETE`, and `copyRepoSyncDir` into `POST .../fork` (so forked native repos immediately support CLI `clone`/`pull`).
+- Fixed `loadMeta` to only return `emptyMeta()` on `ENOENT`, throwing `SyncStoreError` on real read errors (e.g., `EISDIR`/`EACCES`).
+- Added 4 unit tests in `store.test.ts`.
+- **Verified:** `npx tsc --noEmit` (0 errors), `npm run test:sync` (52 pass), `npm run build` (exit 0).
+
+### Iteration 224 - Closure Symlink Type Validation & Fail-Closed `authorized_keys` (`spine-net`, `spine-daemon`)
+- **Commit:** `Spine` (`5aa765c`)
+- **Files:** `git-alternative/crates/spine-net/src/closure.rs`, `git-alternative/apps/spine-daemon/src/main.rs`
+- Fixed `validate_tree_closure` to check `read_object_type == ObjectType::Blob` for `FileMode::Symlink` entries (previously only called `has_object`, allowing symlinks pointing at commits/trees to pass closure validation).
+- Changed annotated-tag-to-blob verification in `validate_push_object_closure` from `read_object` (full decompression into memory) to `read_object_type`.
+- Changed `spine-daemon` to fail closed (return error) when an explicitly configured `--authorized-keys` file cannot be loaded, instead of warning and silently running with an empty `KeyRegistry`.
+- Added regression test `test_closure_validation_rejects_non_blob_symlink_target`.
+- **Verified:** `cargo clippy -p spine-net -p spine-daemon --all-targets -- -D warnings` (exit 0), `cargo test -p spine-net -p spine-daemon` (16 + 1 passed, 0 failed).
+
+### Iteration 225 - Normalize `withRepoLock` Keys & Skip Redundant `saveMeta` (`spine-web`)
+- **Commit:** `spine-web` (`4a34515`)
+- **Files:** `src/app/spine-sync/objects/route.ts`, `src/app/spine-sync/push/route.ts`
+- Replaced raw case-sensitive `` `${repo.owner}/${repo.name}` `` lock keys with `repoLockKey(repo.owner, repo.name)` so `/spine-sync/objects` and `/spine-sync/push` properly mutually exclude `db-reverse-bridge.ts` and repo lifecycle operations (`moveRepoSyncDir`/`removeRepoSyncDir`/`copyRepoSyncDir`) for mixed-case repository slugs.
+- Skipped redundant `saveMeta` writes in `POST /spine-sync/objects` when `meta.algorithm` was already initialized and matched the uploaded stream.
+- **Verified:** `npx tsc --noEmit` (0 errors), `npm run test:sync` (52 pass), `npm run build` (exit 0).
+
 ## 4. Remaining Backlog (For Future Iterations)
 - **P1:** True content-addressed HTTPS sync — **COMPLETE**: client engine (211), server (212), push→web-view bridge (213), push/pull/clone CLI wiring (214/215/216), all E2E- and live-CLI-verified. Follow-ups (not blocking): reverse bridge (web-edited commits → synthesized objects) so web UI edits flow to native-synced repos; JSON-clone regression test infrastructure (archive-endpoint mocking); native pull could optionally auto-merge clean divergences instead of deferring to `nerve merge`.
 - **P1:** `spine-web` transactional DB — **first slice done (217): SQLite document store + migration**. Remaining: (a) live-verify the fresh-install (no db.json) path; (b) relational normalization if partial reads/indexing are ever needed; (c) cross-repo content-addressed blob deduplication (needs an object GC/reference-tracking design); (d) multi-process concurrency load test (two server processes against one spine.db).
