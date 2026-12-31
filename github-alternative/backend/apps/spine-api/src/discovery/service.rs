@@ -89,17 +89,46 @@ impl DiscoveryService {
                 updated_at_nanos: 0,
             });
 
+        let validated_website = match website_url {
+            Some(raw) => {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    None
+                } else if trimmed.len() > 200 {
+                    return Err(ForgeError::BadRequest(
+                        "website_url must be 200 characters or fewer".into(),
+                    ));
+                } else if let Ok(parsed) = url::Url::parse(trimmed) {
+                    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+                        return Err(ForgeError::BadRequest(
+                            "website_url must use http:// or https://".into(),
+                        ));
+                    }
+                    Some(trimmed.to_string())
+                } else {
+                    return Err(ForgeError::BadRequest("Invalid website_url".into()));
+                }
+            }
+            None => existing.website_url,
+        };
+
         let updated = ExtendedUserProfile {
             user_id: actor_id.to_string(),
-            bio: bio.map(|s| s.to_string()).or(existing.bio),
-            company: company.map(|s| s.to_string()).or(existing.company),
-            location: location.map(|s| s.to_string()).or(existing.location),
-            website_url: website_url.map(|s| s.to_string()).or(existing.website_url),
+            bio: bio
+                .map(|s| s.trim().chars().take(500).collect())
+                .or(existing.bio),
+            company: company
+                .map(|s| s.trim().chars().take(100).collect())
+                .or(existing.company),
+            location: location
+                .map(|s| s.trim().chars().take(100).collect())
+                .or(existing.location),
+            website_url: validated_website,
             twitter_username: twitter_username
-                .map(|s| s.to_string())
+                .map(|s| s.trim().chars().take(64).collect())
                 .or(existing.twitter_username),
             profile_readme: profile_readme
-                .map(|s| s.to_string())
+                .map(|s| s.chars().take(65_536).collect())
                 .or(existing.profile_readme),
             pinned_repo_ids: pinned_repo_ids.unwrap_or(existing.pinned_repo_ids),
             updated_at_nanos: Utc::now().timestamp_nanos_opt().unwrap_or(0),
