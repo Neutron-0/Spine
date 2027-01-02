@@ -43,6 +43,22 @@ pub fn generate_self_signed_cert_der(
     Ok((cert_der, key_der))
 }
 
+/// Returns the rustls crypto provider to use for TLS configuration.
+///
+/// rustls >= 0.23.48 deprecates the ring-backed `default_provider()` because
+/// ring does not implement post-quantum key encapsulation. Spine standardizes
+/// on ring today (pure Rust, and the provider the sqlx/tokio-rustls feature
+/// set uses across the stack), so a globally installed provider is preferred
+/// when present and the ring provider is the documented fallback. Migration
+/// to a post-quantum provider (e.g. aws-lc-rs) is tracked as future work;
+/// this allowance is deliberately narrow and explained at both call sites.
+#[allow(deprecated)]
+fn spine_crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    rustls::crypto::CryptoProvider::get_default()
+        .cloned()
+        .unwrap_or_else(|| Arc::new(rustls::crypto::ring::default_provider()))
+}
+
 /// Builds a `rustls::ServerConfig` from certificate chain and private key DER bytes.
 pub fn build_server_tls_config(
     cert_chain_der: Vec<Vec<u8>>,
@@ -56,7 +72,12 @@ pub fn build_server_tls_config(
     let key = PrivateKeyDer::try_from(key_der)
         .map_err(|e| TlsError::Config(format!("Invalid private key: {:?}", e)))?;
 
-    ServerConfig::builder()
+    // rustls >= 0.23.49 deprecates `ServerConfig::builder()` in favour of the
+    // explicit-provider constructor; see `spine_crypto_provider` for the
+    // ring-provider allowance rationale.
+    ServerConfig::builder_with_provider(spine_crypto_provider())
+        .with_safe_default_protocol_versions()
+        .map_err(|e| TlsError::Config(e.to_string()))?
         .with_no_client_auth()
         .with_single_cert(certs, key)
         .map_err(|e| TlsError::Config(e.to_string()))
@@ -78,7 +99,12 @@ pub fn build_client_tls_config(
         root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     }
 
-    let config = ClientConfig::builder()
+    // rustls >= 0.23.49 deprecates `ClientConfig::builder()` in favour of the
+    // explicit-provider constructor; see `spine_crypto_provider` for the
+    // ring-provider allowance rationale.
+    let config = ClientConfig::builder_with_provider(spine_crypto_provider())
+        .with_safe_default_protocol_versions()
+        .map_err(|e| TlsError::Config(e.to_string()))?
         .with_root_certificates(root_store)
         .with_no_client_auth();
 
@@ -213,6 +239,15 @@ mod tests {
 
         let client_cfg = build_client_tls_config(Some(vec![cert])).unwrap();
         assert!(client_cfg.alpn_protocols.is_empty());
+    }
+
+    #[test]
+    fn test_crypto_provider_fallback_is_usable() {
+        // Regression guard for the rustls >= 0.23.48 provider migration:
+        // the fallback provider must carry cipher suites and KEM groups.
+        let provider = spine_crypto_provider();
+        assert!(!provider.cipher_suites.is_empty());
+        assert!(!provider.kx_groups.is_empty());
     }
 
     #[test]
