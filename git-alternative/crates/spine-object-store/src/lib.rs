@@ -35,10 +35,7 @@ pub(crate) fn zstd_compress(data: &[u8], level: i32) -> Result<Vec<u8>, String> 
     })
 }
 
-pub(crate) fn zstd_decompress(
-    data: &[u8],
-    expected_len: Option<usize>,
-) -> Result<Vec<u8>, String> {
+pub(crate) fn zstd_decompress(data: &[u8], expected_len: Option<usize>) -> Result<Vec<u8>, String> {
     if let Some(len) = expected_len {
         if len <= 16 * 1024 * 1024 {
             return ZSTD_DECOMPRESSOR.with(|cell| {
@@ -438,7 +435,9 @@ mod tests {
         let payload = b"small payload";
         let oid = ObjectId::compute(algo, ObjectType::Blob, payload);
         let mut writer = PackWriter::new(&spk, algo, 1, 3).unwrap();
-        writer.append_object(&oid, ObjectType::Blob, payload).unwrap();
+        writer
+            .append_object(&oid, ObjectType::Blob, payload)
+            .unwrap();
         writer.finish().unwrap();
 
         let mut raw = fs::read(&spk).unwrap();
@@ -469,7 +468,9 @@ mod tests {
         let payload = b"only one record";
         let oid = ObjectId::compute(algo, ObjectType::Blob, payload);
         let mut writer = PackWriter::new(&spk, algo, 2, 3).unwrap();
-        writer.append_object(&oid, ObjectType::Blob, payload).unwrap();
+        writer
+            .append_object(&oid, ObjectType::Blob, payload)
+            .unwrap();
         writer.finish().unwrap();
 
         let mut reader = PackReader::open(&spk).unwrap();
@@ -491,7 +492,9 @@ mod tests {
         let payload = b"short raw payload";
         let oid = ObjectId::compute(algo, ObjectType::Blob, payload);
         let mut writer = PackWriter::new(&spk, algo, 1, 3).unwrap();
-        writer.append_object(&oid, ObjectType::Blob, payload).unwrap();
+        writer
+            .append_object(&oid, ObjectType::Blob, payload)
+            .unwrap();
         writer.finish().unwrap();
 
         let mut raw = fs::read(&spk).unwrap();

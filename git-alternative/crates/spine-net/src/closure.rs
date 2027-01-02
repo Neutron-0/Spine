@@ -67,25 +67,23 @@ pub fn validate_push_object_closure(
                                 &mut verified_count,
                             )?;
                         }
-                        ObjectType::Blob => {
-                            match store.read_object_type(&tag.target_object) {
-                                Ok(ObjectType::Blob) => {
-                                    if visited.insert(tag.target_object) {
-                                        verified_count += 1;
-                                    }
+                        ObjectType::Blob => match store.read_object_type(&tag.target_object) {
+                            Ok(ObjectType::Blob) => {
+                                if visited.insert(tag.target_object) {
+                                    verified_count += 1;
                                 }
-                                Ok(other) => {
-                                    return Err(ClosureError::CorruptObject(
-                                        tag.target_object,
-                                        format!("Expected Blob object, got {:?}", other),
-                                    ));
-                                }
-                                Err(ObjectStoreError::NotFound(oid)) => {
-                                    return Err(ClosureError::MissingObject(oid, ObjectType::Blob));
-                                }
-                                Err(e) => return Err(ClosureError::Storage(e.to_string())),
                             }
-                        }
+                            Ok(other) => {
+                                return Err(ClosureError::CorruptObject(
+                                    tag.target_object,
+                                    format!("Expected Blob object, got {:?}", other),
+                                ));
+                            }
+                            Err(ObjectStoreError::NotFound(oid)) => {
+                                return Err(ClosureError::MissingObject(oid, ObjectType::Blob));
+                            }
+                            Err(e) => return Err(ClosureError::Storage(e.to_string())),
+                        },
                     }
                 }
                 continue;

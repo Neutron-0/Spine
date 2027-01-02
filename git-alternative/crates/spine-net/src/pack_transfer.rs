@@ -155,14 +155,15 @@ pub async fn receive_and_ingest_pack<R: AsyncRead + Unpin>(
     let receive_res: Result<(), TransferError> = async {
         let out = temp_file.as_mut().expect("temp_file initialized");
         loop {
-            let frame = tokio::time::timeout(PACK_FRAME_TIMEOUT, Frame::read_from_async(&mut reader))
-                .await
-                .map_err(|_| {
-                    TransferError::Io(std::io::Error::new(
-                        std::io::ErrorKind::TimedOut,
-                        "Timed out reading pack transfer frame",
-                    ))
-                })??;
+            let frame =
+                tokio::time::timeout(PACK_FRAME_TIMEOUT, Frame::read_from_async(&mut reader))
+                    .await
+                    .map_err(|_| {
+                        TransferError::Io(std::io::Error::new(
+                            std::io::ErrorKind::TimedOut,
+                            "Timed out reading pack transfer frame",
+                        ))
+                    })??;
             match frame.header.frame_type {
                 FrameType::PackData => {
                     out.write_all(&frame.payload)?;

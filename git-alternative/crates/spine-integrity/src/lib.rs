@@ -6,9 +6,7 @@
 use spine_core::{FileMode, ObjectId, ObjectType};
 use spine_format::{deserialize_commit, deserialize_tree, FormatError};
 use spine_index::Index;
-use spine_object_store::{
-    ObjectStore, ObjectStoreError, PackCatalog, PackIndexReader, PackReader,
-};
+use spine_object_store::{ObjectStore, ObjectStoreError, PackCatalog, PackIndexReader, PackReader};
 use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::io;
@@ -134,10 +132,9 @@ pub fn run_fsck<S: ObjectStore, P: AsRef<Path>>(
                 }
             }
             Err(e) => {
-                report.invalid_refs.push((
-                    "HEAD".into(),
-                    format!("Failed to read HEAD: {}", e),
-                ));
+                report
+                    .invalid_refs
+                    .push(("HEAD".into(), format!("Failed to read HEAD: {}", e)));
             }
         }
     }
@@ -334,10 +331,7 @@ pub fn run_fsck<S: ObjectStore, P: AsRef<Path>>(
                                 if !store.has_object(&tip) {
                                     report.journal_errors.push((
                                         r.id.clone(),
-                                        format!(
-                                            "After state branch tip missing: {}",
-                                            tip.to_hex()
-                                        ),
+                                        format!("After state branch tip missing: {}", tip.to_hex()),
                                     ));
                                 }
                             }
@@ -370,8 +364,7 @@ pub fn run_fsck<S: ObjectStore, P: AsRef<Path>>(
             }
             Ok(cat_bytes) => match serde_json::from_slice::<PackCatalog>(&cat_bytes) {
                 Ok(catalog) => {
-                    if catalog.format_version
-                        != spine_object_store::catalog::CATALOG_FORMAT_VERSION
+                    if catalog.format_version != spine_object_store::catalog::CATALOG_FORMAT_VERSION
                     {
                         report.pack_errors.push(format!(
                             "Unsupported pack catalog format version: {}",
@@ -386,26 +379,23 @@ pub fn run_fsck<S: ObjectStore, P: AsRef<Path>>(
                             || id.contains("..")
                             || id.contains('\0')
                         {
-                            report.pack_errors.push(format!(
-                                "Unsafe pack id in catalog: '{}'",
-                                id
-                            ));
+                            report
+                                .pack_errors
+                                .push(format!("Unsafe pack id in catalog: '{}'", id));
                             continue;
                         }
 
                         let spk = pack_dir.join(format!("{}.spk", id));
                         let spidx = pack_dir.join(format!("{}.spidx", id));
                         if !spk.exists() {
-                            report.invalid_refs.push((
-                                format!("pack:{}", id),
-                                "Missing .spk file".to_string(),
-                            ));
+                            report
+                                .invalid_refs
+                                .push((format!("pack:{}", id), "Missing .spk file".to_string()));
                         }
                         if !spidx.exists() {
-                            report.invalid_refs.push((
-                                format!("pack:{}", id),
-                                "Missing .spidx file".to_string(),
-                            ));
+                            report
+                                .invalid_refs
+                                .push((format!("pack:{}", id), "Missing .spidx file".to_string()));
                         }
 
                         let mut pack_count: Option<u32> = None;
@@ -423,8 +413,9 @@ pub fn run_fsck<S: ObjectStore, P: AsRef<Path>>(
                                         }
                                         match reader.scan_index_entries() {
                                             Ok(entries) => {
-                                                pack_ids =
-                                                    Some(entries.into_iter().map(|e| e.id).collect());
+                                                pack_ids = Some(
+                                                    entries.into_iter().map(|e| e.id).collect(),
+                                                );
                                             }
                                             Err(e) => {
                                                 report.pack_errors.push(format!(
@@ -442,10 +433,9 @@ pub fn run_fsck<S: ObjectStore, P: AsRef<Path>>(
                                     }
                                 },
                                 Err(e) => {
-                                    report.pack_errors.push(format!(
-                                        "Pack '{}' failed to open: {}",
-                                        id, e
-                                    ));
+                                    report
+                                        .pack_errors
+                                        .push(format!("Pack '{}' failed to open: {}", id, e));
                                 }
                             }
                         }
@@ -474,10 +464,9 @@ pub fn run_fsck<S: ObjectStore, P: AsRef<Path>>(
                                     }
                                 },
                                 Err(e) => {
-                                    report.pack_errors.push(format!(
-                                        "Index '{}' failed to open: {}",
-                                        id, e
-                                    ));
+                                    report
+                                        .pack_errors
+                                        .push(format!("Index '{}' failed to open: {}", id, e));
                                 }
                             }
                         }
@@ -570,10 +559,9 @@ fn scan_refs_recursive(
                     }
                 }
                 Err(e) => {
-                    report.invalid_refs.push((
-                        ref_name,
-                        format!("Failed to read reference: {}", e),
-                    ));
+                    report
+                        .invalid_refs
+                        .push((ref_name, format!("Failed to read reference: {}", e)));
                 }
             }
         } else {
@@ -657,10 +645,7 @@ mod tests {
     use spine_core::{AnnotatedTag, Commit, HashAlgorithm, TreeEntry};
     use spine_format::{serialize_annotated_tag, serialize_commit, serialize_tree};
     use spine_object_store::catalog::PackCatalog;
-    use spine_object_store::{
-        catalog::PackMetadata,
-        FileSystemObjectStore,
-    };
+    use spine_object_store::{catalog::PackMetadata, FileSystemObjectStore};
 
     #[test]
     fn test_fsck_annotated_tag_is_healthy() {
@@ -716,7 +701,11 @@ mod tests {
 
         let report = run_fsck(&spine_dir, &store).unwrap();
         let _ = fs::remove_dir_all(&root);
-        assert!(report.is_healthy(), "expected healthy fsck, got {:?}", report);
+        assert!(
+            report.is_healthy(),
+            "expected healthy fsck, got {:?}",
+            report
+        );
         assert!(report.dangling_objects.is_empty());
     }
 
@@ -782,12 +771,10 @@ mod tests {
         fs::write(pack_dir.join("catalog.json"), "{ not json").unwrap();
         let report = run_fsck(&spine_dir, &store).unwrap();
         assert!(!report.is_healthy());
-        assert!(
-            report
-                .pack_errors
-                .iter()
-                .any(|e| e.contains("Failed to parse pack catalog"))
-        );
+        assert!(report
+            .pack_errors
+            .iter()
+            .any(|e| e.contains("Failed to parse pack catalog")));
 
         // Parseable catalog referencing missing pack/index files.
         let catalog = PackCatalog {
@@ -808,12 +795,10 @@ mod tests {
         let report = run_fsck(&spine_dir, &store).unwrap();
         let _ = fs::remove_dir_all(&root);
         assert!(!report.is_healthy());
-        assert!(
-            report
-                .invalid_refs
-                .iter()
-                .any(|(n, _)| n == "pack:deadbeef")
-        );
+        assert!(report
+            .invalid_refs
+            .iter()
+            .any(|(n, _)| n == "pack:deadbeef"));
         assert!(report
             .invalid_refs
             .iter()
@@ -1016,11 +1001,9 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         assert!(!report.is_healthy());
         assert_eq!(report.journal_records_checked, 1);
-        assert!(
-            report
-                .journal_errors
-                .iter()
-                .any(|(_, e)| e.contains("After state branch tip missing"))
-        );
+        assert!(report
+            .journal_errors
+            .iter()
+            .any(|(_, e)| e.contains("After state branch tip missing")));
     }
 }

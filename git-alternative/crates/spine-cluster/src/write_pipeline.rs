@@ -418,18 +418,12 @@ impl StorageDispatcher for LocalBackendStorageDispatcher {
                 .map_err(|e| WritePipelineError::StorageNodeError(e.to_string()))?;
             spine_core::atomic_write_file(&stage.join("pack_id"), pack_id.as_bytes())
                 .map_err(|e| WritePipelineError::StorageNodeError(e.to_string()))?;
-            spine_core::atomic_write_file(
-                &stage.join("epoch"),
-                format!("{}\n", epoch).as_bytes(),
-            )
-            .map_err(|e| WritePipelineError::StorageNodeError(e.to_string()))?;
+            spine_core::atomic_write_file(&stage.join("epoch"), format!("{}\n", epoch).as_bytes())
+                .map_err(|e| WritePipelineError::StorageNodeError(e.to_string()))?;
             spine_core::atomic_write_file(&stage.join(format!("{}.spk", pack_id)), &pack_bytes)
                 .map_err(|e| WritePipelineError::StorageNodeError(e.to_string()))?;
-            spine_core::atomic_write_file(
-                &stage.join(format!("{}.spidx", pack_id)),
-                &index_bytes,
-            )
-            .map_err(|e| WritePipelineError::StorageNodeError(e.to_string()))?;
+            spine_core::atomic_write_file(&stage.join(format!("{}.spidx", pack_id)), &index_bytes)
+                .map_err(|e| WritePipelineError::StorageNodeError(e.to_string()))?;
 
             Ok(true)
         })

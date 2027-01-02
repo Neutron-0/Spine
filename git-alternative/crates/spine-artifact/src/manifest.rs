@@ -47,9 +47,8 @@ impl ArtifactManifest {
         chunks: Vec<ChunkEntry>,
         content_type: Option<String>,
     ) -> Result<Self, ManifestError> {
-        let chunk_count = u32::try_from(chunks.len()).map_err(|_| {
-            ManifestError::Validation("Chunk count exceeds u32::MAX".to_string())
-        })?;
+        let chunk_count = u32::try_from(chunks.len())
+            .map_err(|_| ManifestError::Validation("Chunk count exceeds u32::MAX".to_string()))?;
         let now_nanos = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
 
         let manifest = Self {

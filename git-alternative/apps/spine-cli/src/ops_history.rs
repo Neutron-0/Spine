@@ -345,7 +345,9 @@ pub fn cmd_restore(
         } else {
             index
                 .iter()
-                .filter(|e| norm.is_empty() || e.path == norm || e.path.starts_with(&format!("{}/", norm)))
+                .filter(|e| {
+                    norm.is_empty() || e.path == norm || e.path.starts_with(&format!("{}/", norm))
+                })
                 .map(|e| e.path.clone())
                 .collect()
         };

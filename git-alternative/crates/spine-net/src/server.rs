@@ -690,8 +690,11 @@ mod tests {
 
         fs::create_dir_all(spine_dir.join("refs/heads/feature")).expect("mkdir heads");
         fs::create_dir_all(spine_dir.join("refs/tags/v1.0")).expect("mkdir tags");
-        fs::write(spine_dir.join("refs/heads/main"), format!("{}\n", oid1.to_hex()))
-            .expect("write main");
+        fs::write(
+            spine_dir.join("refs/heads/main"),
+            format!("{}\n", oid1.to_hex()),
+        )
+        .expect("write main");
         fs::write(
             spine_dir.join("refs/heads/feature/login"),
             format!("{}\n", oid2.to_hex()),
@@ -711,7 +714,10 @@ mod tests {
 
     #[test]
     fn test_validate_ref_update_name_rejects_traversal_and_allows_nested_refs() {
-        assert_eq!(validate_ref_update_name("refs/heads/main"), Some("heads/main"));
+        assert_eq!(
+            validate_ref_update_name("refs/heads/main"),
+            Some("heads/main")
+        );
         assert_eq!(
             validate_ref_update_name("refs/heads/feature/login"),
             Some("heads/feature/login")

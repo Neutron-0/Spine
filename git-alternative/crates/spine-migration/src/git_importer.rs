@@ -285,13 +285,12 @@ impl GitImporter {
             let head_path = self.spine_dir.join("HEAD");
             match head {
                 GitHead::Symbolic(target) => {
-                    let safe_target = if is_safe_ref_name(&target)
-                        && !target.chars().any(|c| c.is_control())
-                    {
-                        target
-                    } else {
-                        "refs/heads/main".to_string()
-                    };
+                    let safe_target =
+                        if is_safe_ref_name(&target) && !target.chars().any(|c| c.is_control()) {
+                            target
+                        } else {
+                            "refs/heads/main".to_string()
+                        };
                     spine_core::atomic_write_file(
                         &head_path,
                         format!("ref: {}\n", safe_target).as_bytes(),

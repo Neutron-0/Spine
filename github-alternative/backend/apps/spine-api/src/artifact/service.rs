@@ -60,7 +60,9 @@ impl ArtifactService {
             )));
         }
         let total_size_i64 = i64::try_from(total_size).map_err(|_| {
-            ForgeError::BadRequest("Requested upload size exceeds maximum representable limit".into())
+            ForgeError::BadRequest(
+                "Requested upload size exceeds maximum representable limit".into(),
+            )
         })?;
 
         let session_id = uuid::Uuid::new_v4().to_string();

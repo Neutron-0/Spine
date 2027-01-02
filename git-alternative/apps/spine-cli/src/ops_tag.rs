@@ -24,7 +24,12 @@ fn validate_tag_ref_name(name: &str) -> Result<()> {
         bail!("fatal: invalid tag name '{}'", name);
     }
     for comp in name.split('/') {
-        if comp.is_empty() || comp == "." || comp == ".." || comp.starts_with('.') || comp.ends_with('.') {
+        if comp.is_empty()
+            || comp == "."
+            || comp == ".."
+            || comp.starts_with('.')
+            || comp.ends_with('.')
+        {
             bail!("fatal: invalid tag name '{}'", name);
         }
     }
@@ -121,10 +126,7 @@ pub fn cmd_tag_create(
             &target_oid.to_hex()[..7]
         );
     } else {
-        spine_core::atomic_write_file(
-            &tag_file,
-            format!("{}\n", target_oid.to_hex()).as_bytes(),
-        )?;
+        spine_core::atomic_write_file(&tag_file, format!("{}\n", target_oid.to_hex()).as_bytes())?;
         println!(
             "Created tag '{}' (Created lightweight tag) pointing to {}",
             name,

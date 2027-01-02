@@ -338,8 +338,7 @@ pub fn stash_apply<P: AsRef<Path>, Q: AsRef<Path>, S: ObjectStore>(
         if fs::symlink_metadata(&abs_path).is_ok() {
             if let Some(idx_entry) = index.get(rel_path) {
                 if let Ok(meta) = fs::symlink_metadata(&abs_path) {
-                    let (disk_mode, size, mtime_secs, mtime_nanos) =
-                        crate::metadata_to_stat(&meta);
+                    let (disk_mode, size, mtime_secs, mtime_nanos) = crate::metadata_to_stat(&meta);
                     if size != idx_entry.file_size
                         || mtime_secs != idx_entry.mtime_secs
                         || mtime_nanos != idx_entry.mtime_nanos
@@ -376,8 +375,10 @@ pub fn stash_apply<P: AsRef<Path>, Q: AsRef<Path>, S: ObjectStore>(
                                     if let spine_merge::TextMergeResult::Clean(merged) =
                                         spine_merge::merge_3way_text(b_str, o_str, t_str)
                                     {
-                                        merged_contents
-                                            .insert(rel_path.clone(), (*t_mode, merged.into_bytes()));
+                                        merged_contents.insert(
+                                            rel_path.clone(),
+                                            (*t_mode, merged.into_bytes()),
+                                        );
                                         continue;
                                     }
                                 }
@@ -389,9 +390,7 @@ pub fn stash_apply<P: AsRef<Path>, Q: AsRef<Path>, S: ObjectStore>(
                     ));
                 }
             } else {
-                return Err(WorktreeError::UntrackedWouldBeOverwritten(
-                    rel_path.clone(),
-                ));
+                return Err(WorktreeError::UntrackedWouldBeOverwritten(rel_path.clone()));
             }
         } else if index.get(rel_path).is_some() {
             // Unstaged deletion on disk for a tracked file touched by the stash
@@ -407,9 +406,7 @@ pub fn stash_apply<P: AsRef<Path>, Q: AsRef<Path>, S: ObjectStore>(
         for rel_path in untracked_files.keys() {
             let abs_path = root_path.join(rel_path);
             if fs::symlink_metadata(&abs_path).is_ok() {
-                return Err(WorktreeError::UntrackedWouldBeOverwritten(
-                    rel_path.clone(),
-                ));
+                return Err(WorktreeError::UntrackedWouldBeOverwritten(rel_path.clone()));
             }
         }
     }

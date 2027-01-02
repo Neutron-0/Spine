@@ -58,7 +58,12 @@ pub async fn send_coordinator_rpc(
         Ok::<Vec<u8>, anyhow::Error>(resp_body)
     })
     .await
-    .with_context(|| format!("Timed out waiting for coordinator RPC response from {}", addr))??;
+    .with_context(|| {
+        format!(
+            "Timed out waiting for coordinator RPC response from {}",
+            addr
+        )
+    })??;
 
     let resp = ClusterRpcResponse::from_bytes(&resp_body)?;
     Ok(resp)

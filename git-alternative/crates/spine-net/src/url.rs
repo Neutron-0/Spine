@@ -50,7 +50,11 @@ impl SpineUrl {
         let (user, host_port) = match authority.find('@') {
             Some(idx) => {
                 let u = &authority[..idx];
-                let user_opt = if u.is_empty() { None } else { Some(u.to_string()) };
+                let user_opt = if u.is_empty() {
+                    None
+                } else {
+                    Some(u.to_string())
+                };
                 (user_opt, &authority[idx + 1..])
             }
             None => (None, authority),

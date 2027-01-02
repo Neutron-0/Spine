@@ -59,8 +59,9 @@ pub fn repack_loose_objects(
         });
     }
 
-    let object_count = u32::try_from(loose_ids.len())
-        .map_err(|_| ObjectStoreError::Io(std::io::Error::other("Too many objects for single pack")))?;
+    let object_count = u32::try_from(loose_ids.len()).map_err(|_| {
+        ObjectStoreError::Io(std::io::Error::other("Too many objects for single pack"))
+    })?;
 
     let pack_dir = store.pack_dir();
     let pack_uuid = Uuid::new_v4().to_string();
@@ -91,13 +92,8 @@ pub fn repack_loose_objects(
     let final_spidx = pack_dir.join(format!("{}.spidx", pack_id));
 
     // 1. Write pack records
-    let mut writer = PackWriter::new(
-        &tmp_spk,
-        loose.algorithm,
-        object_count,
-        compression_level,
-    )
-    .map_err(|e| ObjectStoreError::Io(std::io::Error::other(e)))?;
+    let mut writer = PackWriter::new(&tmp_spk, loose.algorithm, object_count, compression_level)
+        .map_err(|e| ObjectStoreError::Io(std::io::Error::other(e)))?;
 
     let mut index_entries = Vec::with_capacity(loose_ids.len());
 

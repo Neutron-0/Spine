@@ -370,6 +370,9 @@ mod tests {
         // 61 ASCII bytes + 3-byte '€' = 64 bytes total, where byte index 62 is non-boundary.
         let crafted = format!("{}€", "0".repeat(61));
         assert_eq!(crafted.len(), 64);
-        assert!(matches!(ObjectId::from_hex(&crafted), Err(CoreError::InvalidHex(_))));
+        assert!(matches!(
+            ObjectId::from_hex(&crafted),
+            Err(CoreError::InvalidHex(_))
+        ));
     }
 }

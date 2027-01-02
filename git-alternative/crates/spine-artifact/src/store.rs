@@ -177,9 +177,9 @@ impl ArtifactStore for LocalArtifactStore {
 
     fn store_manifest(&self, manifest: &ArtifactManifest) -> Result<String, StoreError> {
         let id = manifest.manifest_id();
-        let p = self.manifest_path(&id).ok_or_else(|| {
-            StoreError::Other(format!("Invalid manifest identifier: {}", id))
-        })?;
+        let p = self
+            .manifest_path(&id)
+            .ok_or_else(|| StoreError::Other(format!("Invalid manifest identifier: {}", id)))?;
         if let Some(parent) = p.parent() {
             fs::create_dir_all(parent)?;
         }
