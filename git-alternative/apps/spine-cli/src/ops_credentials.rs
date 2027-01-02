@@ -266,10 +266,7 @@ impl SecureFallbackStorage {
             Some(p) if !p.as_os_str().is_empty() => p,
             _ => std::path::Path::new("."),
         };
-        let tmp = parent.join(format!(
-            ".tmp-keyring-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let tmp = parent.join(format!(".tmp-keyring-{}", uuid::Uuid::new_v4()));
         let write_res = (|| -> std::io::Result<()> {
             use std::io::Write;
             let mut opts = fs::OpenOptions::new();
@@ -397,10 +394,7 @@ mod tests {
             mask_token("sp_sess_abcdef1234567890"),
             "sp_ses...****...7890"
         );
-        assert_eq!(
-            mask_token("αβγδεζηθικλμν"),
-            "αβγδεζ...****...κλμν"
-        );
+        assert_eq!(mask_token("αβγδεζηθικλμν"), "αβγδεζ...****...κλμν");
     }
 
     #[test]

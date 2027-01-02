@@ -596,7 +596,10 @@ pub fn compute_status<P: AsRef<Path>, S: ObjectStore>(
     for entry in index.iter() {
         match disk_files.get(&entry.path) {
             Some((disk_abs_path, cached_meta)) => {
-                let meta_opt = cached_meta.as_ref().cloned().or_else(|| fs::metadata(disk_abs_path).ok());
+                let meta_opt = cached_meta
+                    .as_ref()
+                    .cloned()
+                    .or_else(|| fs::metadata(disk_abs_path).ok());
                 if let Some(meta) = meta_opt {
                     let (disk_mode, size, mtime_secs, mtime_nanos) = metadata_to_stat(&meta);
                     // Fast stat check plus mode comparison so permission-only
@@ -1237,7 +1240,9 @@ mod tests {
         // Stash deletes drop.txt and adds new.txt
         fs::remove_file(root.join("drop.txt")).unwrap();
         fs::write(root.join("new.txt"), "stashed-new").unwrap();
-        let b_new = store.write_object(ObjectType::Blob, b"stashed-new").unwrap();
+        let b_new = store
+            .write_object(ObjectType::Blob, b"stashed-new")
+            .unwrap();
         index.add_or_update(IndexEntry {
             path: "new.txt".into(),
             mode: FileMode::Regular,
@@ -1704,9 +1709,7 @@ mod tests {
         });
 
         let status = compute_status(&root, &index, &store, Some(&head_tree), &ignore).unwrap();
-        assert!(status
-            .staged_modified
-            .contains(&"script.sh".to_string()));
+        assert!(status.staged_modified.contains(&"script.sh".to_string()));
     }
 
     #[cfg(unix)]
@@ -1751,15 +1754,9 @@ mod tests {
         let clean = compute_status(&root, &index, &store, Some(&head_tree), &ignore).unwrap();
         assert!(clean.is_clean(), "unexpected dirty status: {:?}", clean);
 
-        fs::set_permissions(
-            root.join("script.sh"),
-            fs::Permissions::from_mode(0o755),
-        )
-        .unwrap();
+        fs::set_permissions(root.join("script.sh"), fs::Permissions::from_mode(0o755)).unwrap();
         let dirty = compute_status(&root, &index, &store, Some(&head_tree), &ignore).unwrap();
-        assert!(dirty
-            .unstaged_modified
-            .contains(&"script.sh".to_string()));
+        assert!(dirty.unstaged_modified.contains(&"script.sh".to_string()));
     }
 
     #[cfg(unix)]
@@ -1777,7 +1774,14 @@ mod tests {
         fs::write(root.join("target.txt"), "target-data").unwrap();
         symlink("target.txt", root.join("link")).unwrap();
         let mut staged_index = Index::new();
-        stage_path(&root, &root.join("link"), &mut staged_index, &store, &ignore).unwrap();
+        stage_path(
+            &root,
+            &root.join("link"),
+            &mut staged_index,
+            &store,
+            &ignore,
+        )
+        .unwrap();
         let staged = staged_index.get("link").unwrap();
         assert_eq!(staged.mode, FileMode::Symlink);
         let (_, payload) = store.read_object(&staged.object_id).unwrap();
@@ -1833,7 +1837,10 @@ mod tests {
         assert_eq!(fs::read_to_string(&outside).unwrap(), "untouched");
         let meta = fs::symlink_metadata(root.join("link")).unwrap();
         assert!(!meta.file_type().is_symlink());
-        assert_eq!(fs::read_to_string(root.join("link")).unwrap(), "replacement");
+        assert_eq!(
+            fs::read_to_string(root.join("link")).unwrap(),
+            "replacement"
+        );
         assert_eq!(index.get("link").unwrap().mode, FileMode::Regular);
     }
 
@@ -1921,7 +1928,10 @@ mod tests {
             .permissions()
             .mode();
         assert_eq!(base_perms & 0o111, 0);
-        assert_eq!(fs::read_to_string(root.join("b-target.txt")).unwrap(), "untracked");
+        assert_eq!(
+            fs::read_to_string(root.join("b-target.txt")).unwrap(),
+            "untracked"
+        );
 
         stash_pop(&root, &spine_dir, &mut index, &store, 0, false).unwrap();
 

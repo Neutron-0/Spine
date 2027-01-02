@@ -325,7 +325,9 @@ pub fn cmd_rm(
         };
 
         let rel = crate::ops_history::strip_worktree_prefix(&abs_target, worktree_root)
-            .ok_or_else(|| anyhow::anyhow!("fatal: path '{}' is outside repository", target.display()))?;
+            .ok_or_else(|| {
+                anyhow::anyhow!("fatal: path '{}' is outside repository", target.display())
+            })?;
         let norm = normalize_rel_path(&rel)?;
 
         // Find all matching entries in index (support directory prefix or single file)

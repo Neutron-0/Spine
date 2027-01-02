@@ -514,9 +514,8 @@ impl PackReader {
             return Err(PackError::UnexpectedEof);
         }
         let payload_len = file_len - (PACK_TRAILER_SIZE as u64);
-        let max_records = payload_len
-            .saturating_sub(PACK_HEADER_SIZE as u64)
-            / (RECORD_HEADER_SIZE as u64);
+        let max_records =
+            payload_len.saturating_sub(PACK_HEADER_SIZE as u64) / (RECORD_HEADER_SIZE as u64);
         let capacity = (self.object_count as u64).min(max_records) as usize;
 
         let mut current_offset = PACK_HEADER_SIZE as u64;
@@ -559,8 +558,8 @@ impl PackReader {
             if record_end > payload_len {
                 return Err(PackError::UnexpectedEof);
             }
-            let stored_len_u32 = u32::try_from(stored_len)
-                .map_err(|_| PackError::ObjectTooLarge(stored_len))?;
+            let stored_len_u32 =
+                u32::try_from(stored_len).map_err(|_| PackError::ObjectTooLarge(stored_len))?;
             let orig_len_u32 =
                 u32::try_from(orig_len).map_err(|_| PackError::ObjectTooLarge(orig_len))?;
             let oid = ObjectId::from_bytes(rec_hdr[20..52].try_into().unwrap());

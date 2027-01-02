@@ -581,10 +581,7 @@ mod tests {
 
         fs::write(
             victim.join(".spine"),
-            format!(
-                "gitdir: {}\n",
-                meta_dir.canonicalize().unwrap().display()
-            ),
+            format!("gitdir: {}\n", meta_dir.canonicalize().unwrap().display()),
         )
         .unwrap();
         remove_worktree(&spine_dir, "stale", true).unwrap();
@@ -601,9 +598,14 @@ mod tests {
         let store = MemoryObjectStore::new(HashAlgorithm::Blake3);
         let target = tmp.path().join("linked");
 
-        let err =
-            add_worktree(&spine_dir, &target, Some("../escape"), &ObjectId::ZERO, &store)
-                .unwrap_err();
+        let err = add_worktree(
+            &spine_dir,
+            &target,
+            Some("../escape"),
+            &ObjectId::ZERO,
+            &store,
+        )
+        .unwrap_err();
         assert!(matches!(err, WorktreeError::UnsafePath(_)));
         assert!(!target.exists());
         assert!(!spine_dir.join("refs").join("escape").exists());

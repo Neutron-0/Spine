@@ -393,10 +393,8 @@ pub fn find_bisect_midpoint<S: ObjectStore>(
 
     for &cand in &eligible {
         let u = idx_map[&cand];
-        let count_in_candidates: usize = reach_bits[u]
-            .iter()
-            .map(|w| w.count_ones() as usize)
-            .sum();
+        let count_in_candidates: usize =
+            reach_bits[u].iter().map(|w| w.count_ones() as usize).sum();
         let diff = count_in_candidates.abs_diff(target);
 
         if diff < best_diff {

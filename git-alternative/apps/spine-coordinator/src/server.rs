@@ -260,7 +260,9 @@ async fn handle_coordinator_connection(
                 repo_id,
                 placement: existing_plan,
             },
-            Err(e) => ClusterRpcResponse::Error(format!("Checking existing placement failed: {}", e)),
+            Err(e) => {
+                ClusterRpcResponse::Error(format!("Checking existing placement failed: {}", e))
+            }
             Ok(None) => match store.list_nodes() {
                 Ok(nodes) => {
                     match PlacementScheduler::schedule_placement(
@@ -295,9 +297,8 @@ async fn handle_coordinator_connection(
                                     now,
                                 )?;
                                 for rep in &plan.replica_node_ids {
-                                    store.update_replica_state(
-                                        &repo_id, rep, false, 0, true, now,
-                                    )?;
+                                    store
+                                        .update_replica_state(&repo_id, rep, false, 0, true, now)?;
                                 }
                                 store.update_ownership_epoch(&repo_id, 1, &plan.primary_node_id)?;
                                 Ok(())

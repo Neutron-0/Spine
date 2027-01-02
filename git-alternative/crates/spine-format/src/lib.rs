@@ -872,7 +872,10 @@ mod tests {
         for name in ["", ".", "..", "dir/file.txt", "dir\\file.txt"] {
             let bytes = raw_tree(&[(name, FileMode::Regular, ObjectId::ZERO)]);
             assert!(
-                matches!(deserialize_tree(&bytes), Err(FormatError::CorruptPayload(_))),
+                matches!(
+                    deserialize_tree(&bytes),
+                    Err(FormatError::CorruptPayload(_))
+                ),
                 "expected invalid name {name:?} to be rejected"
             );
         }

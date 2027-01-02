@@ -1136,10 +1136,7 @@ pub fn update_ref(spine_dir: &Path, target_ref: &str, new_oid: &ObjectId) -> Res
     Ok(())
 }
 
-fn print_tree_change_diff(
-    store: &CompositeObjectStore,
-    ch: &spine_diff::TreeChange,
-) -> Result<()> {
+fn print_tree_change_diff(store: &CompositeObjectStore, ch: &spine_diff::TreeChange) -> Result<()> {
     let path = ch.path();
     let (old_bytes, new_bytes, is_added, is_deleted) = match ch {
         spine_diff::TreeChange::Added { object_id, .. } => {
@@ -1583,12 +1580,24 @@ pub async fn cli_main() -> Result<()> {
                     head_tree_id.as_ref(),
                     &ignore,
                 )?;
-                for f in &report.staged_new { println!("A  {}", f); }
-                for f in &report.staged_modified { println!("M  {}", f); }
-                for f in &report.staged_deleted { println!("D  {}", f); }
-                for f in &report.unstaged_modified { println!(" M {}", f); }
-                for f in &report.unstaged_deleted { println!(" D {}", f); }
-                for f in &report.untracked { println!("?? {}", f); }
+                for f in &report.staged_new {
+                    println!("A  {}", f);
+                }
+                for f in &report.staged_modified {
+                    println!("M  {}", f);
+                }
+                for f in &report.staged_deleted {
+                    println!("D  {}", f);
+                }
+                for f in &report.unstaged_modified {
+                    println!(" M {}", f);
+                }
+                for f in &report.unstaged_deleted {
+                    println!(" D {}", f);
+                }
+                for f in &report.untracked {
+                    println!("?? {}", f);
+                }
                 return Ok(());
             }
 
@@ -2165,12 +2174,8 @@ pub async fn cli_main() -> Result<()> {
             let mut journal = Journal::new(spine_dir.join("journal"))?;
 
             if detach {
-                let target_cid = resolve_commit_ref_advanced(
-                    &spine_dir,
-                    &primary_spine_dir,
-                    &store,
-                    &branch,
-                )?;
+                let target_cid =
+                    resolve_commit_ref_advanced(&spine_dir, &primary_spine_dir, &store, &branch)?;
                 let target_commit = get_commit(&store, &target_cid)?;
                 let cur_tree_id = match state.head_commit_id {
                     Some(cid) => Some(get_commit(&store, &cid)?.root_tree),
@@ -2681,7 +2686,8 @@ pub async fn cli_main() -> Result<()> {
                 }
 
                 MergeState::clear(&head_spine_dir)?;
-                let after_snap = capture_snapshot(&head_spine_dir, &resolve_head(&head_spine_dir)?, &store)?;
+                let after_snap =
+                    capture_snapshot(&head_spine_dir, &resolve_head(&head_spine_dir)?, &store)?;
                 journal.commit_transaction(&tx.id, after_snap)?;
                 return Ok(());
             }
@@ -2946,7 +2952,8 @@ pub async fn cli_main() -> Result<()> {
                 println!("[detached HEAD {}] {}", &cid.to_hex()[..7], commit_msg);
             }
 
-            let after_snap = capture_snapshot(&head_spine_dir, &resolve_head(&head_spine_dir)?, &store)?;
+            let after_snap =
+                capture_snapshot(&head_spine_dir, &resolve_head(&head_spine_dir)?, &store)?;
             journal.commit_transaction(&tx.id, after_snap)?;
         }
 
@@ -3002,11 +3009,7 @@ pub async fn cli_main() -> Result<()> {
             journal.commit_transaction(&tx.id, after_snap)?;
 
             let short_undo: String = to_undo.id.chars().take(8).collect();
-            println!(
-                "Undid operation {}: {}",
-                short_undo,
-                to_undo.description
-            );
+            println!("Undid operation {}: {}", short_undo, to_undo.description);
         }
 
         Commands::Redo => {
@@ -3046,11 +3049,7 @@ pub async fn cli_main() -> Result<()> {
             journal.commit_transaction(&tx.id, after_snap)?;
 
             let short_redo: String = to_redo.id.chars().take(8).collect();
-            println!(
-                "Redid operation {}: {}",
-                short_redo,
-                to_redo.description
-            );
+            println!("Redid operation {}: {}", short_redo, to_redo.description);
         }
 
         Commands::Fsck => {
@@ -3120,10 +3119,7 @@ pub async fn cli_main() -> Result<()> {
             }
 
             if !report.index_errors.is_empty() {
-                eprintln!(
-                    "\nERROR: Found {} index errors:",
-                    report.index_errors.len()
-                );
+                eprintln!("\nERROR: Found {} index errors:", report.index_errors.len());
                 for err in &report.index_errors {
                     eprintln!("  index: {}", err);
                 }
@@ -3596,11 +3592,7 @@ pub async fn cli_main() -> Result<()> {
                 let token = creds.map(|c| c.token);
                 let sync_client = ops_sync::SyncClient::new(&host, token);
                 let remote_url = format!("{}/repo/{}/{}", host, owner, repo_name);
-                let dest = PathBuf::from(
-                    dir_str
-                        .clone()
-                        .unwrap_or_else(|| repo_name.clone()),
-                );
+                let dest = PathBuf::from(dir_str.clone().unwrap_or_else(|| repo_name.clone()));
                 let outcome =
                     ops_sync::cmd_native_clone(&sync_client, &repo_slug, &remote_url, &dest)
                         .await?;
@@ -3892,9 +3884,13 @@ pub async fn cli_main() -> Result<()> {
                 let creds = ops_forge::load_credentials(&host)?;
                 let token = creds.map(|c| c.token);
                 let sync_client = ops_sync::SyncClient::new(&host, token);
-                let decision =
-                    ops_sync::resolve_sync_protocol(&sync_client, &repo_slug, &target_branch, native_sync)
-                        .await?;
+                let decision = ops_sync::resolve_sync_protocol(
+                    &sync_client,
+                    &repo_slug,
+                    &target_branch,
+                    native_sync,
+                )
+                .await?;
                 match decision {
                     ops_sync::SyncProtocolDecision::Native => {
                         let store = open_store(&spine_dir, &config)?;
@@ -4051,7 +4047,11 @@ pub async fn cli_main() -> Result<()> {
             }
         }
 
-        Commands::Pull { remote, branch, force } => {
+        Commands::Pull {
+            remote,
+            branch,
+            force,
+        } => {
             let ctx = get_repo_context()?;
             let worktree_root = ctx.worktree_root;
             let spine_dir = ctx.primary_spine_dir;
@@ -4088,9 +4088,13 @@ pub async fn cli_main() -> Result<()> {
                 let creds = ops_forge::load_credentials(&host)?;
                 let token = creds.map(|c| c.token);
                 let sync_client = ops_sync::SyncClient::new(&host, token);
-                let decision =
-                    ops_sync::resolve_sync_protocol(&sync_client, &repo_slug, &target_branch, false)
-                        .await?;
+                let decision = ops_sync::resolve_sync_protocol(
+                    &sync_client,
+                    &repo_slug,
+                    &target_branch,
+                    false,
+                )
+                .await?;
                 match decision {
                     ops_sync::SyncProtocolDecision::Native => {
                         let store = open_store(&spine_dir, &config)?;
@@ -4327,12 +4331,15 @@ pub async fn cli_main() -> Result<()> {
                     ) {
                         Ok(oid) => oid,
                         Err(err) => {
-                            let cwd = env::current_dir().unwrap_or_else(|_| ctx.worktree_root.clone());
+                            let cwd =
+                                env::current_dir().unwrap_or_else(|_| ctx.worktree_root.clone());
                             let abs_candidate = cwd.join(&rev_or_path);
-                            let rel_from_root =
-                                ops_history::strip_worktree_prefix(&abs_candidate, &ctx.worktree_root)
-                                    .map(|p| p.to_string_lossy().replace('\\', "/"))
-                                    .unwrap_or_else(|| rev_or_path.replace('\\', "/"));
+                            let rel_from_root = ops_history::strip_worktree_prefix(
+                                &abs_candidate,
+                                &ctx.worktree_root,
+                            )
+                            .map(|p| p.to_string_lossy().replace('\\', "/"))
+                            .unwrap_or_else(|| rev_or_path.replace('\\', "/"));
                             let in_head = resolve_head(&ctx.spine_dir)
                                 .ok()
                                 .and_then(|s| s.head_commit_id)

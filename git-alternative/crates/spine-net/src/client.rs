@@ -145,9 +145,10 @@ impl SpineClient {
         };
         hello.to_frame()?.write_to_async(&mut stream).await?;
 
-        let ack_frame = tokio::time::timeout(CLIENT_IO_TIMEOUT, Frame::read_from_async(&mut stream))
-            .await
-            .map_err(|_| timeout_io_err("HELLO_ACK"))??;
+        let ack_frame =
+            tokio::time::timeout(CLIENT_IO_TIMEOUT, Frame::read_from_async(&mut stream))
+                .await
+                .map_err(|_| timeout_io_err("HELLO_ACK"))??;
         let _hello_ack = HelloAckMessage::from_frame(&ack_frame)?;
 
         // 2. Authentication challenge

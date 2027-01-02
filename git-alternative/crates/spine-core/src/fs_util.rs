@@ -109,7 +109,12 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("spine_core_{}_{}_{}", name, std::process::id(), nanos));
+        let dir = std::env::temp_dir().join(format!(
+            "spine_core_{}_{}_{}",
+            name,
+            std::process::id(),
+            nanos
+        ));
         fs::create_dir_all(&dir).expect("create temp dir");
         dir
     }
@@ -126,7 +131,11 @@ mod tests {
         assert_eq!(fs::read(&target).expect("read v2"), b"v2");
 
         for entry in fs::read_dir(target.parent().unwrap()).expect("read_dir") {
-            let name = entry.expect("entry").file_name().to_string_lossy().to_string();
+            let name = entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .to_string();
             assert!(!name.starts_with(".tmp-"), "Leftover temp file: {}", name);
         }
 

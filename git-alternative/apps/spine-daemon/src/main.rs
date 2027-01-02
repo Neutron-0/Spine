@@ -131,8 +131,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 (None, None) => {
                     // Generate ephemeral dev certificate for localhost
-                    let (c, k) =
-                        generate_self_signed_cert_der(&["localhost", "127.0.0.1", "::1"])?;
+                    let (c, k) = generate_self_signed_cert_der(&["localhost", "127.0.0.1", "::1"])?;
                     (c, k)
                 }
             };

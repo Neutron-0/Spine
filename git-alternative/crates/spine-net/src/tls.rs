@@ -90,8 +90,7 @@ pub fn is_loopback_addr(addr: &SocketAddr) -> bool {
     match addr {
         SocketAddr::V4(v4) => v4.ip().is_loopback(),
         SocketAddr::V6(v6) => {
-            v6.ip().is_loopback()
-                || v6.ip().to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+            v6.ip().is_loopback() || v6.ip().to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
         }
     }
 }
