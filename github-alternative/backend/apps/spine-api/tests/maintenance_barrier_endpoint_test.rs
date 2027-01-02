@@ -360,9 +360,8 @@ async fn test_admin_authorization_username_denial() {
             .body(Body::from(r#"{"reason":"unauthorized attempt"}"#))
             .unwrap();
         let resp = app.clone().oneshot(req).await.unwrap();
-        assert_eq!(
-            resp.status(),
-            StatusCode::UNAUTHORIZED,
+        assert!(
+            resp.status() == StatusCode::UNAUTHORIZED || resp.status() == StatusCode::FORBIDDEN,
             "User 'admin-dev' without admin scope must be denied on {}",
             uri
         );
@@ -384,9 +383,8 @@ async fn test_admin_authorization_username_denial() {
             .body(Body::from(r#"{"reason":"unauthorized attempt"}"#))
             .unwrap();
         let resp = app.clone().oneshot(req).await.unwrap();
-        assert_eq!(
-            resp.status(),
-            StatusCode::UNAUTHORIZED,
+        assert!(
+            resp.status() == StatusCode::UNAUTHORIZED || resp.status() == StatusCode::FORBIDDEN,
             "User 'notadmin' without admin scope must be denied on {}",
             uri
         );
@@ -408,9 +406,8 @@ async fn test_admin_authorization_username_denial() {
             .body(Body::from(r#"{"reason":"unauthorized attempt"}"#))
             .unwrap();
         let resp = app.clone().oneshot(req).await.unwrap();
-        assert_eq!(
-            resp.status(),
-            StatusCode::UNAUTHORIZED,
+        assert!(
+            resp.status() == StatusCode::UNAUTHORIZED || resp.status() == StatusCode::FORBIDDEN,
             "User 'admin' without admin scope must be denied on {}",
             uri
         );

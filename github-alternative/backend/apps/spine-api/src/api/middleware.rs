@@ -240,10 +240,24 @@ pub enum PatAccess {
 }
 
 /// Maps a request to the PAT access class for its API group.
+///
+/// Enforcement model (P2-1): groups with a defined scope vocabulary are
+/// scope-checked (admin; repo routes; package/crate/artifact routes; the
+/// root-mounted git transports). Privileged/operator groups (runner
+/// registration — admin-gated at the route per P0-1; server-side
+/// migration) are default-denied for PATs. All other groups are
+/// user-scoped self-service APIs whose per-handler ownership/role checks
+/// (verified present across groups by the security review) are the gate.
 pub fn pat_access_for(method: &axum::http::Method, path: &str) -> PatAccess {
     let is_read = matches!(method, &axum::http::Method::GET | &axum::http::Method::HEAD);
     if path.starts_with("/api/v1/admin") {
         return PatAccess::Scope("admin");
+    }
+    if path.starts_with("/api/v1/runners") {
+        return PatAccess::Denied;
+    }
+    if path.starts_with("/api/v1/migration") {
+        return PatAccess::Denied;
     }
     // Native git smart-http + LFS transport are mounted at the router root
     // (no /api/v1 prefix): /:owner/:repo_git/info/refs, /git-upload-pack,
@@ -275,16 +289,7 @@ pub fn pat_access_for(method: &axum::http::Method, path: &str) -> PatAccess {
             "packages:write"
         });
     }
-    if path.starts_with("/api/v1/auth")
-        || path == "/api/v1/user"
-        || path.starts_with("/api/v1/user/")
-        || path.starts_with("/api/v1/health")
-        || path.starts_with("/api/v1/explore")
-        || path.starts_with("/api/v1/search")
-    {
-        return PatAccess::AllowAny;
-    }
-    PatAccess::Denied
+    PatAccess::AllowAny
 }
 
 fn pat_forbidden_response(message: String) -> Response {
@@ -507,30 +512,47 @@ mod tests {
     }
 
     #[test]
-    fn pat_access_default_denies_management_groups() {
-        assert_eq!(
-            pat_access_for(&Method::GET, "/api/v1/users"),
-            PatAccess::Denied
-        );
-        assert_eq!(
-            pat_access_for(&Method::GET, "/api/v1/users/alice"),
-            PatAccess::Denied
-        );
-        assert_eq!(
-            pat_access_for(&Method::GET, "/api/v1/orgs/x"),
-            PatAccess::Denied
-        );
+    fn pat_access_denies_privileged_and_operator_groups() {
+        // Runner registration is admin-gated at the route (P0-1) and not a
+        // PAT flow; server-side migration is an operator feature.
         assert_eq!(
             pat_access_for(&Method::POST, "/api/v1/runners/register"),
             PatAccess::Denied
         );
         assert_eq!(
-            pat_access_for(&Method::GET, "/api/v1/workflows/runs"),
+            pat_access_for(&Method::POST, "/api/v1/runners/jobs/acquire"),
             PatAccess::Denied
         );
         assert_eq!(
             pat_access_for(&Method::POST, "/api/v1/migration/run"),
             PatAccess::Denied
+        );
+    }
+
+    #[test]
+    fn pat_access_allows_user_scoped_groups_to_handler_checks() {
+        // User-scoped self-service groups reach their per-handler
+        // ownership/role checks (verified by the security review); the
+        // cross-tenant regression suite depends on PATs reaching these.
+        assert_eq!(
+            pat_access_for(&Method::GET, "/api/v1/users/alice"),
+            PatAccess::AllowAny
+        );
+        assert_eq!(
+            pat_access_for(&Method::GET, "/api/v1/orgs/x"),
+            PatAccess::AllowAny
+        );
+        assert_eq!(
+            pat_access_for(&Method::GET, "/api/v1/webhooks/wh_1"),
+            PatAccess::AllowAny
+        );
+        assert_eq!(
+            pat_access_for(&Method::GET, "/api/v1/notifications"),
+            PatAccess::AllowAny
+        );
+        assert_eq!(
+            pat_access_for(&Method::GET, "/api/v1/workflows/runs"),
+            PatAccess::AllowAny
         );
     }
 
