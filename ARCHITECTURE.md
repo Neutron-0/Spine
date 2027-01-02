@@ -145,7 +145,7 @@ $$\text{Digest} = \text{BLAKE3}\left(\text{"SPINE\0"} \mathbin{\Vert} \text{type
 
 ### 2.3 Transaction Journal & Undo/Redo Engine
 
-Spine implements an append-only transaction journal (`.spine/journal/`) that tracks every state-modifying operation. Every command creates a reversible transaction record with forward and inverse actions, providing fearless, instant undo/redo capabilities.
+Spine implements an append-only transaction journal (`.spine/journal/`) that tracks every state-modifying operation. Every command creates a reversible transaction record with forward and inverse actions, providing undo/redo capabilities.
 
 ```mermaid
 stateDiagram-v2
@@ -222,7 +222,7 @@ flowchart LR
 
 ## 3. Spine Forge Platform (`github-alternative/`)
 
-Spine Forge is the multi-tenant collaboration platform providing repository management, pull requests, issue tracking, and high-performance storage nodes.
+Spine Forge is the multi-tenant collaboration platform providing repository management, pull requests, issue tracking, and storage nodes.
 
 ### 3.1 Authentication & Authorization Matrix
 
@@ -494,8 +494,8 @@ graph TD
     end
 ```
 
-### 7.2 SingleCopy Durability & Convergence Guarantee
-Unlike legacy distributed systems that enforce 3x replication across separate compute instances—multiplying cloud disk costs by 300%—Spine's SingleCopy engine delegates hardware block resilience to Azure Managed Disks (LRS with 3 synchronous physical copies under the hood).
+### 7.2 SingleCopy Durability & Convergence Model
+Unlike legacy distributed systems that enforce 3x replication across separate compute instances (tripling stored bytes), Spine's SingleCopy layout stores each repository pack once on `/mnt/spine-data` and can delegate hardware block resilience to Azure Managed Disks (LRS maintains 3 physical copies within one datacenter; availability is an Azure property, documented at 99.9% for LRS).
 - **Disk Utilization:** Exact 1x footprint on `/mnt/spine-data`.
 - **Snapshot Backups:** Nightly Azure managed disk snapshots provide point-in-time recovery without application downtime.
 - **Credit Preservation:** Automated daily shutdown at 19:00 UTC protects the user's $100 student subscription credits.
@@ -504,7 +504,7 @@ Unlike legacy distributed systems that enforce 3x replication across separate co
 
 ## 8. Spine Forge Web Application Architecture (`spine-web`)
 
-`spine-web` is the user-facing web portal for the Spine ecosystem, engineered using Next.js 16 (App Router), React 19, and Tailwind CSS to achieve pixel-perfect GitHub fidelity, high-throughput static generation, and instant client interactivity.
+`spine-web` is the user-facing web portal for the Spine ecosystem, built with Next.js 16 (App Router), React 19, and Tailwind CSS. It provides a GitHub-style browsing and collaboration experience over the Spine forge APIs.
 
 ```mermaid
 flowchart TD
@@ -543,7 +543,7 @@ flowchart TD
 ```
 
 ### 8.1 Key UI Subsystems
-1. **Repository Explorer:** Dynamic directory tree traversal, raw code rendering, syntax-highlighted viewers, and instant branch switching.
+1. **Repository Explorer:** Dynamic directory tree traversal, raw code rendering, syntax-highlighted viewers, and branch switching.
 2. **Activity & Contribution Matrix:** Fully reactive contribution heatmap with historical year selector, commit breakdown lists, and streak calculations matching GitHub's SVG rendering spec.
 3. **Interactive Social Graph:** Live asynchronous follower/following state mutations, star/unstar toggle with live count updates, and repository search indexing.
 4. **Nerve CLI Portal (`/cli`):** Copy-to-clipboard commands for Windows (`irm http://... | iex`), macOS/Linux (`curl -fsSL ... | sh`), package manager commands (`winget`, `brew`, `yay`), and direct binary downloads.

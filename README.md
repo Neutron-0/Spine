@@ -30,7 +30,7 @@ Spine is an end-to-end alternative to legacy Git and centralized forge platforms
 - [Core Subsystems Deep Dive](#core-subsystems-deep-dive)
   - [1. Nerve CLI Subsystem (`apps/spine-cli/`)](#1-nerve-cli-subsystem-appsspine-cli)
   - [2. Cryptographic Object Store & Merkle DAG (`crates/spine-core/`, `spine-object-store/`)](#2-cryptographic-object-store--merkle-dag)
-  - [3. Transactional Operation Journal & Fearless Undo/Redo (`crates/spine-journal/`)](#3-transactional-operation-journal--fearless-undoredo)
+  - [3. Transactional Operation Journal & Undo/Redo (`crates/spine-journal/`)](#3-transactional-operation-journal--undoredo)
   - [4. Working Tree & Stat-Cache Staging Manifest (`crates/spine-index/`, `spine-worktree/`)](#4-working-tree--stat-cache-staging-manifest)
   - [5. Differencing & Three-Way Merge Engine (`crates/spine-diff/`, `spine-merge/`)](#5-differencing--three-way-merge-engine)
   - [6. Distributed Wire Protocol & Synchronization Engine (`ops_forge.rs`)](#6-distributed-wire-protocol--synchronization-engine)
@@ -61,7 +61,7 @@ Spine is structured into modular layers spanning client-side systems programming
 | **Object Hashing & Typing** | `crates/spine-core/` | BLAKE3 domain-separated cryptographic digests, immutable object definitions (`Blob`, `Tree`, `Commit`, `Tag`). |
 | **Object Persistence & CAS** | `crates/spine-object-store/`, `spine-format/` | Loose and packed object serialization, Zstandard dictionary compression, multi-pack indexing (MIDX). |
 | **Working Tree & Manifest** | `crates/spine-index/`, `crates/spine-worktree/` | Binary staging index with cached file metadata (inode, mtime, size), ignore pattern matching, fast unstaged-change scanning. |
-| **Transaction Journal** | `crates/spine-journal/` | Append-only operation journal recording forward and inverse command deltas for instant `<5ms` undo and redo. |
+| **Transaction Journal** | `crates/spine-journal/` | Append-only operation journal recording forward and inverse command deltas for undo and redo. |
 | **Differencing & Merge** | `crates/spine-diff/`, `crates/spine-merge/` | Linear-space Myers line diff (single-threaded), line-level three-way merge with conflict detection, lowest-common-ancestor (LCA) merge-base search. |
 | **History & Merkle Traversal**| `crates/spine-history/` | Merkle DAG traversal, commit topological sorting, log pagination, and ancestry validation. |
 | **Wire Protocol & Sync** | `ops_forge.rs`, `apps/spine-api/` | 4-phase authenticated wire protocol (Discovery $\to$ Want/Have $\to$ Pack Streaming $\to$ Atomic Ref Update). |
@@ -283,7 +283,7 @@ This construction mathematically eliminates cross-type extension attacks and sub
 
 ---
 
-### 3. Transactional Operation Journal & Fearless Undo/Redo
+### 3. Transactional Operation Journal & Undo/Redo
 
 Spine implements an append-only operation journal (`.spine/journal/`). Every command that mutates the repository (commits, branch checkouts, staging, merges) writes a reversible transaction record with forward and inverse actions.
 
