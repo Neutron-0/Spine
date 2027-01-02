@@ -11,7 +11,7 @@
 
 In Batch 19, PostgreSQL support was structured via SQLx abstraction, but runtime validation was hindered by the absence of a live PostgreSQL daemon in the build environment. 
 
-In Batch 20, a real PostgreSQL 18.6 database server was provisioned, configured, and networked across the host environment (`172.18.77.29:5432`, database `spine_forge`, role `spine_app`). The entire schema migration suite (`0001_core_identity.sql` through `0011_security_center.sql`) was executed against the live engine, verifying the automatic generation of all **66 relational tables** and associated indices.
+In Batch 20, a real PostgreSQL 18.6 database server was provisioned, configured, and networked across the host environment (`<WSL_HOST_IP>:5432`, database `spine_forge`, role `spine_app`). The entire schema migration suite (`0001_core_identity.sql` through `0011_security_center.sql`) was executed against the live engine, verifying the automatic generation of all **66 relational tables** and associated indices.
 
 Furthermore, a comprehensive integration test suite (`tests/postgres_live_test.rs`) was authored and executed directly against PostgreSQL 18.6, establishing 100% test passage across multi-connection persistence, identity lifecycle, repository authorization, Git LFS locks, and distributed migration advisory lock concurrency.
 
@@ -19,7 +19,7 @@ Furthermore, a comprehensive integration test suite (`tests/postgres_live_test.r
 
 ## 2. PostgreSQL Runtime Environment Details
 
-- **Host Interface:** WSL2 Linux Network Bridge (`172.18.77.29:5432`)
+- **Host Interface:** WSL2 Linux Network Bridge (`<WSL_HOST_IP>:5432`)
 - **PostgreSQL Version:** `18.6 (Ubuntu 18.6-1.pgdg24.04+1)`
 - **Authentication Method:** `SCRAM-SHA-256`
 - **Application Role:** `spine_app` (Superuser & Createdb privileges for integration test isolation)

@@ -17,7 +17,7 @@ Every capability is classified into one of five rigorous states:
 
 | ID | Subsystem / Requirement | Batch 19 Baseline | Batch 20 Reality & Evidence | Current State | Required Evidence to Close |
 |---|---|---|---|---|---|
-| **GAP-01** | **Live PostgreSQL Persistence** | BLOCKED (Docker offline, no local DB) | PostgreSQL 18.6 active in WSL2 Ubuntu (`172.18.77.29:5432`), 11 sequential migrations applied to `spine_forge`. | **PARTIALLY CLOSED** | Run comprehensive live functional and concurrent test suite (`PgDatabase`). |
+| **GAP-01** | **Live PostgreSQL Persistence** | BLOCKED (Docker offline, no local DB) | PostgreSQL 18.6 active in WSL2 Ubuntu (`<WSL_HOST_IP>:5432`), 11 sequential migrations applied to `spine_forge`. | **PARTIALLY CLOSED** | Run comprehensive live functional and concurrent test suite (`PgDatabase`). |
 | **GAP-02** | **Migration Startup Safety & Locks** | Automatic migration in `serve` without distributed lock | Migrations run inside SQL transaction, but lack Postgres advisory lock for multi-instance concurrency. | **OPEN** | Add `pg_advisory_lock` / `pg_try_advisory_lock` in `run_migrations` and verify concurrent startup. |
 | **GAP-03** | **SQL Query / Schema Parity** | Queries in `postgres.rs` not tested against real live DB | All 66 tables created, need automated query parity verification across all 60+ tables. | **OPEN** | Schema parity inspection and live query test exercising CRUD on every model. |
 | **GAP-04** | **Authenticated Backup Encryption** | Unencrypted `.tar.gz` with SHA-256 hash manifest | No AEAD ciphertext encryption at rest. Keys not versioned or rotatable. | **OPEN** | Implement ChaCha20-Poly1305 / AES-256-GCM AEAD encryption, key versioning, rotation test. |

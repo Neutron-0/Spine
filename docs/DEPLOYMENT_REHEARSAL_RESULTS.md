@@ -12,7 +12,7 @@ The clean-environment deployment rehearsal evaluated the Spine ecosystem across 
 
 | Phase | Description | Target Environment | Status | Verification Evidence |
 |---|---|---|---|---|
-| **Phase 1: DB Provisioning** | Clean PostgreSQL 18.6 DB creation, SCRAM-SHA-256 role setup | Linux / PostgreSQL 18.6 | **PASSED** | Network listener on `172.18.77.29:5432`, role `spine_app` authenticated |
+| **Phase 1: DB Provisioning** | Clean PostgreSQL 18.6 DB creation, SCRAM-SHA-256 role setup | Linux / PostgreSQL 18.6 | **PASSED** | Network listener on `<WSL_HOST_IP>:5432`, role `spine_app` authenticated |
 | **Phase 2: Migration Execution** | Run all 11 schema migrations, advisory lock serialization | Linux PostgreSQL Daemon | **PASSED** | 66 tables created; 5-worker concurrency contention verified |
 | **Phase 3: Admin Bootstrap** | Clean bootstrap of root admin user, Argon2id password hash | `spine-api bootstrap-admin` | **PASSED** | Admin user created, temporary credentials generated, audit log recorded |
 | **Phase 4: Service Orchestration** | systemd unit verification, daemon startup, port binding | Ubuntu 24.04 (systemd 259) | **PASSED** | `systemd-analyze verify` passed with 0 errors; HTTP 3000 & SSH 2222 active |

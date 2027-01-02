@@ -1,7 +1,7 @@
 # Spine Forge — Batch 21, 21A, 21B & 21C Reproducible Test Results
 
 **Milestone:** Batch 21C Remediation (Fourth Codex Audit Findings Closure)<br>
-**Environment:** Windows 11 Host + WSL2 Ubuntu 24.04 (PostgreSQL 18.6 Live Instance on `172.18.77.29:5432` / `127.0.0.1:5432`)<br>
+**Environment:** Windows 11 Host + WSL2 Ubuntu 24.04 (PostgreSQL 18.6 Live Instance on `<WSL_HOST_IP>:5432` / `127.0.0.1:5432`)<br>
 **Test Database:** `spine_forge_test` (Isolated Disposable PostgreSQL Database protected by `_spine_disposable_test_marker`)<br>
 **Date:** 2026-11-08<br>
 **Result:** 100% Pass Rate across all unit, integration, cross-process, and security suites
@@ -12,7 +12,7 @@
 
 ### 1.1 Cross-Process Maintenance Barrier Coordination (`cross_process_coordination_test.rs`)
 ```bash
-$env:SPINE_TEST_DATABASE_URL="postgres://spine_migrator:spine_secure_dev_password@172.18.77.29:5432/spine_forge_test?sslmode=disable"
+$env:SPINE_TEST_DATABASE_URL="postgres://spine_migrator:<DB_PASSWORD>@<WSL_HOST_IP>:5432/spine_forge_test?sslmode=disable"
 $env:SPINE_ALLOW_DESTRUCTIVE_TESTS="1"
 cargo test --manifest-path github-alternative/backend/apps/spine-api/Cargo.toml --test cross_process_coordination_test -- --nocapture
 ```
@@ -36,7 +36,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
 ### 1.2 Disposable Test Database Safety Contract (`test_database_safety_test.rs`)
 ```bash
-$env:SPINE_TEST_DATABASE_URL="postgres://spine_migrator:spine_secure_dev_password@172.18.77.29:5432/spine_forge_test?sslmode=disable"
+$env:SPINE_TEST_DATABASE_URL="postgres://spine_migrator:<DB_PASSWORD>@<WSL_HOST_IP>:5432/spine_forge_test?sslmode=disable"
 $env:SPINE_ALLOW_DESTRUCTIVE_TESTS="1"
 cargo test --manifest-path github-alternative/backend/apps/spine-api/Cargo.toml --test test_database_safety_test -- --nocapture
 ```
@@ -50,7 +50,7 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
 ### 1.3 Concurrency & Migration DDL/Insert Cancellation (`advisory_lock_test.rs`)
 ```bash
-$env:SPINE_TEST_DATABASE_URL="postgres://spine_migrator:spine_secure_dev_password@172.18.77.29:5432/spine_forge_test?sslmode=disable"
+$env:SPINE_TEST_DATABASE_URL="postgres://spine_migrator:<DB_PASSWORD>@<WSL_HOST_IP>:5432/spine_forge_test?sslmode=disable"
 $env:SPINE_ALLOW_DESTRUCTIVE_TESTS="1"
 cargo test --manifest-path github-alternative/backend/apps/spine-api/Cargo.toml --test advisory_lock_test -- --nocapture
 ```
@@ -65,7 +65,7 @@ test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
 ### 1.4 PostgreSQL Dump, Streaming Restore & Sequences (`postgres_backup_restore_test.rs`)
 ```bash
-$env:SPINE_TEST_DATABASE_URL="postgres://spine_migrator:spine_secure_dev_password@172.18.77.29:5432/spine_forge_test?sslmode=disable"
+$env:SPINE_TEST_DATABASE_URL="postgres://spine_migrator:<DB_PASSWORD>@<WSL_HOST_IP>:5432/spine_forge_test?sslmode=disable"
 $env:SPINE_ALLOW_DESTRUCTIVE_TESTS="1"
 cargo test --manifest-path github-alternative/backend/apps/spine-api/Cargo.toml --test postgres_backup_restore_test -- --nocapture
 ```
