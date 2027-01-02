@@ -1,6 +1,6 @@
 # SPNEBAK v2 Format Specification Reference
 
-Refer to [BACKUP_ENCRYPTION_V2.md](file:///d:/Vault/Spine/docs/BACKUP_ENCRYPTION_V2.md) for the complete cryptographic architecture and binary structure of the `SPNEBAK\x02` backup archive format.
+Refer to [BACKUP_ENCRYPTION_V2.md](BACKUP_ENCRYPTION_V2.md) for the complete cryptographic architecture and binary structure of the `SPNEBAK\x02` backup archive format.
 
 ### Summary of Magic Bytes & Constants
 - **V1 Magic (Legacy):** `b"SPNEBAK\x01"` (Header length: 42 bytes)

@@ -1,6 +1,6 @@
 # Contributing to Spine
 
-Thank you for your interest in contributing to **Spine**! Spine is a high-performance distributed version control system and developer collaboration platform implemented in safe systems Rust.
+Thank you for your interest in contributing to **Spine**! Spine is an experimental, pre-1.0 distributed version control system and developer collaboration platform written in Rust.
 
 Whether you are fixing a bug, improving documentation, optimizing storage performance, or proposing a new capability, we welcome your contributions.
 
@@ -8,7 +8,7 @@ Whether you are fixing a bug, improving documentation, optimizing storage perfor
 
 ## 1. Code of Conduct
 
-All contributors and maintainers are expected to follow our [Code of Conduct](file:///d:/Vault/Spine/CODE_OF_CONDUCT.md). Please report any violations or unacceptable behavior through confidential GitHub reporting or security@spine-vcs.org.
+All contributors and maintainers are expected to follow our [Code of Conduct](CODE_OF_CONDUCT.md). Please report any violations or unacceptable behavior through GitHub private reporting (see [SECURITY.md](SECURITY.md) for the reporting channel).
 
 ---
 
@@ -23,12 +23,12 @@ All contributors and maintainers are expected to follow our [Code of Conduct](fi
 - **PostgreSQL:** Version 16+ (or run via Docker Compose).
 - **Docker & Docker Compose:** For running integration databases and full-stack local clusters.
 - **Python:** Python 3.10+ (for CI verification scripts and security scanners).
-- **Node.js:** Node.js 20+ and npm/yarn (for `github-alternative/frontend` development).
+- **Node.js:** Node.js 20+ (for the companion `spine-web` repository, which hosts the active web UI).
 
 ### 2.2 Workspace Architecture
 Spine is organized as two independent Rust workspaces:
 1. `git-alternative/`: Spine VCS engine, libraries, object store, and `spine` CLI binary.
-2. `github-alternative/`: Spine Forge collaboration platform (Axum backend API, storage node RPC, React frontend).
+2. `github-alternative/`: Spine Forge collaboration platform (Axum backend API; the active web UI lives in the companion `spine-web` repository — the legacy Vite frontend under `github-alternative/frontend/` is superseded and pending removal).
 
 ---
 
@@ -111,4 +111,4 @@ When opening a pull request, please verify:
 
 ## 6. License
 
-By contributing to Spine, you agree that your contributions will be licensed under its [Proprietary Source-Available License](file:///d:/Vault/Spine/LICENSE).
+By contributing to Spine, you agree that your contributions will be licensed under its [Proprietary Source-Available License](LICENSE). Spine is **not** open source: see the LICENSE file for the exact terms (personal, educational, research, and non-commercial evaluation use).

@@ -1,6 +1,6 @@
 # Spine Security Policy & Vulnerability Disclosure
 
-Security is fundamental to Spine's architecture as a high-performance distributed version control system and enterprise collaboration platform. This document outlines our security policies, supported versions, vulnerability reporting mechanisms, and system threat model.
+Security is fundamental to Spine's architecture as a distributed version control system and code collaboration platform. This document outlines our security policies, supported versions, vulnerability reporting mechanisms, and system threat model.
 
 ---
 
@@ -11,7 +11,7 @@ Security fixes and critical patches are actively provided for the following rele
 | Component | Version / Branch | Supported | Notes |
 |:---|:---|:---|:---|
 | Spine VCS (`spine` CLI & crates) | `main` | :white_check_mark: | Primary development branch |
-| Spine Forge (`backend` & `frontend`) | `main` | :white_check_mark: | Production candidate stream |
+| Spine Forge backend & `spine-web` | `main` | :white_check_mark: | Production candidate stream |
 | Historical minor releases | `< 0.2.0` | :x: | End-of-life; please upgrade to `main` |
 
 ---
@@ -20,13 +20,12 @@ Security fixes and critical patches are actively provided for the following rele
 
 If you discover a security vulnerability in Spine, please report it **confidentially**. Do not disclose security vulnerabilities publicly or open public GitHub issues until a fix has been prepared and released.
 
-### 2.1 Private Reporting Channels
-- **GitHub Private Vulnerability Reporting:** Submit a report directly through GitHub's Security Advisories tab under the Spine repository.
-- **Security Contact Email:** Send encrypted details to `security@spine-vcs.org`.
+### 2.1 Private Reporting Channel
+- **GitHub Private Vulnerability Reporting:** Submit a report directly through GitHub's Security Advisories tab under the Spine repository (this is the supported channel for both `Neutron-0/Spine` and `Neutron-0/spine-web`). Do not use public issues or pull requests for vulnerability reports.
 
 ### 2.2 What to Include
 When reporting a vulnerability, please provide:
-1. A clear description of the vulnerability, including affected components (`git-alternative`, `github-alternative/backend`, or `github-alternative/frontend`).
+1. A clear description of the vulnerability, including affected components (`git-alternative`, `github-alternative/backend`, or the companion `spine-web` repository).
 2. Step-by-step instructions or a minimal reproducible proof-of-concept (PoC).
 3. The potential impact (e.g., unauthorized data disclosure, path traversal, privilege escalation, or denial of service).
 4. Any proposed remediations or patches.
@@ -55,7 +54,7 @@ Spine implements defense-in-depth across the CLI engine, network services, datab
 
 ### 3.3 Authentication & Scoped Capability Tokens
 - **Password Security:** User credentials are encrypted with Argon2id using salt and memory-hard computational parameters.
-- **Personal Access Tokens (PAT):** PATs are stored exclusively as SHA-256 hashes in PostgreSQL; plaintext tokens are revealed only once at creation time.
+- **Personal Access Tokens (PAT):** PATs are stored exclusively as BLAKE3 hashes in PostgreSQL (see `auth/pat.rs`); plaintext tokens are revealed only once at creation time.
 - **Scoped Capability Tokens:** Short-lived tokens for Git LFS and artifact upload/download are cryptographically bound to:
   - Permitted operation (`upload` vs `download`).
   - Specific repository identifier (`repository_id`).
@@ -83,4 +82,4 @@ Deployments in production environments must enforce the following prerequisites:
 1. **TLS / HTTPS:** All external HTTP and WebSocket traffic must terminate over TLS 1.3 or 1.2 with secure cipher suites.
 2. **Database Isolation:** PostgreSQL must run in an isolated VPC with restricted network access and encrypted connections (`sslmode=verify-full`).
 3. **Storage Immutability:** Enterprise deployments should configure WORM (Write Once, Read Many) or Object Lock (e.g., AWS S3 Object Lock) on backup destinations.
-4. **Secret Scanning:** All CI/CD pipelines enforce automated Gitleaks secret scanning rules.
+4. **Secret Scanning:** A Gitleaks configuration (`.gitleaks.toml`) and local secret-scanning scripts (`scripts/test_secret_scanner.py`) are provided; CI-enforced secret scanning is planned (tracked before the next release).
