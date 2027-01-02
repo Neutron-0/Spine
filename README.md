@@ -14,7 +14,6 @@
 [![License: Proprietary Source-Available](https://img.shields.io/badge/License-Proprietary%20Source--Available-red.svg)](LICENSE)
 [![Rust: 1.80+](https://img.shields.io/badge/Rust-1.80+-orange.svg)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)]()
-[![Azure Node](https://img.shields.io/badge/Azure-SingleCopy%20172.128.32.136-0078d4.svg)](https://172.128.32.136)
 
 > **Enterprise-grade distributed version control ecosystem, transaction journal engine, and modern code collaboration platform engineered entirely in 100% safe systems Rust.**
 
@@ -71,7 +70,7 @@ Spine is structured into modular layers spanning client-side systems programming
 | **Wire Protocol & Sync** | `ops_forge.rs`, `apps/spine-api/` | 4-phase authenticated wire protocol (Discovery $\to$ Want/Have $\to$ Pack Streaming $\to$ Atomic Ref Update). |
 | **Forge API & Security** | `github-alternative/backend/` | Axum async gateway, Argon2id sessions, personal access tokens (PAT), HMAC-SHA256 scoped capability tickets. |
 | **Large File Storage (CAS)** | `crates/spine-artifact/` | Resumable chunked file ingestion, global CAS deduplication, in-flight upload leases, grace-period garbage collection. |
-| **Cloud Storage Node** | `/mnt/spine-data` (`spine-node-01`) | SingleCopy storage policy delegating physical resilience to Azure Managed Disks (LRS), eliminating 3x replica bloat. |
+| **Cloud Storage Node** | `/mnt/spine-data` (`spine-node`) | SingleCopy storage policy delegating physical resilience to Azure Managed Disks (LRS), eliminating 3x replica bloat. |
 | **Forge Web Application** | `spine-web` (Next.js 16 + React 19) | GitHub-fidelity web interface, 419+ statically pre-rendered routes, reactive contribution graphs, social graphs. |
 
 ---
@@ -86,13 +85,13 @@ flowchart TD
         WebBrowser["Modern Browser (Web UI)"]
     end
 
-    subgraph AzureEdge["Azure Edge Ingress (spine-node-01-nsg)"]
+    subgraph AzureEdge["Azure Edge Ingress (spine-nsg)"]
         Firewall["Azure Network Security Group (Ports 80 & 443 Inbound)"]
         NginxProxy["NGINX Edge Reverse Proxy (TLS Termination & Routing)"]
         Firewall --> NginxProxy
     end
 
-    subgraph ServiceCluster["Spine Application Services (spine-node-01)"]
+    subgraph ServiceCluster["Spine Application Services (spine-node)"]
         SpineWeb["Spine Forge Web (Next.js 16 + Turbopack + React 19)"]
         AxumServer["Spine Forge Gateway (Rust Axum Port 8080)"]
         AuthService["Auth Matrix (Argon2id, PAT, HMAC Capability Tokens)"]
@@ -225,13 +224,13 @@ Centralized Git forges replicate repositories across multiple compute nodes (typ
 #### D. Server Memory Efficiency: 12x to 25x Lower Overhead
 Platforms like GitLab or GitHub Enterprise require dedicated instances with 4 GB to 16 GB of RAM just to boot their background worker queues, Ruby/Rails runtimes, and Gitaly processes.
 * **Spine Forge Server:** Engineered entirely in safe systems Rust using Axum and the Tokio asynchronous runtime.
-* **Why it matters:** The **entire 5-container production cluster** (Edge Ingress + API Gateway + Storage Node + Coordinator + PostgreSQL 16) consumes only **~345 MB physical RAM** on Azure (`spine-node-01`), enabling hundreds of concurrent developers to work smoothly on economical cloud instances.
+* **Why it matters:** The **entire 5-container production cluster** (Edge Ingress + API Gateway + Storage Node + Coordinator + PostgreSQL 16) consumes only **~345 MB physical RAM** on Azure (`spine-node`), enabling hundreds of concurrent developers to work smoothly on economical cloud instances.
 
 ---
 
 ### 3. Verified Live Azure Production Metrics
 
-Direct telemetry pulled from live production node `spine-node-01` (`172.128.32.136`):
+Direct telemetry pulled from live production node `spine-node` (`YOUR_SERVER_IP`):
 
 ```
 === MEMORY UTILIZATION (free -m) ===
@@ -497,19 +496,19 @@ The physical production topology on Microsoft Azure enforces the **SingleCopy** 
 graph TD
     subgraph Azure_Network["Azure Virtual Network (vnet-indiasouthcentral-1)"]
         direction TB
-        NSG["Network Security Group (spine-node-01-nsg)<br/>Inbound: 80, 443 | Admin: 22"]
-        PIP["Public IP Address (spine-node-01-ip)<br/>172.128.32.136"]
-        NIC["Network Interface (spine-node-01584)"]
+        NSG["Network Security Group (spine-nsg)<br/>Inbound: 80, 443 | Admin: 22"]
+        PIP["Public IP Address (spine-node-ip)<br/>YOUR_SERVER_IP"]
+        NIC["Network Interface (spine-nic)"]
         PIP --> NIC
         NSG --> NIC
     end
 
-    subgraph Azure_Compute["Compute Node (spine-node-01)"]
+    subgraph Azure_Compute["Compute Node (spine-node)"]
         direction TB
         VM["Virtual Machine (Ubuntu 22.04 LTS)<br/>B2s Standard (2 vCPU, 4GB RAM)"]
         NIC --> VM
-        OSDisk["OS Disk (spine-node-01_OsDisk_1)<br/>30GB Standard SSD (Root /)"]
-        DataDisk["Dedicated Data Disk (spine-node-01_DataDisk_0)<br/>64GB Managed Disk (/mnt/spine-data)"]
+        OSDisk["OS Disk (spine-os-disk)<br/>30GB Standard SSD (Root /)"]
+        DataDisk["Dedicated Data Disk (spine-data-disk)<br/>64GB Managed Disk (/mnt/spine-data)"]
         VM --> OSDisk
         VM --> DataDisk
     end
@@ -723,17 +722,17 @@ Spine binaries are precompiled for 64-bit platforms:
 
 * **Windows (PowerShell One-Liner):**
   ```powershell
-  powershell -c "irm http://172.128.32.136/install.ps1 | iex"
+  powershell -c "irm http://YOUR_SERVER_IP/install.ps1 | iex"
   ```
 * **macOS / Linux (Shell One-Liner):**
   ```bash
-  curl -fsSL http://172.128.32.136/install.sh | sh
+  curl -fsSL http://YOUR_SERVER_IP/install.sh | sh
   ```
 * **Package Managers:**
   - **Winget:** `winget install Neutron.Nerve`
   - **Homebrew:** `brew install spine-vcs/tap/nerve`
   - **Arch Linux (AUR):** `yay -S spine-nerve-bin`
-* **Direct Binary Download:** Precompiled x64 binaries are available directly via `http://172.128.32.136/downloads/nerve.exe`.
+* **Direct Binary Download:** Precompiled x64 binaries are available directly via `http://YOUR_SERVER_IP/downloads/nerve.exe`.
 
 ---
 

@@ -18,7 +18,7 @@ flowchart TD
         Browser["Modern Web Browser (Chrome, Firefox, Safari)"]
     end
 
-    subgraph EdgeTier["Azure Edge & Ingress (spine-node-01-nsg)"]
+    subgraph EdgeTier["Azure Edge & Ingress (spine-nsg)"]
         Firewall["Azure Network Security Group (Port 80/443 Only)"]
         ReverseProxy["NGINX Reverse Proxy & SSL Termination"]
         Firewall --> ReverseProxy
@@ -461,19 +461,19 @@ The physical and network architecture matches the live Azure for Students topolo
 graph TD
     subgraph Azure_Network["Azure Virtual Network (vnet-indiasouthcentral-1)"]
         direction TB
-        NSG["Network Security Group (spine-node-01-nsg)<br/>Inbound: 80, 443 | Admin: 22"]
-        PIP["Public IP Address (spine-node-01-ip)<br/>172.128.32.136"]
-        NIC["Network Interface (spine-node-01584)"]
+        NSG["Network Security Group (spine-nsg)<br/>Inbound: 80, 443 | Admin: 22"]
+        PIP["Public IP Address (spine-node-ip)<br/>YOUR_SERVER_IP"]
+        NIC["Network Interface (spine-nic)"]
         PIP --> NIC
         NSG --> NIC
     end
 
-    subgraph Azure_Compute["Compute Node (spine-node-01)"]
+    subgraph Azure_Compute["Compute Node (spine-node)"]
         direction TB
         VM["Virtual Machine (Ubuntu 22.04 LTS)<br/>B2s Standard (2 vCPU, 4GB RAM)"]
         NIC --> VM
-        OSDisk["OS Disk (spine-node-01_OsDisk_1)<br/>30GB Standard SSD (Root /)"]
-        DataDisk["Dedicated Data Disk (spine-node-01_DataDisk_0)<br/>64GB Managed Disk (/mnt/spine-data)"]
+        OSDisk["OS Disk (spine-os-disk)<br/>30GB Standard SSD (Root /)"]
+        DataDisk["Dedicated Data Disk (spine-data-disk)<br/>64GB Managed Disk (/mnt/spine-data)"]
         VM --> OSDisk
         VM --> DataDisk
     end

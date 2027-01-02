@@ -13,7 +13,7 @@
 ## Global Constraints
 - Target workspace directory: `D:\Vault\spine-web` (alongside `D:\Vault\Spine`).
 - Exclusive private credentials: username `neo` and password `neo3.`.
-- Backend Azure API endpoint: `https://172.128.32.136` (configurable via `NEXT_PUBLIC_SPINE_API_URL`).
+- Backend Azure API endpoint: `https://YOUR_SERVER_IP` (configurable via `NEXT_PUBLIC_SPINE_API_URL`).
 - Zero build errors: `npm run build` must compile cleanly without TypeScript or ESLint errors.
 
 ## Review Focus

@@ -44,7 +44,7 @@ Spine is a high-performance distributed Git forge written in Rust. While the bac
 - **Styling:** Tailwind CSS + Lucide Icons + Radix UI primitives.
 - **Animation Engine:** `framer-motion` (Motion) for layoutId morphs, spring transitions, and cursor spotlight effects.
 - **Deployment:** Vercel edge deployment configuration with environment variables:
-  - `NEXT_PUBLIC_SPINE_API_URL`: Points to Azure VM public endpoint (`https://172.128.32.136` or Azure DNS FQDN).
+  - `NEXT_PUBLIC_SPINE_API_URL`: Points to Azure VM public endpoint (`https://YOUR_SERVER_IP` or Azure DNS FQDN).
 
 ---
 

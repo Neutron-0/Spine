@@ -2,7 +2,7 @@
 
 **Project:** Spine Ecosystem (Spine VCS, Nerve CLI, Spine Forge Web)  
 **Author:** Neutron-0 (`neutron275u@gmail.com`)  
-**Target Platform:** Azure Cloud Node 01 (`172.128.32.136`)  
+**Target Platform:** Azure Cloud Node 01 (`YOUR_SERVER_IP`)  
 **Status:** Approved for Phased Execution  
 
 ---
@@ -36,22 +36,22 @@ flowchart LR
 - [x] Add end-to-end documentation: `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, and Architecture specs.
 
 ### Phase 1: Private Alpha & Azure Dogfooding (Weeks 1–2)
-- **Scope:** Internal dogfooding on Azure VM `spine-node-01` (`indiasouthcentral`).
+- **Scope:** Internal dogfooding on Azure VM `spine-node` (`indiasouthcentral`).
 - **Azure Infrastructure Topology:**
 ```mermaid
 graph TD
     subgraph Azure_Network["Azure VNet (vnet-indiasouthcentral-1)"]
-        NSG["spine-node-01-nsg (Firewall / Port 80 & 443)"]
-        PIP["spine-node-01-ip (172.128.32.136)"]
-        NIC["spine-node-01584 (Network Interface)"]
+        NSG["spine-nsg (Firewall / Port 80 & 443)"]
+        PIP["spine-node-ip (YOUR_SERVER_IP)"]
+        NIC["spine-nic (Network Interface)"]
         PIP --> NIC
         NSG --> NIC
     end
 
     subgraph Azure_Compute["Compute & Storage"]
-        VM["spine-node-01 (Virtual Machine)"]
-        OSDisk["spine-node-01_OsDisk_1 (OS Root /)"]
-        DataDisk["spine-node-01_DataDisk_0 (/mnt/spine-data)"]
+        VM["spine-node (Virtual Machine)"]
+        OSDisk["spine-os-disk (OS Root /)"]
+        DataDisk["spine-data-disk (/mnt/spine-data)"]
         NIC --> VM
         VM --> OSDisk
         VM --> DataDisk
@@ -59,17 +59,17 @@ graph TD
 ```
 - **Workloads:**
   - Import 10+ active repositories from Git into native `.spine` format using `nerve migrate`.
-  - Validate SingleCopy disk storage behavior: verify that repository data occupies exactly 1x disk footprint on `spine-node-01_DataDisk_0` (`/mnt/spine-data`).
+  - Validate SingleCopy disk storage behavior: verify that repository data occupies exactly 1x disk footprint on `spine-data-disk` (`/mnt/spine-data`).
   - Test transactional rollback under stress: execute rapid `nerve commit`, `nerve undo`, and `nerve redo` loops.
 - **Infrastructure Guardrails:**
   - Configure scheduled auto-shutdown on Azure VM to preserve \$100 student credits.
-  - Restrict Port 22 (SSH) in `spine-node-01-nsg` to admin IP addresses only.
+  - Restrict Port 22 (SSH) in `spine-nsg` to admin IP addresses only.
 - **Exit Gate:** 100 consecutive commits and migrations without a single journal divergence or packfile corruption.
 
 ### Phase 2: Closed Developer Preview (Weeks 3–4)
 - **Scope:** Invite-only external testing with 20 selected developers.
 - **Distribution:**
-  - Host precompiled release binaries on `https://172.128.32.136/downloads/nerve.exe`.
+  - Host precompiled release binaries on `https://YOUR_SERVER_IP/downloads/nerve.exe`.
   - Distribute PowerShell (`install.ps1`) and shell (`install.sh`) automated installers.
   - Publish SHA-256 checksum manifest for all release artifacts.
 - **Access Control:**

@@ -16,9 +16,9 @@
 
 ### 2. Azure Cloud Port Alignment
 - In `D:\Vault\spine-web\src\app\repo\[owner]/[name]/repo-view.tsx`:
-  - Update clone URLs to `spine://172.128.32.136/${repo.owner}/${repo.name}` (removing blocked port 8443).
+  - Update clone URLs to `spine://YOUR_SERVER_IP/${repo.owner}/${repo.name}` (removing blocked port 8443).
 - In `D:\Vault\spine-web\src\app\cli\page.tsx`:
-  - Ensure all clone references and terminal previews use `spine://172.128.32.136/...`.
+  - Ensure all clone references and terminal previews use `spine://YOUR_SERVER_IP/...`.
 - In `D:\Vault\Spine\git-alternative\crates\spine-net\src\url.rs`:
   - Verify `SpineUrl` parses clean URLs without port and defaults appropriately.
 
