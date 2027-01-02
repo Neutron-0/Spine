@@ -154,7 +154,12 @@ async fn test_postgres_live_identity_and_auth_lifecycle() {
         user_id: uid.clone(),
         name: "CI Deployment Key".to_string(),
         token_hash: pat_hash.clone(),
-        scopes: vec!["repo".to_string(), "read:packages".to_string()],
+        scopes: vec![
+            "repo:read".to_string(),
+            "repo:write".to_string(),
+            "packages:read".to_string(),
+            "packages:write".to_string(),
+        ],
         expires_at_nanos: now + 86400 * 30 * 1_000_000_000,
         created_at_nanos: now,
         last_used_at_nanos: None,

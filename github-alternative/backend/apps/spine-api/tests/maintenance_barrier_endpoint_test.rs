@@ -305,7 +305,7 @@ async fn test_admin_authorization_username_denial() {
         user_id: "usr_admin_plain".to_string(),
         name: "unprivileged_token".to_string(),
         token_hash: spine_api::auth::pat::hash_pat(pat_plain_admin_plain),
-        scopes: vec!["repo".to_string()],
+        scopes: vec!["repo:read".to_string(), "repo:write".to_string()],
         expires_at_nanos: now + 86400 * 1_000_000_000,
         revoked: false,
         created_at_nanos: now,

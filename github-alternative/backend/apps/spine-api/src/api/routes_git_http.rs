@@ -21,15 +21,20 @@ use std::path::PathBuf;
 /// streams the push to a tempfile and then materializes the pack in RAM for
 /// ingestion; 16 concurrent 1 GiB pushes would OOM a 4 GB host. Two
 /// concurrent receive-packs with a 256 MiB cap bound this to ~512 MiB.
-/// Full streaming (reader-based pack ingest) is tracked as a follow-up.
+/// The slot semaphore lives on AppState (one per server instance) so test
+/// harnesses with multiple servers don't contend; in production there is a
+/// single server, making it a per-process bound. Full streaming
+/// (reader-based pack ingest) is tracked as a follow-up.
 const RECEIVE_PACK_MAX_BYTES: u64 = 256 * 1024 * 1024; // 256 MiB
-const RECEIVE_PACK_MAX_CONCURRENT: usize = 2;
+pub const RECEIVE_PACK_MAX_CONCURRENT: usize = 2;
 
-static RECEIVE_PACK_SLOTS: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
-
-fn receive_pack_slots() -> &'static tokio::sync::Semaphore {
-    RECEIVE_PACK_SLOTS.get_or_init(|| tokio::sync::Semaphore::new(RECEIVE_PACK_MAX_CONCURRENT))
-}
+// Compile-time bounds enforcement: the caps must stay in the documented
+// range, and worst-case concurrent in-RAM packs must stay within 1 GiB.
+const _: () = assert!(RECEIVE_PACK_MAX_CONCURRENT >= 1);
+const _: () = assert!(RECEIVE_PACK_MAX_CONCURRENT <= 4);
+const _: () = assert!(RECEIVE_PACK_MAX_BYTES <= 256 * 1024 * 1024);
+const _: () =
+    assert!((RECEIVE_PACK_MAX_CONCURRENT as u64) * RECEIVE_PACK_MAX_BYTES <= 1024 * 1024 * 1024);
 
 #[derive(Debug, Deserialize)]
 pub struct InfoRefsQuery {
@@ -280,12 +285,21 @@ pub async fn git_info_refs(
             .await
             .is_err()
         {
-            // Security (P3-4): anonymous callers get the same 404 as
-            // authenticated non-collaborators so private-repo existence is
-            // not leaked via a 401 challenge. Documented git flows
-            // authenticate preemptively (user:token@host), so the challenge
-            // is not required for legitimate access.
-            return (StatusCode::NOT_FOUND, "Repository not found\n").into_response();
+            // Security (P3-4): callers that presented credentials get 404
+            // (no private-repo existence leak to authenticated probes).
+            // Bare anonymous probes get the 401 challenge because git
+            // clients send embedded/helper credentials only after being
+            // challenged; removing the challenge breaks the documented
+            // auth flows (user:token@host — GIT_HTTP_OPERATIONS). Residual:
+            // credential-less probes can distinguish private (401) from
+            // nonexistent (404) repos on the git transport; the REST
+            // surface is consistently 404.
+            let presented_credentials = headers.contains_key(header::AUTHORIZATION)
+                || headers.contains_key("X-Spine-Token");
+            if presented_credentials {
+                return (StatusCode::NOT_FOUND, "Repository not found\n").into_response();
+            }
+            return unauthorized_response();
         }
 
         let spine_dir = ensure_repo_spine_dir(state.vcs.storage_root(), &repo.native_repo_id);
@@ -401,9 +415,15 @@ pub async fn git_upload_pack(
         .await
         .is_err()
     {
-        // Security (P3-4): anonymous callers get the same 404 as
-        // authenticated non-collaborators (no existence leak via 401).
-        return (StatusCode::NOT_FOUND, "Repository not found\n").into_response();
+        // Security (P3-4): credential-presenting callers get 404 (no
+        // existence leak); bare anonymous probes get the 401 challenge
+        // required by git clients (see the info/refs branch above).
+        let presented_credentials =
+            headers.contains_key(header::AUTHORIZATION) || headers.contains_key("X-Spine-Token");
+        if presented_credentials {
+            return (StatusCode::NOT_FOUND, "Repository not found\n").into_response();
+        }
+        return unauthorized_response();
     }
 
     let spine_dir = ensure_repo_spine_dir(state.vcs.storage_root(), &repo.native_repo_id);
@@ -504,8 +524,8 @@ pub async fn git_receive_pack(
     };
 
     // 4b. Security (P2-4): bounded receive-pack concurrency — the handler
-    // materializes the pushed pack in RAM (see RECEIVE_PACK_SLOTS).
-    let _pack_slot = match receive_pack_slots().try_acquire() {
+    // materializes the pushed pack in RAM (see RECEIVE_PACK_MAX_BYTES).
+    let _pack_slot = match state.receive_pack_semaphore.try_acquire() {
         Ok(permit) => permit,
         Err(_) => {
             return (
@@ -986,46 +1006,4 @@ pub async fn process_git_receive_pack(
     })?;
 
     Ok(resp_bytes)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // The tests share the process-global slot semaphore; serialize them so
-    // permit-count assertions are deterministic under parallel execution.
-    static TEST_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    /// Security regression (P2-4): receive-pack concurrency must be bounded
-    /// and the size cap must stay small enough that concurrent in-RAM packs
-    /// cannot exhaust a modest host.
-    #[test]
-    fn receive_pack_slots_are_bounded() {
-        let _guard = TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
-        assert!(RECEIVE_PACK_MAX_CONCURRENT >= 1);
-        assert!(RECEIVE_PACK_MAX_CONCURRENT <= 4);
-        assert!(RECEIVE_PACK_MAX_BYTES <= 256 * 1024 * 1024);
-        // Worst-case concurrent in-RAM packs stay within 1 GiB.
-        assert!(
-            (RECEIVE_PACK_MAX_CONCURRENT as u64) * RECEIVE_PACK_MAX_BYTES <= 1024 * 1024 * 1024
-        );
-
-        let slots = receive_pack_slots();
-        assert_eq!(
-            slots.available_permits(),
-            RECEIVE_PACK_MAX_CONCURRENT as usize
-        );
-    }
-
-    #[tokio::test]
-    async fn receive_pack_slots_exhaust_under_concurrency() {
-        let _guard = TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
-        let slots = receive_pack_slots();
-        let mut held = Vec::new();
-        for _ in 0..RECEIVE_PACK_MAX_CONCURRENT {
-            held.push(slots.try_acquire().expect("permit available"));
-        }
-        assert!(slots.try_acquire().is_err(), "no permit may remain");
-        drop(held);
-    }
 }

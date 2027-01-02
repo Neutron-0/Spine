@@ -5,7 +5,6 @@
 
 use axum::http::{header, HeaderMap, HeaderValue};
 use spine_api::api::routes_lfs::TransportSecurityPolicy;
-use std::str::FromStr;
 
 fn headers_with_host(host: &str) -> HeaderMap {
     let mut h = HeaderMap::new();
@@ -26,7 +25,7 @@ fn plaintext_allowed_when_https_not_required() {
         trust_proxy: false,
         allow_plaintext_loopback: false,
     };
-    assert!(policy.evaluate(&HeaderMap::new()).is_ok());
+    assert!(policy.evaluate(&HeaderMap::new()));
 }
 
 #[test]
@@ -38,11 +37,9 @@ fn spoofed_host_localhost_does_not_bypass_https_requirement() {
     };
     // Previously this was allowed: the Host header alone granted the
     // loopback exemption, so any attacker could send Host: localhost.
-    assert!(policy.evaluate(&headers_with_host("localhost")).is_err());
-    assert!(policy
-        .evaluate(&headers_with_host("127.0.0.1:8080"))
-        .is_err());
-    assert!(policy.evaluate(&headers_with_host("[::1]")).is_err());
+    assert!(!policy.evaluate(&headers_with_host("localhost")));
+    assert!(!policy.evaluate(&headers_with_host("127.0.0.1:8080")));
+    assert!(!policy.evaluate(&headers_with_host("[::1]")));
 }
 
 #[test]
@@ -52,7 +49,7 @@ fn spoofed_forwarded_proto_does_not_bypass_https_requirement() {
         trust_proxy: false,
         allow_plaintext_loopback: false,
     };
-    assert!(policy.evaluate(&headers_with_xfp("https")).is_err());
+    assert!(!policy.evaluate(&headers_with_xfp("https")));
 }
 
 #[test]
@@ -62,8 +59,8 @@ fn trusted_proxy_forwarded_proto_is_honored() {
         trust_proxy: true,
         allow_plaintext_loopback: false,
     };
-    assert!(policy.evaluate(&headers_with_xfp("https")).is_ok());
-    assert!(policy.evaluate(&headers_with_xfp("http")).is_err());
+    assert!(policy.evaluate(&headers_with_xfp("https")));
+    assert!(!policy.evaluate(&headers_with_xfp("http")));
 }
 
 #[test]
@@ -73,8 +70,6 @@ fn loopback_exemption_requires_explicit_opt_in() {
         trust_proxy: false,
         allow_plaintext_loopback: true,
     };
-    assert!(opted_in.evaluate(&headers_with_host("localhost")).is_ok());
-    assert!(opted_in
-        .evaluate(&headers_with_host("evil.example"))
-        .is_err());
+    assert!(opted_in.evaluate(&headers_with_host("localhost")));
+    assert!(!opted_in.evaluate(&headers_with_host("evil.example")));
 }

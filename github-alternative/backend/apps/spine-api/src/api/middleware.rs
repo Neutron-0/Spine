@@ -53,6 +53,9 @@ pub struct AppState {
     pub storage_nodes: Vec<(String, String)>,
     pub active_maintenance: Arc<tokio::sync::Mutex<Option<crate::backup::MaintenanceGuard>>>,
     pub upload_semaphore: Arc<tokio::sync::Semaphore>,
+    /// Security (P2-4): per-server bound on concurrent receive-pack
+    /// ingestion (the handler materializes pushed packs in RAM).
+    pub receive_pack_semaphore: Arc<tokio::sync::Semaphore>,
 }
 
 impl AppState {
@@ -209,6 +212,10 @@ impl AppState {
             storage_nodes: Vec::new(),
             active_maintenance: Arc::new(tokio::sync::Mutex::new(None)),
             upload_semaphore: Arc::new(tokio::sync::Semaphore::new(16)),
+            // Security (P2-4): per-server receive-pack concurrency bound.
+            receive_pack_semaphore: Arc::new(tokio::sync::Semaphore::new(
+                crate::api::routes_git_http::RECEIVE_PACK_MAX_CONCURRENT,
+            )),
         })
     }
 }
@@ -237,6 +244,23 @@ pub fn pat_access_for(method: &axum::http::Method, path: &str) -> PatAccess {
     let is_read = matches!(method, &axum::http::Method::GET | &axum::http::Method::HEAD);
     if path.starts_with("/api/v1/admin") {
         return PatAccess::Scope("admin");
+    }
+    // Native git smart-http + LFS transport are mounted at the router root
+    // (no /api/v1 prefix): /:owner/:repo_git/info/refs, /git-upload-pack,
+    // /git-receive-pack, /info/lfs/...
+    if path.ends_with("/info/refs") || path.contains("/git-upload-pack") {
+        return PatAccess::Scope("repo:read");
+    }
+    if path.contains("/git-receive-pack") {
+        return PatAccess::Scope("repo:write");
+    }
+    if path.contains("/info/lfs/objects/batch") {
+        // Batch negotiation exposes metadata/download actions; uploads go
+        // through the object/chunk endpoints below.
+        return PatAccess::Scope("repo:read");
+    }
+    if path.contains("/info/lfs/") {
+        return PatAccess::Scope(if is_read { "repo:read" } else { "repo:write" });
     }
     if path == "/api/v1/repos" || path.starts_with("/api/v1/repos/") {
         return PatAccess::Scope(if is_read { "repo:read" } else { "repo:write" });
@@ -507,6 +531,37 @@ mod tests {
         assert_eq!(
             pat_access_for(&Method::POST, "/api/v1/migration/run"),
             PatAccess::Denied
+        );
+    }
+
+    /// Security regression (P2-1): the root-mounted git smart-http and LFS
+    /// transport must map to repo scopes, not default-deny (PAT-based git
+    /// auth is the documented flow).
+    #[test]
+    fn pat_access_maps_root_level_git_transport() {
+        assert_eq!(
+            pat_access_for(&Method::GET, "/alice/proj/info/refs"),
+            PatAccess::Scope("repo:read")
+        );
+        assert_eq!(
+            pat_access_for(&Method::POST, "/alice/proj/git-upload-pack"),
+            PatAccess::Scope("repo:read")
+        );
+        assert_eq!(
+            pat_access_for(&Method::POST, "/alice/proj/git-receive-pack"),
+            PatAccess::Scope("repo:write")
+        );
+        assert_eq!(
+            pat_access_for(&Method::POST, "/alice/proj/info/lfs/objects/batch"),
+            PatAccess::Scope("repo:read")
+        );
+        assert_eq!(
+            pat_access_for(&Method::GET, "/alice/proj/info/lfs/objects/abc"),
+            PatAccess::Scope("repo:read")
+        );
+        assert_eq!(
+            pat_access_for(&Method::PUT, "/alice/proj/info/lfs/objects/abc"),
+            PatAccess::Scope("repo:write")
         );
     }
 

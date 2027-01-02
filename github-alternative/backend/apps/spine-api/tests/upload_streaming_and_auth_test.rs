@@ -178,7 +178,7 @@ async fn test_upfront_auth_on_large_upload_routes() {
         user_id: bob.id.clone(),
         name: "bob_stream".to_string(),
         token_hash: spine_api::auth::pat::hash_pat(pat_bob_plain),
-        scopes: vec!["repo".to_string()],
+        scopes: vec!["repo:read".to_string(), "repo:write".to_string()],
         expires_at_nanos: now + 86400 * 1_000_000_000,
         revoked: false,
         created_at_nanos: now,

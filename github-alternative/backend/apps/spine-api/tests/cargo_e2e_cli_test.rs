@@ -60,7 +60,12 @@ async fn test_live_cargo_cli_publish_against_spine_api() {
         user_id: user.id.clone(),
         name: "Cargo Publish Token".to_string(),
         token_hash,
-        scopes: vec!["repo".to_string(), "package".to_string()],
+        scopes: vec![
+            "repo:read".to_string(),
+            "repo:write".to_string(),
+            "packages:read".to_string(),
+            "packages:write".to_string(),
+        ],
         expires_at_nanos: i64::MAX,
         created_at_nanos: 1,
         last_used_at_nanos: None,

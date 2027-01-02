@@ -274,10 +274,10 @@ impl TransportSecurityPolicy {
         }
     }
 
-    /// Returns `Err(())` when the request must be rejected under this policy.
-    pub fn evaluate(&self, headers: &HeaderMap) -> Result<(), ()> {
+    /// Returns `true` when the request is allowed under this policy.
+    pub fn evaluate(&self, headers: &HeaderMap) -> bool {
         if !self.require_https {
-            return Ok(());
+            return true;
         }
         let is_forwarded_https = self.trust_proxy
             && headers
@@ -295,10 +295,7 @@ impl TransportSecurityPolicy {
                         || h.starts_with("[::1]")
                 })
                 .unwrap_or(false);
-        if !is_forwarded_https && !is_loopback {
-            return Err(());
-        }
-        Ok(())
+        is_forwarded_https || is_loopback
     }
 }
 
@@ -306,13 +303,14 @@ impl TransportSecurityPolicy {
 #[allow(clippy::result_large_err)]
 pub fn check_transport_security(state: &AppState, headers: &HeaderMap) -> Result<(), Response> {
     let policy = TransportSecurityPolicy::from_env_and_origin(&state.public_origin);
-    policy.evaluate(headers).map_err(|_| {
-        (
-            StatusCode::FORBIDDEN,
-            "HTTPS is required for authenticated remote transport; plaintext Basic authentication is prohibited\n",
-        )
-            .into_response()
-    })
+    if policy.evaluate(headers) {
+        return Ok(());
+    }
+    Err((
+        StatusCode::FORBIDDEN,
+        "HTTPS is required for authenticated remote transport; plaintext Basic authentication is prohibited\n",
+    )
+        .into_response())
 }
 
 /// POST `/:owner/:repo_git/info/lfs/objects/batch`

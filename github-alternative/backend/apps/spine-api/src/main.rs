@@ -2868,6 +2868,9 @@ async fn run_server(args: Cli) -> anyhow::Result<()> {
         storage_nodes,
         active_maintenance: Arc::new(tokio::sync::Mutex::new(None)),
         upload_semaphore: Arc::new(tokio::sync::Semaphore::new(16)),
+        receive_pack_semaphore: Arc::new(tokio::sync::Semaphore::new(
+            spine_api::api::routes_git_http::RECEIVE_PACK_MAX_CONCURRENT,
+        )),
     };
 
     // 4. Spawn background workers
