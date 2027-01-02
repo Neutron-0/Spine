@@ -546,7 +546,7 @@ flowchart TD
 1. **Repository Explorer:** Dynamic directory tree traversal, raw code rendering, syntax-highlighted viewers, and branch switching.
 2. **Activity & Contribution Matrix:** Fully reactive contribution heatmap with historical year selector, commit breakdown lists, and streak calculations matching GitHub's SVG rendering spec.
 3. **Interactive Social Graph:** Live asynchronous follower/following state mutations, star/unstar toggle with live count updates, and repository search indexing.
-4. **Nerve CLI Portal (`/cli`):** Copy-to-clipboard commands for Windows (`irm http://... | iex`), macOS/Linux (`curl -fsSL ... | sh`), package manager commands (`winget`, `brew`, `yay`), and direct binary downloads.
+4. **Nerve CLI Portal (`/cli`):** Copy-to-clipboard setup guidance: the Windows x64 prebuilt binary from the project's GitHub Releases (v0.2.0) and build-from-source instructions (Rust/Cargo) for all platforms. No package-manager listings exist yet.
 
 ---
 

@@ -30,7 +30,7 @@ Spine is an end-to-end alternative to legacy Git and centralized forge platforms
 - [Core Subsystems Deep Dive](#core-subsystems-deep-dive)
   - [1. Nerve CLI Subsystem (`apps/spine-cli/`)](#1-nerve-cli-subsystem-appsspine-cli)
   - [2. Cryptographic Object Store & Merkle DAG (`crates/spine-core/`, `spine-object-store/`)](#2-cryptographic-object-store--merkle-dag)
-  - [3. Transactional Operation Journal & Undo/Redo (`crates/spine-journal/`)](#3-transactional-operation-journal--undoredo)
+  - [3. Transactional Operation Journal & Undo/Redo](#3-transactional-operation-journal--undoredo)
   - [4. Working Tree & Stat-Cache Staging Manifest (`crates/spine-index/`, `spine-worktree/`)](#4-working-tree--stat-cache-staging-manifest)
   - [5. Differencing & Three-Way Merge Engine (`crates/spine-diff/`, `spine-merge/`)](#5-differencing--three-way-merge-engine)
   - [6. Distributed Wire Protocol & Synchronization Engine (`ops_forge.rs`)](#6-distributed-wire-protocol--synchronization-engine)
@@ -183,7 +183,7 @@ graph TD
 Spine publishes no head-to-head performance multipliers against Git or GitHub: prior numbers in this README were not reproducible from a committed harness with stated hardware, versions, and method, and have been removed. What exists today:
 
 - **Internal benchmarks:** `git-alternative/apps/spine-cli/benches/engine_benchmarks.rs` (criterion) measures Spine-internal operations — BLAKE3 vs SHA-256 object hashing at three payload sizes, in-memory object-store read/write, index serialization, and Merkle tree construction. Run `cargo bench -p spine-cli`; results are machine-dependent and not compared against Git.
-- **Git comparison runner:** `git-alternative/apps/spine-cli/src/bin/benchmark_runner.rs` executes `git` and the Spine `spine` binary side by side on the same machine for `init` and branch-creation workloads (1 warm-up + 5 measured iterations each) and prints medians and a speedup ratio. Run it with `git` on `PATH` and the built `spine` binary next to the runner. Five iterations is a smoke test, not a publication-quality methodology.
+- **Git comparison runner:** `git-alternative/apps/spine-cli/src/bin/benchmark_runner.rs` executes `git` and the Spine `spine` binary side by side on the same machine across 11 workloads (init, branch create, branch switch, diff, merge fast-forward, three-way merge, undo/redo, repack, log, gc, clone) with 1 warm-up + 5 measured iterations each, printing medians and a speedup ratio. Caveats when reading its output: the "Memory" column is a hardcoded constant (nothing is measured); for repack and gc, Spine's `--dry-run` is timed against real Git execution; and command failures are not checked before timing. Run it with `git` on `PATH` and the built `spine` binary next to the runner. Five iterations is a smoke test, not a publication-quality methodology.
 - **Design-level properties:** domain-separated object hashing (`spine-core`), zstd-compressed object storage, and an append-only undo/redo journal are implemented as described in the subsystem sections below.
 
 If you benchmark Spine against Git, please state hardware, versions, workload, and method — and commit the script so the result can be reproduced.
@@ -545,13 +545,13 @@ sequenceDiagram
 ```mermaid
 flowchart TD
     Mod["Modify Working Tree Files"] --> Add["nerve add ."]
-    Add --> StatMmap["Update Memory-Mapped Stat Cache (.spine/index)"]
-    StatMmap --> Commit["nerve commit -m 'feat: add feature'"]
+    Add --> StatCache["Update Stat Cache in .spine/index"]
+    StatCache --> Commit["nerve commit -m 'feat: add feature'"]
     Commit --> BLAKE3["Compute BLAKE3 Domain-Separated Object IDs"]
-    BLAKE3 --> Zstd["Compress Objects with Zstd-19 into .spine/objects/"]
+    BLAKE3 --> Zstd["Compress Objects with Zstd (level 3) into .spine/objects/"]
     Zstd --> UpdateRef["Atomically Update Branch Ref (refs/heads/main)"]
     UpdateRef --> RecordJournal["Append Transaction Entry to .spine/journal/"]
-    RecordJournal --> Done["Commit Complete (Zero Risk of Desynchronization)"]
+    RecordJournal --> Done["Commit Complete (ref, objects, and journal updated)"]
 ```
 
 ---
