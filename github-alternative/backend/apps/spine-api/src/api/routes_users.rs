@@ -88,10 +88,7 @@ fn validate_user_pat_scopes(scopes: Option<Vec<String>>) -> Result<Vec<String>, 
             "Token scopes must contain between 1 and 20 entries".into(),
         ));
     }
-    let normalized_scopes: Vec<String> = scopes
-        .into_iter()
-        .map(|s| s.trim().to_string())
-        .collect();
+    let normalized_scopes: Vec<String> = scopes.into_iter().map(|s| s.trim().to_string()).collect();
     for scope in &normalized_scopes {
         if scope.is_empty() || scope.len() > 64 {
             return Err(ForgeError::BadRequest(
@@ -259,7 +256,14 @@ mod tests {
 
     #[test]
     fn test_validate_user_pat_scopes_rejects_privileged_and_invalid() {
-        for forbidden in ["admin", "ADMIN", "system:admin", "*", "admin:write", "system:ops"] {
+        for forbidden in [
+            "admin",
+            "ADMIN",
+            "system:admin",
+            "*",
+            "admin:write",
+            "system:ops",
+        ] {
             let err = validate_user_pat_scopes(Some(vec![forbidden.to_string()])).unwrap_err();
             assert!(
                 matches!(err, ForgeError::Forbidden(_)),

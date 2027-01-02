@@ -56,45 +56,43 @@ impl ClusterNodeClient {
         }
         let len_buf = (req_bytes.len() as u32).to_be_bytes();
 
-        let resp_body = timeout(self.timeout_duration, async {
-            stream
-                .write_all(&len_buf)
-                .await
-                .map_err(|e| ForgeError::ServiceUnavailable(format!("RPC write error: {}", e)))?;
-            stream
-                .write_all(&req_bytes)
-                .await
-                .map_err(|e| ForgeError::ServiceUnavailable(format!("RPC write error: {}", e)))?;
-            stream
-                .flush()
-                .await
-                .map_err(|e| ForgeError::ServiceUnavailable(format!("RPC flush error: {}", e)))?;
+        let resp_body =
+            timeout(self.timeout_duration, async {
+                stream.write_all(&len_buf).await.map_err(|e| {
+                    ForgeError::ServiceUnavailable(format!("RPC write error: {}", e))
+                })?;
+                stream.write_all(&req_bytes).await.map_err(|e| {
+                    ForgeError::ServiceUnavailable(format!("RPC write error: {}", e))
+                })?;
+                stream.flush().await.map_err(|e| {
+                    ForgeError::ServiceUnavailable(format!("RPC flush error: {}", e))
+                })?;
 
-            let mut resp_len_buf = [0u8; 4];
-            stream.read_exact(&mut resp_len_buf).await.map_err(|e| {
-                ForgeError::ServiceUnavailable(format!("RPC read length error: {}", e))
-            })?;
-            let resp_len = u32::from_be_bytes(resp_len_buf) as usize;
-            if resp_len == 0 || resp_len > MAX_CLUSTER_RPC_FRAME_BYTES {
-                return Err(ForgeError::Internal(format!(
-                    "Inbound RPC frame size {} bytes exceeds maximum bound {} bytes",
-                    resp_len, MAX_CLUSTER_RPC_FRAME_BYTES
-                )));
-            }
+                let mut resp_len_buf = [0u8; 4];
+                stream.read_exact(&mut resp_len_buf).await.map_err(|e| {
+                    ForgeError::ServiceUnavailable(format!("RPC read length error: {}", e))
+                })?;
+                let resp_len = u32::from_be_bytes(resp_len_buf) as usize;
+                if resp_len == 0 || resp_len > MAX_CLUSTER_RPC_FRAME_BYTES {
+                    return Err(ForgeError::Internal(format!(
+                        "Inbound RPC frame size {} bytes exceeds maximum bound {} bytes",
+                        resp_len, MAX_CLUSTER_RPC_FRAME_BYTES
+                    )));
+                }
 
-            let mut resp_body = vec![0u8; resp_len];
-            stream.read_exact(&mut resp_body).await.map_err(|e| {
-                ForgeError::ServiceUnavailable(format!("RPC read body error: {}", e))
-            })?;
-            Ok::<Vec<u8>, ForgeError>(resp_body)
-        })
-        .await
-        .map_err(|_| {
-            ForgeError::ServiceUnavailable(format!(
-                "Timed out during RPC I/O with cluster node at {}",
-                self.addr
-            ))
-        })??;
+                let mut resp_body = vec![0u8; resp_len];
+                stream.read_exact(&mut resp_body).await.map_err(|e| {
+                    ForgeError::ServiceUnavailable(format!("RPC read body error: {}", e))
+                })?;
+                Ok::<Vec<u8>, ForgeError>(resp_body)
+            })
+            .await
+            .map_err(|_| {
+                ForgeError::ServiceUnavailable(format!(
+                    "Timed out during RPC I/O with cluster node at {}",
+                    self.addr
+                ))
+            })??;
 
         let resp = ClusterRpcResponse::from_bytes(&resp_body)
             .map_err(|e| ForgeError::Internal(format!("RPC response parse error: {}", e)))?;

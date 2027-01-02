@@ -44,7 +44,10 @@ pub fn resolve_lfs_secret_salt() -> Vec<u8> {
 pub const LFS_MEDIA_TYPE: &str = "application/vnd.git-lfs+json";
 
 fn lfs_error_json(message: impl std::fmt::Display) -> String {
-    format!("{}\n", serde_json::json!({ "message": message.to_string() }))
+    format!(
+        "{}\n",
+        serde_json::json!({ "message": message.to_string() })
+    )
 }
 
 #[derive(Debug, Serialize, Deserialize)]
