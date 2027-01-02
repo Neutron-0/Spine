@@ -668,7 +668,9 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/:owner/:repo_git/git-receive-pack",
             post(routes_git_http::git_receive_pack)
-                .route_layer(DefaultBodyLimit::max(1024 * 1024 * 1024)),
+                // Security (P2-4): 256 MiB cap bounds receive-pack memory
+                // (2 concurrent x 256 MiB); see RECEIVE_PACK_MAX_BYTES.
+                .route_layer(DefaultBodyLimit::max(256 * 1024 * 1024)),
         )
         // Native Git LFS HTTP endpoints (Batch 17)
         .route(

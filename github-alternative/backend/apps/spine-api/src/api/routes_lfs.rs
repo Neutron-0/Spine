@@ -247,36 +247,72 @@ pub fn verify_remote_auth_token(secret: &[u8], token_str: &str) -> Option<LfsRem
     Some(token)
 }
 
+/// Transport-security policy for authenticated git/LFS transports.
+///
+/// Security (P2-5): header trust is opt-in. `X-Forwarded-Proto` is honored
+/// only when the deployment explicitly declares a trusted proxy
+/// (`SPINE_TRUST_PROXY=1`), and the plaintext-loopback exemption additionally
+/// requires `SPINE_ALLOW_PLAINTEXT_LOOPBACK=1`. Previously the client-
+/// spoofable `Host` header alone granted the loopback exemption, so sending
+/// `Host: localhost` over plaintext kept Basic-auth transports allowed on
+/// public deployments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TransportSecurityPolicy {
+    pub require_https: bool,
+    pub trust_proxy: bool,
+    pub allow_plaintext_loopback: bool,
+}
+
+impl TransportSecurityPolicy {
+    pub fn from_env_and_origin(public_origin: &str) -> Self {
+        Self {
+            require_https: public_origin.starts_with("https://")
+                || std::env::var("SPINE_REQUIRE_HTTPS").as_deref() == Ok("1"),
+            trust_proxy: std::env::var("SPINE_TRUST_PROXY").as_deref() == Ok("1"),
+            allow_plaintext_loopback: std::env::var("SPINE_ALLOW_PLAINTEXT_LOOPBACK").as_deref()
+                == Ok("1"),
+        }
+    }
+
+    /// Returns `Err(())` when the request must be rejected under this policy.
+    pub fn evaluate(&self, headers: &HeaderMap) -> Result<(), ()> {
+        if !self.require_https {
+            return Ok(());
+        }
+        let is_forwarded_https = self.trust_proxy
+            && headers
+                .get("X-Forwarded-Proto")
+                .and_then(|v| v.to_str().ok())
+                .map(|p| p.eq_ignore_ascii_case("https"))
+                .unwrap_or(false);
+        let is_loopback = self.allow_plaintext_loopback
+            && headers
+                .get(header::HOST)
+                .and_then(|v| v.to_str().ok())
+                .map(|h| {
+                    h.starts_with("127.0.0.1")
+                        || h.starts_with("localhost")
+                        || h.starts_with("[::1]")
+                })
+                .unwrap_or(false);
+        if !is_forwarded_https && !is_loopback {
+            return Err(());
+        }
+        Ok(())
+    }
+}
+
 /// Helper to enforce HTTPS outside local loopback environments.
 #[allow(clippy::result_large_err)]
 pub fn check_transport_security(state: &AppState, headers: &HeaderMap) -> Result<(), Response> {
-    let require_https = state.public_origin.starts_with("https://")
-        || std::env::var("SPINE_REQUIRE_HTTPS").as_deref() == Ok("1");
-
-    if require_https {
-        let is_forwarded_https = headers
-            .get("X-Forwarded-Proto")
-            .and_then(|v| v.to_str().ok())
-            .map(|p| p.eq_ignore_ascii_case("https"))
-            .unwrap_or(false);
-
-        let is_loopback = headers
-            .get(header::HOST)
-            .and_then(|v| v.to_str().ok())
-            .map(|h| {
-                h.starts_with("127.0.0.1") || h.starts_with("localhost") || h.starts_with("[::1]")
-            })
-            .unwrap_or(false);
-
-        if !is_forwarded_https && !is_loopback {
-            return Err((
-                StatusCode::FORBIDDEN,
-                "HTTPS is required for authenticated remote transport; plaintext Basic authentication is prohibited\n",
-            )
-                .into_response());
-        }
-    }
-    Ok(())
+    let policy = TransportSecurityPolicy::from_env_and_origin(&state.public_origin);
+    policy.evaluate(headers).map_err(|_| {
+        (
+            StatusCode::FORBIDDEN,
+            "HTTPS is required for authenticated remote transport; plaintext Basic authentication is prohibited\n",
+        )
+            .into_response()
+    })
 }
 
 /// POST `/:owner/:repo_git/info/lfs/objects/batch`
@@ -1097,24 +1133,50 @@ pub async fn lfs_batch(
 
 pub async fn lfs_upload_chunk(
     State(state): State<AppState>,
-    Path((_owner, _repo, session_id, index, hash)): Path<(String, String, String, u32, String)>,
+    Path((owner, repo_name, session_id, index, hash)): Path<(String, String, String, u32, String)>,
+    user: Option<Extension<User>>,
     body: Bytes,
 ) -> Result<StatusCode, ForgeError> {
+    // Security (P1-1): authentication + repository write access. This endpoint
+    // previously accepted anonymous writes into the global chunk store.
+    let caller = user.as_ref().map(|Extension(u)| u);
+    let repo = state
+        .repositories
+        .get_repository(caller, &owner, &repo_name)
+        .await?;
+    state.permissions.check_write_access(caller, &repo).await?;
+    let caller_id = caller
+        .map(|u| u.id.clone())
+        .ok_or_else(|| ForgeError::Unauthorized("Authentication required".into()))?;
+
     state
         .artifacts
-        .upload_chunk(&session_id, index, &hash, &body)
+        .upload_chunk(&session_id, &caller_id, index, &hash, &body)
         .await?;
     Ok(StatusCode::OK)
 }
 
 pub async fn lfs_finalize(
     State(state): State<AppState>,
-    Path((_owner, _repo, session_id)): Path<(String, String, String)>,
+    Path((owner, repo_name, session_id)): Path<(String, String, String)>,
+    user: Option<Extension<User>>,
     Json(manifest): Json<ArtifactManifest>,
 ) -> Result<Json<StoredArtifactManifest>, ForgeError> {
+    // Security (P1-1): authentication + repository write access + session
+    // ownership (enforced in the service).
+    let caller = user.as_ref().map(|Extension(u)| u);
+    let repo = state
+        .repositories
+        .get_repository(caller, &owner, &repo_name)
+        .await?;
+    state.permissions.check_write_access(caller, &repo).await?;
+    let caller_id = caller
+        .map(|u| u.id.clone())
+        .ok_or_else(|| ForgeError::Unauthorized("Authentication required".into()))?;
+
     let stored = state
         .artifacts
-        .finalize_upload(&session_id, manifest)
+        .finalize_upload(&session_id, &caller_id, manifest)
         .await?;
     Ok(Json(stored))
 }
@@ -1170,6 +1232,20 @@ pub async fn lfs_download_chunk(
         .get_repository(caller, &owner, &repo_name)
         .await?;
     state.permissions.check_read_access(caller, &repo).await?;
+
+    // Security (P2-2): the chunk must belong to a manifest linked to the
+    // requesting repository. The chunk store is global/deduplicated; without
+    // this check, knowledge of any chunk hash became a cross-repo read
+    // primitive for anyone who could read one public repo.
+    let linked = state
+        .db
+        .is_chunk_linked_to_repo(&repo.id, &chunk_hash)
+        .await?;
+    if !linked {
+        return Err(ForgeError::NotFound(
+            "LFS chunk not found in repository".to_string(),
+        ));
+    }
 
     let bytes = state.artifacts.get_chunk(&chunk_hash).await?;
     let res = Response::builder()

@@ -89,6 +89,14 @@ pub trait Database: Send + Sync {
     async fn create_repository(&self, repo: ForgeRepository)
         -> Result<ForgeRepository, ForgeError>;
     async fn get_repository_by_id(&self, id: &str) -> Result<Option<ForgeRepository>, ForgeError>;
+    /// Looks a repository up by its on-disk/wire native identifier
+    /// (`<username>_<name>`). Used to reject colliding native ids before a
+    /// repository or migration can claim an existing storage directory
+    /// (security: P2-6).
+    async fn get_repository_by_native_id(
+        &self,
+        native_repo_id: &str,
+    ) -> Result<Option<ForgeRepository>, ForgeError>;
     async fn get_repository_by_owner_name(
         &self,
         owner: &str,
@@ -432,6 +440,15 @@ pub trait Database: Send + Sync {
         repository_id: &str,
         oid: &str,
     ) -> Result<Option<StoredArtifactManifest>, ForgeError>;
+    /// True when any artifact manifest linked to this repository references
+    /// the given chunk hash. Used to confine chunk downloads to the
+    /// requesting repository's own content (security: P2-2 — the global
+    /// chunk store must not become a cross-repo read primitive).
+    async fn is_chunk_linked_to_repo(
+        &self,
+        repository_id: &str,
+        chunk_hash: &str,
+    ) -> Result<bool, ForgeError>;
     async fn delete_lfs_object(&self, repository_id: &str, oid: &str) -> Result<bool, ForgeError>;
 
     async fn create_release(&self, release: Release) -> Result<Release, ForgeError>;

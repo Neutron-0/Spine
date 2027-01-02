@@ -14,7 +14,7 @@ use crate::repository::service::RepositoryService;
 use crate::storage::vcs::NativeVcsService;
 use axum::{
     extract::{Request, State},
-    http::header,
+    http::{header, StatusCode},
     middleware::Next,
     response::Response,
 };
@@ -23,6 +23,10 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct AppState {
     pub profile: DeploymentProfile,
+    /// HMAC signing key for capability tickets (resolved from
+    /// `SPINE_AUTH_SECRET_KEY`/`SPINE_LFS_SECRET`; never the public
+    /// development default under `core-forge-v1` — see `core::auth_secret`).
+    pub auth_secret_key: [u8; 32],
     pub db: Arc<dyn Database>,
     pub permissions: Arc<PermissionService>,
     pub repositories: Arc<RepositoryService>,
@@ -166,8 +170,19 @@ impl AppState {
             crate::backup::ConsistencyBarrier::new().with_storage_root(vcs.storage_root()),
         );
 
+        // Resolve the capability-ticket signing key (security: P0-2). Under
+        // core-forge-v1 an unset/default key is fatal here as well as at
+        // server startup, so no AppState can ever carry the forgeable default.
+        let configured_secret = std::env::var("SPINE_AUTH_SECRET_KEY")
+            .ok()
+            .or_else(|| std::env::var("SPINE_LFS_SECRET").ok());
+        let auth_secret_key =
+            crate::core::resolve_auth_secret_key(&profile, configured_secret.as_deref())
+                .map_err(|e| anyhow::anyhow!("capability-ticket signing key error: {}", e))?;
+
         Ok(Self {
             profile,
+            auth_secret_key,
             db,
             permissions,
             repositories,
@@ -196,6 +211,65 @@ impl AppState {
             upload_semaphore: Arc::new(tokio::sync::Semaphore::new(16)),
         })
     }
+}
+
+/// Security (P2-1): PAT access class for an API group.
+///
+/// `PersonalAccessToken::has_scope` was exported but never called by any
+/// route or middleware, so any valid PAT — even one issued with only
+/// `repo:read` — had full API access. This mapping confines PATs to the
+/// repo/package/self-service groups and default-denies everything else;
+/// session-cookie authentication is unaffected (handlers enforce their own
+/// role checks for those).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PatAccess {
+    /// PATs may call this endpoint with any valid, unexpired token
+    /// (self-service or public endpoints; handlers enforce their own checks).
+    AllowAny,
+    /// PATs must carry the named scope.
+    Scope(&'static str),
+    /// PATs are not permitted on this API group.
+    Denied,
+}
+
+/// Maps a request to the PAT access class for its API group.
+pub fn pat_access_for(method: &axum::http::Method, path: &str) -> PatAccess {
+    let is_read = matches!(method, &axum::http::Method::GET | &axum::http::Method::HEAD);
+    if path.starts_with("/api/v1/admin") {
+        return PatAccess::Scope("admin");
+    }
+    if path == "/api/v1/repos" || path.starts_with("/api/v1/repos/") {
+        return PatAccess::Scope(if is_read { "repo:read" } else { "repo:write" });
+    }
+    if path.starts_with("/api/v1/packages")
+        || path.starts_with("/api/v1/crates")
+        || path.starts_with("/api/v1/artifacts")
+    {
+        return PatAccess::Scope(if is_read {
+            "packages:read"
+        } else {
+            "packages:write"
+        });
+    }
+    if path.starts_with("/api/v1/auth")
+        || path == "/api/v1/user"
+        || path.starts_with("/api/v1/user/")
+        || path.starts_with("/api/v1/health")
+        || path.starts_with("/api/v1/explore")
+        || path.starts_with("/api/v1/search")
+    {
+        return PatAccess::AllowAny;
+    }
+    PatAccess::Denied
+}
+
+fn pat_forbidden_response(message: String) -> Response {
+    let body = serde_json::json!({ "error": message }).to_string();
+    Response::builder()
+        .status(StatusCode::FORBIDDEN)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(axum::body::Body::from(body))
+        .unwrap_or_else(|_| Response::new(axum::body::Body::empty()))
 }
 
 pub async fn auth_middleware(
@@ -241,6 +315,26 @@ pub async fn auth_middleware(
             let p_hash = hash_pat(token_str);
             if let Ok(Some(pat)) = state.db.get_pat_by_hash(&p_hash).await {
                 if !pat.revoked && pat.expires_at_nanos >= now {
+                    // Security (P2-1): enforce PAT scopes before resolving
+                    // the user. Out-of-scope or default-denied requests get
+                    // 403 and never reach the handlers.
+                    match pat_access_for(req.method(), req.uri().path()) {
+                        PatAccess::Scope(required)
+                            if !crate::auth::pat::has_scope(&pat.scopes, required) =>
+                        {
+                            return pat_forbidden_response(format!(
+                                "Token lacks required scope '{}' for this endpoint",
+                                required
+                            ));
+                        }
+                        PatAccess::Denied => {
+                            return pat_forbidden_response(
+                                "Personal access tokens are not permitted on this API group"
+                                    .to_string(),
+                            );
+                        }
+                        _ => {}
+                    }
                     let _ = state.db.update_pat_last_used(&pat.id, now).await;
                     if let Ok(Some(u)) = state.db.get_user_by_id(&pat.user_id).await {
                         resolved_user = Some(u);
@@ -262,6 +356,24 @@ pub async fn auth_middleware(
         let p_hash = hash_pat(pat_token);
         if let Ok(Some(pat)) = state.db.get_pat_by_hash(&p_hash).await {
             if !pat.revoked && pat.expires_at_nanos >= now {
+                // Security (P2-1): enforce PAT scopes (see Bearer branch).
+                match pat_access_for(req.method(), req.uri().path()) {
+                    PatAccess::Scope(required)
+                        if !crate::auth::pat::has_scope(&pat.scopes, required) =>
+                    {
+                        return pat_forbidden_response(format!(
+                            "Token lacks required scope '{}' for this endpoint",
+                            required
+                        ));
+                    }
+                    PatAccess::Denied => {
+                        return pat_forbidden_response(
+                            "Personal access tokens are not permitted on this API group"
+                                .to_string(),
+                        );
+                    }
+                    _ => {}
+                }
                 let _ = state.db.update_pat_last_used(&pat.id, now).await;
                 if let Ok(Some(u)) = state.db.get_user_by_id(&pat.user_id).await {
                     resolved_user = Some(u);
@@ -304,4 +416,108 @@ pub async fn request_id_middleware(req: Request, next: Next) -> Response {
         header::HeaderValue::from_str(&req_id).unwrap(),
     );
     resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::Method;
+
+    /// Security regression (P2-1): PAT scope mapping must confine repo-read
+    /// tokens to reads, require write scopes for mutations, require admin
+    /// for admin routes, and default-deny management API groups.
+    #[test]
+    fn pat_access_maps_repo_routes_by_method() {
+        assert_eq!(
+            pat_access_for(&Method::GET, "/api/v1/repos/alice/proj"),
+            PatAccess::Scope("repo:read")
+        );
+        assert_eq!(
+            pat_access_for(&Method::POST, "/api/v1/repos"),
+            PatAccess::Scope("repo:write")
+        );
+        assert_eq!(
+            pat_access_for(&Method::DELETE, "/api/v1/repos/alice/proj"),
+            PatAccess::Scope("repo:write")
+        );
+    }
+
+    #[test]
+    fn pat_access_requires_admin_for_admin_routes() {
+        assert_eq!(
+            pat_access_for(&Method::POST, "/api/v1/admin/maintenance/acquire"),
+            PatAccess::Scope("admin")
+        );
+    }
+
+    #[test]
+    fn pat_access_maps_package_groups() {
+        assert_eq!(
+            pat_access_for(&Method::GET, "/api/v1/crates/some-crate/1.0.0/download"),
+            PatAccess::Scope("packages:read")
+        );
+        assert_eq!(
+            pat_access_for(&Method::POST, "/api/v1/packages/alice/artifact/versions"),
+            PatAccess::Scope("packages:write")
+        );
+        assert_eq!(
+            pat_access_for(&Method::PUT, "/api/v1/artifacts/alice/x/versions/1.0.0"),
+            PatAccess::Scope("packages:write")
+        );
+    }
+
+    #[test]
+    fn pat_access_allows_self_service_and_public_groups() {
+        assert_eq!(
+            pat_access_for(&Method::GET, "/api/v1/auth/session"),
+            PatAccess::AllowAny
+        );
+        assert_eq!(
+            pat_access_for(&Method::GET, "/api/v1/user/me"),
+            PatAccess::AllowAny
+        );
+        assert_eq!(
+            pat_access_for(&Method::GET, "/api/v1/health/live"),
+            PatAccess::AllowAny
+        );
+    }
+
+    #[test]
+    fn pat_access_default_denies_management_groups() {
+        assert_eq!(
+            pat_access_for(&Method::GET, "/api/v1/users"),
+            PatAccess::Denied
+        );
+        assert_eq!(
+            pat_access_for(&Method::GET, "/api/v1/users/alice"),
+            PatAccess::Denied
+        );
+        assert_eq!(
+            pat_access_for(&Method::GET, "/api/v1/orgs/x"),
+            PatAccess::Denied
+        );
+        assert_eq!(
+            pat_access_for(&Method::POST, "/api/v1/runners/register"),
+            PatAccess::Denied
+        );
+        assert_eq!(
+            pat_access_for(&Method::GET, "/api/v1/workflows/runs"),
+            PatAccess::Denied
+        );
+        assert_eq!(
+            pat_access_for(&Method::POST, "/api/v1/migration/run"),
+            PatAccess::Denied
+        );
+    }
+
+    #[test]
+    fn has_scope_enforces_the_mapping() {
+        let read_only = vec!["repo:read".to_string()];
+        // The P2-1 example: a repo:read-only PAT must not write repos.
+        assert!(crate::auth::pat::has_scope(&read_only, "repo:read"));
+        assert!(!crate::auth::pat::has_scope(&read_only, "repo:write"));
+        assert!(!crate::auth::pat::has_scope(&read_only, "admin"));
+        let write_full = vec!["repo:read".to_string(), "repo:write".to_string()];
+        assert!(crate::auth::pat::has_scope(&write_full, "repo:write"));
+    }
 }

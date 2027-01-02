@@ -239,6 +239,24 @@ pub async fn add_or_update_member(
         .map(OrganizationRole::from_str_lossy)
         .unwrap_or(OrganizationRole::Member);
 
+    // Security (P2-3): only an organization Owner may grant the Owner role.
+    // Previously any org Admin could escalate themselves (or an accomplice)
+    // to Owner, gaining org deletion/transfer rights.
+    if role == OrganizationRole::Owner {
+        let caller_membership = state
+            .db
+            .get_organization_membership(&org.id, &caller.id)
+            .await?;
+        let caller_is_owner = caller_membership
+            .as_ref()
+            .is_some_and(|m| m.role == OrganizationRole::Owner);
+        if !caller_is_owner {
+            return Err(ForgeError::Forbidden(
+                "Only an organization Owner can grant the Owner role".into(),
+            ));
+        }
+    }
+
     let now = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0);
     let membership = OrganizationMembership {
         id: format!("mem_{}", uuid::Uuid::new_v4().simple()),
@@ -386,6 +404,19 @@ pub async fn accept_invitation(
     if inv.status != "PENDING" {
         return Err(ForgeError::BadRequest(
             "Invitation is no longer pending".into(),
+        ));
+    }
+
+    // Security (P2-3): the invitation is bound to the invited email address.
+    // Previously any authenticated user who obtained the token (the token is
+    // returned to the inviter and emailed to the invitee, so forwarding or
+    // leaks are realistic) could accept it and receive the invited role.
+    if !caller
+        .normalized_email
+        .eq(&inv.invitee_email.to_lowercase())
+    {
+        return Err(ForgeError::NotFound(
+            "Invitation not found or expired".into(),
         ));
     }
 

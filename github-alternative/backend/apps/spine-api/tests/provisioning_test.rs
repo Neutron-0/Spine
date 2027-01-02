@@ -1,3 +1,4 @@
+use spine_api::core::error::ForgeError;
 use spine_api::core::types::*;
 use spine_api::db::{Database, InMemoryDatabase};
 use spine_api::permissions::PermissionService;
@@ -142,4 +143,49 @@ async fn test_provisioning_worker_job_execution() {
     // No more jobs to process
     let processed_again = worker.process_next_job().await.unwrap();
     assert!(!processed_again);
+}
+
+/// Security regression (P2-6): native repo ids are not injective for
+/// usernames containing "_" — ("bob", "x_repo") and ("bob_x", "repo") both
+/// map to "bob_x_repo". The second creation must be rejected so a second
+/// account can never share (and thereby read/write) a victim's object store.
+#[tokio::test]
+async fn test_create_repository_rejects_colliding_native_id() {
+    let db: Arc<dyn Database> = Arc::new(InMemoryDatabase::new());
+    let perms = Arc::new(PermissionService::new(db.clone()));
+    let service = RepositoryService::new(db.clone(), perms);
+
+    let bob = make_test_user("usr_bob", "bob", "bob@spine.build");
+    let bob_x = make_test_user("usr_bobx", "bob_x", "bobx@spine.build");
+    db.create_user(bob.clone()).await.unwrap();
+    db.create_user(bob_x.clone()).await.unwrap();
+
+    service
+        .create_repository(&bob, "x_repo", None, false, None)
+        .await
+        .expect("first repo should succeed");
+
+    let err = service
+        .create_repository(&bob_x, "repo", None, false, None)
+        .await
+        .expect_err("colliding native id must be rejected");
+    assert!(
+        matches!(err, ForgeError::BadRequest(_)),
+        "expected BadRequest, got {:?}",
+        err
+    );
+
+    // The victim's repo remains the sole owner of the native id.
+    let found = db
+        .get_repository_by_native_id("bob_x_repo")
+        .await
+        .unwrap()
+        .expect("native id must still resolve");
+    assert_eq!(found.owner_username, "bob");
+
+    // Non-colliding names for the second user still work.
+    assert!(service
+        .create_repository(&bob_x, "other_repo", None, false, None)
+        .await
+        .is_ok());
 }

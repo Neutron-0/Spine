@@ -283,7 +283,9 @@ pub async fn issue_capability_ticket(
         now_nanos,
     );
 
-    let signed_ticket = ticket.encode_and_sign(spine_net::auth::DEFAULT_SECRET_KEY);
+    // Sign with the configured deployment key, never the public development
+    // default (security: P0-2). AppState guarantees a resolved key.
+    let signed_ticket = ticket.encode_and_sign(&state.auth_secret_key);
 
     Ok(Json(CapabilityTicketResponse {
         ticket: signed_ticket,

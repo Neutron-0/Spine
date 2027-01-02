@@ -105,13 +105,33 @@ impl ArtifactService {
     }
 
     /// Ingests a single chunk into storage for an active session.
+    ///
+    /// Security (P1-1): the session must exist in the database and belong to
+    /// the calling user. Previously chunks were stored even for unknown
+    /// sessions, allowing unbounded writes into the global dedup store for
+    /// any caller who guessed or observed a session id.
     pub async fn upload_chunk(
         &self,
         session_id: &str,
+        caller_user_id: &str,
         chunk_index: u32,
         chunk_hash: &str,
         data: &[u8],
     ) -> Result<(), ForgeError> {
+        // The session must exist and be owned by the caller.
+        let db_session = self
+            .db
+            .get_upload_session(session_id)
+            .await?
+            .ok_or_else(|| {
+                ForgeError::NotFound(format!("Upload session {} not found", session_id))
+            })?;
+        if db_session.owner_type != "user" || db_session.owner_id != caller_user_id {
+            return Err(ForgeError::Forbidden(
+                "Upload session does not belong to the calling user".to_string(),
+            ));
+        }
+
         // Validate chunk hash
         let actual_hash = blake3::hash(data).to_hex().to_string();
         if actual_hash != chunk_hash {
@@ -121,7 +141,9 @@ impl ArtifactService {
             )));
         }
 
-        // Check session exists
+        // Update in-memory session bookkeeping when the session is active in
+        // this process (it may predate a restart; the DB check above is
+        // authoritative).
         let mut sessions = self.active_sessions.write().await;
         if let Some(session) = sessions.get_mut(session_id) {
             session
@@ -138,9 +160,15 @@ impl ArtifactService {
     }
 
     /// Finalizes an upload session by recording the verified artifact manifest and adjusting quotas.
+    ///
+    /// Security (P1-1): the caller must own the session and the manifest must
+    /// belong to the session's artifact. Previously any caller knowing a
+    /// session id could finalize it — charging the session creator's quota
+    /// and injecting an attacker-chosen manifest into the store.
     pub async fn finalize_upload(
         &self,
         session_id: &str,
+        caller_user_id: &str,
         manifest: ArtifactManifest,
     ) -> Result<StoredArtifactManifest, ForgeError> {
         manifest
@@ -154,6 +182,17 @@ impl ArtifactService {
             .ok_or_else(|| {
                 ForgeError::NotFound(format!("Upload session {} not found", session_id))
             })?;
+
+        if db_session.owner_type != "user" || db_session.owner_id != caller_user_id {
+            return Err(ForgeError::Forbidden(
+                "Upload session does not belong to the calling user".to_string(),
+            ));
+        }
+        if manifest.artifact_id != db_session.artifact_id {
+            return Err(ForgeError::BadRequest(
+                "Manifest artifact_id does not match the upload session".to_string(),
+            ));
+        }
 
         // Put manifest in content-addressed store
         let manifest_id = self

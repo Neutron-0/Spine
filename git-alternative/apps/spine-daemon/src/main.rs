@@ -98,6 +98,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(parse_secret_key)
         .unwrap_or(*DEFAULT_SECRET_KEY);
 
+    // Security: refuse the public development default signing key under
+    // production deployment profiles (SPINE_DEPLOYMENT_PROFILE mirrors the
+    // spine-api profile env var). The default key is published in this
+    // repository, so a daemon running with it accepts forged capability
+    // tickets. Provide --secret-key matching the forge's configured key.
+    let deployment_profile = std::env::var("SPINE_DEPLOYMENT_PROFILE")
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    if matches!(
+        deployment_profile.as_str(),
+        "core-forge-v1" | "core-forge" | "production" | "prod"
+    ) && secret == *DEFAULT_SECRET_KEY
+    {
+        return Err(
+            "refusing to start: SPINE_DEPLOYMENT_PROFILE indicates a production profile, but \
+             --secret-key is unset and equals the public development default. Provide a unique \
+             --secret-key matching the forge's configured capability-ticket key."
+                .into(),
+        );
+    }
+
     // Configure Key Registry
     let key_registry = Arc::new(KeyRegistry::new());
     if let Some(auth_path) = &args.authorized_keys {

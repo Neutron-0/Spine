@@ -512,6 +512,21 @@ impl Database for InMemoryDatabase {
         Ok(state.repositories.get(id).cloned())
     }
 
+    async fn get_repository_by_native_id(
+        &self,
+        native_repo_id: &str,
+    ) -> Result<Option<ForgeRepository>, ForgeError> {
+        let state = self
+            .state
+            .read()
+            .map_err(|e| ForgeError::Internal(e.to_string()))?;
+        Ok(state
+            .repositories
+            .values()
+            .find(|r| r.native_repo_id == native_repo_id)
+            .cloned())
+    }
+
     async fn get_repository_by_owner_name(
         &self,
         owner: &str,
@@ -1949,6 +1964,31 @@ impl Database for InMemoryDatabase {
             }
         }
         Ok(None)
+    }
+
+    async fn is_chunk_linked_to_repo(
+        &self,
+        repository_id: &str,
+        chunk_hash: &str,
+    ) -> Result<bool, ForgeError> {
+        let state = self
+            .state
+            .read()
+            .map_err(|e| ForgeError::Internal(e.to_string()))?;
+        let needle = format!("\"chunk_hash\":\"{}\"", chunk_hash);
+        for ((repo, _oid), object_id) in state.lfs_objects_by_repo_oid.iter() {
+            if repo != repository_id {
+                continue;
+            }
+            if let Some(object) = state.lfs_objects.get(object_id) {
+                if let Some(manifest) = state.manifests.get(&object.manifest_id) {
+                    if manifest.manifest_json.contains(&needle) {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        Ok(false)
     }
 
     async fn delete_lfs_object(&self, repository_id: &str, oid: &str) -> Result<bool, ForgeError> {

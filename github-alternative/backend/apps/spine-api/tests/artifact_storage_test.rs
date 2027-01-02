@@ -144,7 +144,7 @@ async fn test_resumable_upload_session_chunk_by_chunk() {
 
     // Upload chunk 0
     service
-        .upload_chunk(&session.id, 0, &chunk1_hash, &chunk1_data)
+        .upload_chunk(&session.id, "user_carol", 0, &chunk1_hash, &chunk1_data)
         .await
         .expect("Chunk 0 upload should succeed");
 
@@ -152,6 +152,7 @@ async fn test_resumable_upload_session_chunk_by_chunk() {
     let bad_hash_err = service
         .upload_chunk(
             &session.id,
+            "user_carol",
             1,
             "00000000000000000000000000000000",
             &chunk2_data,
@@ -162,7 +163,7 @@ async fn test_resumable_upload_session_chunk_by_chunk() {
 
     // Upload chunk 1
     service
-        .upload_chunk(&session.id, 1, &chunk2_hash, &chunk2_data)
+        .upload_chunk(&session.id, "user_carol", 1, &chunk2_hash, &chunk2_data)
         .await
         .expect("Chunk 1 upload should succeed");
 
@@ -191,7 +192,7 @@ async fn test_resumable_upload_session_chunk_by_chunk() {
     .unwrap();
 
     let stored = service
-        .finalize_upload(&session.id, manifest)
+        .finalize_upload(&session.id, "user_carol", manifest)
         .await
         .expect("Finalization should succeed");
 
@@ -206,4 +207,173 @@ async fn test_resumable_upload_session_chunk_by_chunk() {
     let mut expected = chunk1_data;
     expected.extend_from_slice(&chunk2_data);
     assert_eq!(reconstructed, expected);
+}
+
+/// Security regression (P1-1): chunk uploads must reject unknown sessions and
+/// sessions owned by other users; previously chunks were stored for any
+/// caller against any (or no) session.
+#[tokio::test]
+async fn test_upload_chunk_rejects_unknown_session_and_foreign_owner() {
+    let tmp = tempdir().unwrap();
+    let db = Arc::new(InMemoryDatabase::new());
+    let store = Arc::new(LocalArtifactStore::new(tmp.path().join("artifacts")).unwrap());
+    let service = ArtifactService::new(db.clone(), store);
+
+    let data = vec![0xCC; 64];
+    let hash = blake3::hash(&data).to_hex().to_string();
+
+    // Unknown session -> NotFound (previously: stored anyway).
+    let err = service
+        .upload_chunk("no-such-session", "user_carol", 0, &hash, &data)
+        .await
+        .expect_err("unknown session must be rejected");
+    assert!(
+        matches!(err, ForgeError::NotFound(_)),
+        "expected NotFound, got {:?}",
+        err
+    );
+
+    // Session owned by another user -> Forbidden.
+    let session = service
+        .create_upload_session(
+            "user",
+            "user_bob",
+            "obj.bin",
+            64,
+            64,
+            DurabilityPolicy::SingleCopy,
+            3600,
+        )
+        .await
+        .expect("session creation should succeed");
+    let err = service
+        .upload_chunk(&session.id, "user_carol", 0, &hash, &data)
+        .await
+        .expect_err("foreign session must be rejected");
+    assert!(
+        matches!(err, ForgeError::Forbidden(_)),
+        "expected Forbidden, got {:?}",
+        err
+    );
+
+    // The owner can upload.
+    service
+        .upload_chunk(&session.id, "user_bob", 0, &hash, &data)
+        .await
+        .expect("owner upload must succeed");
+}
+
+/// Security regression (P1-1): finalize must reject foreign owners and
+/// manifests whose artifact_id does not match the session's artifact.
+#[tokio::test]
+async fn test_finalize_rejects_foreign_owner_and_artifact_mismatch() {
+    let tmp = tempdir().unwrap();
+    let db = Arc::new(InMemoryDatabase::new());
+    let store = Arc::new(LocalArtifactStore::new(tmp.path().join("artifacts")).unwrap());
+    let service = ArtifactService::new(db.clone(), store);
+
+    let data = vec![0xDD; 64];
+    let hash = blake3::hash(&data).to_hex().to_string();
+
+    let session = service
+        .create_upload_session(
+            "user",
+            "user_bob",
+            "obj.bin",
+            64,
+            64,
+            DurabilityPolicy::SingleCopy,
+            3600,
+        )
+        .await
+        .expect("session creation should succeed");
+
+    let manifest_for = |artifact: &str| {
+        spine_artifact::ArtifactManifest::new(
+            artifact.to_string(),
+            hash.clone(),
+            64,
+            64,
+            vec![spine_artifact::ChunkEntry {
+                index: 0,
+                offset: 0,
+                length: 64,
+                chunk_hash: hash.clone(),
+            }],
+            None,
+        )
+        .unwrap()
+    };
+
+    // Foreign owner -> Forbidden.
+    let err = service
+        .finalize_upload(&session.id, "user_carol", manifest_for("obj.bin"))
+        .await
+        .expect_err("foreign finalize must be rejected");
+    assert!(
+        matches!(err, ForgeError::Forbidden(_)),
+        "expected Forbidden, got {:?}",
+        err
+    );
+
+    // Owner but wrong artifact_id -> BadRequest.
+    let err = service
+        .finalize_upload(&session.id, "user_bob", manifest_for("other.bin"))
+        .await
+        .expect_err("artifact mismatch must be rejected");
+    assert!(
+        matches!(err, ForgeError::BadRequest(_)),
+        "expected BadRequest, got {:?}",
+        err
+    );
+
+    // Owner + matching artifact -> success.
+    service
+        .finalize_upload(&session.id, "user_bob", manifest_for("obj.bin"))
+        .await
+        .expect("owner finalize with matching artifact must succeed");
+}
+
+/// Security regression (P2-2): chunk linkage must only match manifests linked
+/// to the requesting repository via lfs_objects — the global chunk store must
+/// not become a cross-repo read primitive.
+#[tokio::test]
+async fn test_chunk_linkage_confines_chunk_access_to_owning_repo() {
+    let db = InMemoryDatabase::new();
+    let hash_a = blake3::hash(b"chunk-a").to_hex().to_string();
+    let hash_b = blake3::hash(b"chunk-b").to_hex().to_string();
+
+    let manifest = spine_api::core::types::StoredArtifactManifest {
+        id: "man_1".to_string(),
+        artifact_id: "art_1".to_string(),
+        whole_object_hash: hash_a.clone(),
+        total_size: 7,
+        chunk_size: 7,
+        chunk_count: 1,
+        content_type: None,
+        manifest_json: serde_json::json!({
+            "artifact_id": "art_1",
+            "chunks": [{ "index": 0, "chunk_hash": hash_a }]
+        })
+        .to_string(),
+        created_at_nanos: 0,
+    };
+    db.save_artifact_manifest(manifest).await.unwrap();
+    db.save_lfs_object(spine_api::core::types::LfsObject {
+        id: "lfs_1".to_string(),
+        repository_id: "repo_a".to_string(),
+        oid: "obj_a".to_string(),
+        size_bytes: 7,
+        manifest_id: "man_1".to_string(),
+        created_at_nanos: 0,
+    })
+    .await
+    .unwrap();
+
+    // Linked repo + own chunk -> true.
+    assert!(db.is_chunk_linked_to_repo("repo_a", &hash_a).await.unwrap());
+    // Different repo -> false (cross-repo read blocked).
+    assert!(!db.is_chunk_linked_to_repo("repo_b", &hash_a).await.unwrap());
+    // Chunk not referenced by any linked manifest -> false.
+    assert!(!db.is_chunk_linked_to_repo("repo_a", &hash_b).await.unwrap());
 }

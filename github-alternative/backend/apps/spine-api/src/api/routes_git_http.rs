@@ -17,6 +17,20 @@ use spine_object_store::CompositeObjectStore;
 use std::fs;
 use std::path::PathBuf;
 
+/// Security (P2-4): bound receive-pack concurrency and size. The handler
+/// streams the push to a tempfile and then materializes the pack in RAM for
+/// ingestion; 16 concurrent 1 GiB pushes would OOM a 4 GB host. Two
+/// concurrent receive-packs with a 256 MiB cap bound this to ~512 MiB.
+/// Full streaming (reader-based pack ingest) is tracked as a follow-up.
+const RECEIVE_PACK_MAX_BYTES: u64 = 256 * 1024 * 1024; // 256 MiB
+const RECEIVE_PACK_MAX_CONCURRENT: usize = 2;
+
+static RECEIVE_PACK_SLOTS: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
+
+fn receive_pack_slots() -> &'static tokio::sync::Semaphore {
+    RECEIVE_PACK_SLOTS.get_or_init(|| tokio::sync::Semaphore::new(RECEIVE_PACK_MAX_CONCURRENT))
+}
+
 #[derive(Debug, Deserialize)]
 pub struct InfoRefsQuery {
     pub service: Option<String>,
@@ -266,9 +280,11 @@ pub async fn git_info_refs(
             .await
             .is_err()
         {
-            if caller.is_none() {
-                return unauthorized_response();
-            }
+            // Security (P3-4): anonymous callers get the same 404 as
+            // authenticated non-collaborators so private-repo existence is
+            // not leaked via a 401 challenge. Documented git flows
+            // authenticate preemptively (user:token@host), so the challenge
+            // is not required for legitimate access.
             return (StatusCode::NOT_FOUND, "Repository not found\n").into_response();
         }
 
@@ -385,9 +401,8 @@ pub async fn git_upload_pack(
         .await
         .is_err()
     {
-        if caller.is_none() {
-            return unauthorized_response();
-        }
+        // Security (P3-4): anonymous callers get the same 404 as
+        // authenticated non-collaborators (no existence leak via 401).
         return (StatusCode::NOT_FOUND, "Repository not found\n").into_response();
     }
 
@@ -488,10 +503,24 @@ pub async fn git_receive_pack(
         }
     };
 
+    // 4b. Security (P2-4): bounded receive-pack concurrency — the handler
+    // materializes the pushed pack in RAM (see RECEIVE_PACK_SLOTS).
+    let _pack_slot = match receive_pack_slots().try_acquire() {
+        Ok(permit) => permit,
+        Err(_) => {
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                [(axum::http::header::RETRY_AFTER, "5")],
+                "Too many concurrent repository pushes. Please retry shortly.\n",
+            )
+                .into_response();
+        }
+    };
+
     // 5. Stream body into bounded tempfile on disk
     let (tempfile, total_bytes, _digest) = match crate::api::streaming::stream_body_to_tempfile(
         body,
-        crate::api::streaming::DEFAULT_MAX_UPLOAD_BYTES,
+        RECEIVE_PACK_MAX_BYTES,
         crate::api::streaming::DEFAULT_STREAM_TIMEOUT,
     )
     .await
@@ -957,4 +986,46 @@ pub async fn process_git_receive_pack(
     })?;
 
     Ok(resp_bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The tests share the process-global slot semaphore; serialize them so
+    // permit-count assertions are deterministic under parallel execution.
+    static TEST_MUTEX: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Security regression (P2-4): receive-pack concurrency must be bounded
+    /// and the size cap must stay small enough that concurrent in-RAM packs
+    /// cannot exhaust a modest host.
+    #[test]
+    fn receive_pack_slots_are_bounded() {
+        let _guard = TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(RECEIVE_PACK_MAX_CONCURRENT >= 1);
+        assert!(RECEIVE_PACK_MAX_CONCURRENT <= 4);
+        assert!(RECEIVE_PACK_MAX_BYTES <= 256 * 1024 * 1024);
+        // Worst-case concurrent in-RAM packs stay within 1 GiB.
+        assert!(
+            (RECEIVE_PACK_MAX_CONCURRENT as u64) * RECEIVE_PACK_MAX_BYTES <= 1024 * 1024 * 1024
+        );
+
+        let slots = receive_pack_slots();
+        assert_eq!(
+            slots.available_permits(),
+            RECEIVE_PACK_MAX_CONCURRENT as usize
+        );
+    }
+
+    #[tokio::test]
+    async fn receive_pack_slots_exhaust_under_concurrency() {
+        let _guard = TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let slots = receive_pack_slots();
+        let mut held = Vec::new();
+        for _ in 0..RECEIVE_PACK_MAX_CONCURRENT {
+            held.push(slots.try_acquire().expect("permit available"));
+        }
+        assert!(slots.try_acquire().is_err(), "no permit may remain");
+        drop(held);
+    }
 }

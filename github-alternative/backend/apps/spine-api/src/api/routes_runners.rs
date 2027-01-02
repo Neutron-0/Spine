@@ -82,11 +82,20 @@ fn extract_runner_auth(headers: &HeaderMap) -> Result<(&str, &str), ForgeError> 
 
 pub async fn register_runner(
     State(state): State<AppState>,
+    headers: HeaderMap,
     user: Option<Extension<User>>,
     Json(payload): Json<RegisterRunnerRequest>,
 ) -> Result<impl IntoResponse, ForgeError> {
-    let Extension(_caller) =
+    let Extension(caller) =
         user.ok_or_else(|| ForgeError::Unauthorized("Authentication required".into()))?;
+
+    // Security (P0-1): runner registration is admin-only. Previously any
+    // authenticated user could register a runner with arbitrary labels and
+    // then acquire jobs — including the plaintext CI secrets of every
+    // repository whose queued jobs matched those labels. Runner tokens are
+    // issued here, so keeping registration admin-gated keeps the fleet
+    // admin-managed.
+    crate::api::routes_admin::verify_admin_auth(&state, &headers, Some(&caller)).await?;
 
     let mut permit = state.consistency_barrier.acquire_write_permit().await?;
     permit.verify_active().await?;

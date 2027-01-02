@@ -37,7 +37,11 @@ pub struct ReleaseMaintenanceResponse {
 /// 2. Valid active Personal Access Token (PAT) with explicit "admin", "system:admin", or "*" scope.
 ///
 /// Plain usernames (such as "admin", "admin-dev", or "notadmin") do NOT grant administrative access.
-async fn verify_admin_auth(
+/// Verifies an administrative credential: either the configured
+/// `SPINE_ADMIN_TOKEN`/`ADMIN_TOKEN` (env or `SPINE_ADMIN_TOKEN_FILE`) or a
+/// personal access token carrying an explicit admin scope. Shared with the
+/// runner-registration gate (security: P0-1).
+pub(crate) async fn verify_admin_auth(
     state: &AppState,
     headers: &HeaderMap,
     _caller: Option<&User>,

@@ -226,6 +226,35 @@ pub async fn run_migration(
         caller.username.to_lowercase(),
         req.target_name.to_lowercase()
     );
+
+    // Security (P2-6): refuse to write into a native storage directory that
+    // already belongs to a different account. Without this check, a user
+    // whose username contains '_' (e.g. "bob_x" migrating to "repo") could
+    // overwrite the object store of "bob/x_repo".
+    if let Some(existing) = state
+        .db
+        .get_repository_by_native_id(&native_repo_id)
+        .await
+        .map_err(|e| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Migration error: {}", e),
+            )
+        })?
+    {
+        let same_owner = existing
+            .owner_username
+            .eq_ignore_ascii_case(&caller.username)
+            && existing.normalized_name.eq(&req.target_name.to_lowercase());
+        if !same_owner {
+            return Err((
+                StatusCode::FORBIDDEN,
+                "Target native repository id is already provisioned for a different owner"
+                    .to_string(),
+            ));
+        }
+    }
+
     let target_dir = storage_root.join("repos").join(&native_repo_id);
 
     let policy = AttributionPolicy {

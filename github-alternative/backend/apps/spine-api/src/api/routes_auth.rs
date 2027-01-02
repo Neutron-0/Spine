@@ -79,6 +79,28 @@ pub async fn register(
     State(state): State<AppState>,
     Json(payload): Json<RegisterRequest>,
 ) -> Result<impl IntoResponse, ForgeError> {
+    // Security (P3-2): bound account creation. The endpoint previously had
+    // no rate limit at all (unbounded mass-registration). Per-IP limiting
+    // would require connection-info wiring; the global + per-email caps
+    // bound the abuse until then.
+    if !state
+        .rate_limiter
+        .check_and_record("register_global", 60, 60)
+    {
+        return Err(ForgeError::RateLimited(
+            "Too many registration attempts. Please retry later.".into(),
+        ));
+    }
+    if !state.rate_limiter.check_and_record(
+        &format!("register_email_{}", payload.email.trim().to_lowercase()),
+        5,
+        3600,
+    ) {
+        return Err(ForgeError::RateLimited(
+            "Too many registration attempts for this email. Please retry later.".into(),
+        ));
+    }
+
     let _permit = state.consistency_barrier.acquire_write_permit().await?;
     let username = payload.username.trim();
     if username.len() < 3 || username.len() > 32 {
@@ -190,7 +212,17 @@ pub async fn login(
         ));
     }
 
-    // Rate limiting
+    // Rate limiting: global cap on total attempts plus the per-username cap
+    // (which protects each account's password-hash budget). Security (P3-2):
+    // the global cap bounds aggregate brute force; per-IP limiting remains a
+    // follow-up (needs connection-info wiring). Residual: an attacker who
+    // knows a username can still exhaust its per-username window (lockout
+    // nuisance) — tracked, not fixed here.
+    if !state.rate_limiter.check_and_record("login_global", 100, 60) {
+        return Err(ForgeError::RateLimited(
+            "Too many login attempts. Please wait before retrying.".into(),
+        ));
+    }
     if !state
         .rate_limiter
         .check_and_record(&format!("login_{}", login_str.to_lowercase()), 5, 60)

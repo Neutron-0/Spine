@@ -106,6 +106,35 @@ impl PgDatabase {
     }
 }
 
+/// Maps a `forge_repositories` row (column order used by the SELECT queries
+/// in this module) into a `ForgeRepository`.
+fn map_forge_repository_row(r: &sqlx::postgres::PgRow) -> ForgeRepository {
+    let policy_str: String = r.get(10);
+    let policy = match policy_str.as_str() {
+        "SingleCopy" | "SINGLE_COPY" => spine_cluster::durability::DurabilityPolicy::SingleCopy,
+        "TwoCopies" | "TWO_COPIES" => spine_cluster::durability::DurabilityPolicy::TwoCopies,
+        _ => spine_cluster::durability::DurabilityPolicy::ThreeCopies,
+    };
+    let status_str: String = r.get(11);
+    ForgeRepository {
+        id: r.get(0),
+        owner_user_id: r.get(1),
+        owner_username: r.get(2),
+        owner_org_id: r.get(3),
+        name: r.get(4),
+        normalized_name: r.get(5),
+        description: r.get(6),
+        is_private: r.get(7),
+        default_branch: r.get(8),
+        native_repo_id: r.get(9),
+        durability_policy: policy,
+        provisioning_status: ProvisioningStatus::from_str_lossy(&status_str),
+        created_at_nanos: r.get(12),
+        updated_at_nanos: r.get(13),
+        archived: r.get(14),
+    }
+}
+
 #[async_trait]
 impl Database for PgDatabase {
     async fn ping(&self) -> Result<(), ForgeError> {
@@ -625,6 +654,19 @@ impl Database for PgDatabase {
         } else {
             Ok(None)
         }
+    }
+
+    async fn get_repository_by_native_id(
+        &self,
+        native_repo_id: &str,
+    ) -> Result<Option<ForgeRepository>, ForgeError> {
+        let query = "SELECT id, owner_user_id, owner_username, owner_org_id, name, normalized_name, description, is_private, default_branch, native_repo_id, durability_policy, provisioning_status, created_at_nanos, updated_at_nanos, archived FROM forge_repositories WHERE native_repo_id = $1 LIMIT 1";
+        let row = sqlx::query(query)
+            .bind(native_repo_id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| ForgeError::Internal(e.to_string()))?;
+        Ok(row.as_ref().map(map_forge_repository_row))
     }
 
     async fn get_repository_by_owner_name(
@@ -2921,6 +2963,30 @@ impl Database for PgDatabase {
             manifest_json: r.get(7),
             created_at_nanos: r.get(8),
         }))
+    }
+
+    async fn is_chunk_linked_to_repo(
+        &self,
+        repository_id: &str,
+        chunk_hash: &str,
+    ) -> Result<bool, ForgeError> {
+        // Chunk hashes are blake3 hex (LIKE-safe characters). Match the exact
+        // serialized JSON field to avoid prefix/suffix collisions.
+        let pattern = format!("%\"chunk_hash\":\"{}\"%", chunk_hash);
+        let query = r#"
+            SELECT 1
+            FROM lfs_objects lo
+            JOIN artifact_manifests m ON lo.manifest_id = m.id
+            WHERE lo.repository_id = $1 AND m.manifest_json LIKE $2
+            LIMIT 1
+        "#;
+        let row = sqlx::query(query)
+            .bind(repository_id)
+            .bind(&pattern)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| ForgeError::Internal(e.to_string()))?;
+        Ok(row.is_some())
     }
 
     async fn delete_lfs_object(&self, repository_id: &str, oid: &str) -> Result<bool, ForgeError> {

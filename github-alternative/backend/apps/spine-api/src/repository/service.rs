@@ -56,6 +56,25 @@ impl RepositoryService {
         let native_repo_id = format!("{}_{}", creator.username.to_lowercase(), normalized);
         let policy = durability.unwrap_or(DurabilityPolicy::ThreeCopies);
 
+        // Security (P2-6): usernames may contain '_', so ("<user>", "<repo>")
+        // pairs are not injective — ("bob", "x_repo") and ("bob_x", "repo")
+        // would claim the same storage directory. Reject a native id that is
+        // already taken so a second account can never silently share (and
+        // thereby read/write) a victim's object store. Residual: a strict
+        // DB unique index would also close the concurrent-creation race;
+        // adding one requires deduplicating existing deployments first.
+        if self
+            .db
+            .get_repository_by_native_id(&native_repo_id)
+            .await?
+            .is_some()
+        {
+            return Err(ForgeError::BadRequest(
+                "A repository with this native identifier already exists; choose a different name"
+                    .to_string(),
+            ));
+        }
+
         let repo = ForgeRepository {
             id: repo_id.clone(),
             owner_user_id: creator.id.clone(),

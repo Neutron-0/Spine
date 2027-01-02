@@ -751,7 +751,20 @@ async fn main() -> anyhow::Result<()> {
                 }
             }
 
-            let is_file_delivery = target_token_file.is_some() || resolved_password_file.is_some();
+            // Security (P1-2): bootstrap credentials must never be emitted to
+            // stdout/logs. When no output destination is configured, write both
+            // secrets to a `certs/` directory with 0600 permissions and print
+            // only the file locations.
+            let (target_token_file, resolved_password_file) =
+                if target_token_file.is_none() && resolved_password_file.is_none() {
+                    let dir = PathBuf::from("certs");
+                    (
+                        Some(dir.join("admin_token")),
+                        Some(dir.join("admin_password")),
+                    )
+                } else {
+                    (target_token_file, resolved_password_file)
+                };
 
             if let Some(ref path) = target_token_file {
                 if let Some(parent) = path.parent() {
@@ -807,13 +820,12 @@ async fn main() -> anyhow::Result<()> {
             println!("  User ID:       {}", user_id);
             println!("  Username:      {}", username);
             println!("  Email:         {}", email);
-            if is_file_delivery {
-                println!("  Password:      [SECURELY WRITTEN TO FILE - SUPPRESSED FROM STDOUT]");
-                println!("  Admin Token:   [SECURELY WRITTEN TO FILE - SUPPRESSED FROM STDOUT]");
-            } else {
-                println!("  Password:      {}", raw_password);
-                println!("  Admin Token:   {}", raw_admin_token);
-            }
+            // Security (P1-2): credentials are always delivered via the
+            // protected files above; they are never printed. (Previously the
+            // no-file path printed the raw password and admin token to
+            // stdout, leaking them into container logs.)
+            println!("  Password:      [SECURELY WRITTEN TO FILE - SUPPRESSED FROM STDOUT]");
+            println!("  Admin Token:   [SECURELY WRITTEN TO FILE - SUPPRESSED FROM STDOUT]");
             if let Some(ref p) = target_token_file {
                 println!("  Token File:    {:?}", p);
             }
@@ -821,13 +833,8 @@ async fn main() -> anyhow::Result<()> {
                 println!("  Password File: {:?}", p);
             }
             println!();
-            if is_file_delivery {
-                println!("CRITICAL: Administrative credentials written to protected output files.");
-                println!("Verify file permissions (0600) and intake securely.");
-            } else {
-                println!("CRITICAL: Save this temporary generated password & token securely now.");
-                println!("They will NOT be displayed again and bootstrap cannot be re-executed.");
-            }
+            println!("CRITICAL: Administrative credentials written to protected output files.");
+            println!("Verify file permissions (0600) and intake securely.");
             println!(
                 "================================================================================"
             );
@@ -2823,8 +2830,18 @@ async fn run_server(args: Cli) -> anyhow::Result<()> {
     validate_public_origin(&public_origin, profile)?;
     spine_api::auth::validate_production_secrets(profile)?;
 
+    // Resolve the capability-ticket signing key BEFORE constructing state so a
+    // misconfigured/forgeable key aborts startup (security: P0-2).
+    let configured_secret = std::env::var("SPINE_AUTH_SECRET_KEY")
+        .ok()
+        .or_else(|| std::env::var("SPINE_LFS_SECRET").ok());
+    let auth_secret_key =
+        spine_api::core::resolve_auth_secret_key(&profile, configured_secret.as_deref())
+            .map_err(|e| anyhow::anyhow!("capability-ticket signing key error: {}", e))?;
+
     let state = AppState {
         profile,
+        auth_secret_key,
         db: Arc::clone(&db),
         permissions: Arc::clone(&permissions),
         repositories: Arc::clone(&repositories),
