@@ -40,6 +40,12 @@ paths = [
     '''(^|/)target/''',
     '''(^|/)dist/''',
     '''(^|/)github-alternative/backend/apps/spine-api/tests/''',
+    # Synthetic secret-scanner fixtures: test_secret_scanner.py contains the
+    # scanner's own mock PAT/AWS examples (variable names synthetic_pat /
+    # synthetic_aws); rotate_admin_secret.sh contains 20-char TEST_REVOKED_*
+    # self-test placeholders. Neither file holds real credential material.
+    '''(^|/)scripts/test_secret_scanner\.py$''',
+    '''(^|/)scripts/rotate_admin_secret\.sh$''',
 ]
 regexes = [
     '''4ac344ceb9efd42cf898aa55c5df05b22b07e05ec68661eb5271eb53dfbbef77''',
