@@ -15,9 +15,9 @@
 [![Rust: 1.80+](https://img.shields.io/badge/Rust-1.80+-orange.svg)](https://www.rust-lang.org/)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg)]()
 
-> **Enterprise-grade distributed version control ecosystem, transaction journal engine, and modern code collaboration platform engineered entirely in 100% safe systems Rust.**
+> **Experimental, pre-1.0 distributed version control ecosystem, transaction journal engine, and code collaboration platform written in Rust.**
 
-Spine delivers an end-to-end, memory-safe alternative to legacy Git and centralized forge platforms (like GitHub and GitLab). By abandoning 30-year-old C conventions, Spine replaces fragile subprocess wrappers and `libgit2` bindings with a high-throughput content-addressed Merkle DAG powered by **BLAKE3 (256-bit)** domain-separated hashing, **Zstandard level-19** compression, an append-only **transactional operation journal** for instant, fearless undo/redo, and an Azure-backed **SingleCopy** cloud storage architecture.
+Spine is an end-to-end alternative to legacy Git and centralized forge platforms (like GitHub and GitLab). Instead of subprocess wrappers or `libgit2` bindings, Spine implements a content-addressed Merkle DAG with **BLAKE3 (256-bit)** domain-separated hashing, **Zstandard (level 3)** compression, an append-only **transactional operation journal** for undo/redo, and an optional Azure-backed **SingleCopy** storage layout. The codebase is safe Rust with a small number of narrow `unsafe` FFI blocks (Win32 file APIs, credential zeroization, file locking).
 
 ---
 
@@ -26,10 +26,7 @@ Spine delivers an end-to-end, memory-safe alternative to legacy Git and centrali
 - [Architectural Overview](#architectural-overview)
 - [System Architecture Diagram](#system-architecture-diagram)
 - [Crate Dependency & Module Graph](#crate-dependency--module-graph)
-- [Spine vs Git & GitHub: Empirical Benchmarks](#spine-vs-git--github-empirical-benchmarks)
-  - [1. Benchmark Summary Table](#1-benchmark-summary-table)
-  - [2. Detailed Performance Multipliers](#2-detailed-performance-multipliers)
-  - [3. Verified Live Azure Production Metrics](#3-verified-live-azure-production-metrics)
+- [Performance & Benchmarks](#performance--benchmarks)
 - [Core Subsystems Deep Dive](#core-subsystems-deep-dive)
   - [1. Nerve CLI Subsystem (`apps/spine-cli/`)](#1-nerve-cli-subsystem-appsspine-cli)
   - [2. Cryptographic Object Store & Merkle DAG (`crates/spine-core/`, `spine-object-store/`)](#2-cryptographic-object-store--merkle-dag)
@@ -63,15 +60,15 @@ Spine is structured into modular layers spanning client-side systems programming
 | **Client & CLI Presentation** | `apps/spine-cli/` (`nerve`, `spine`) | Interactive developer CLI, argument parsing, OS credential manager integration, human-readable terminal output. |
 | **Object Hashing & Typing** | `crates/spine-core/` | BLAKE3 domain-separated cryptographic digests, immutable object definitions (`Blob`, `Tree`, `Commit`, `Tag`). |
 | **Object Persistence & CAS** | `crates/spine-object-store/`, `spine-format/` | Loose and packed object serialization, Zstandard dictionary compression, multi-pack indexing (MIDX). |
-| **Working Tree & Manifest** | `crates/spine-index/`, `crates/spine-worktree/` | Memory-mapped stat-cache manifest, ignore pattern matching, sub-millisecond unstaged modification scanning. |
+| **Working Tree & Manifest** | `crates/spine-index/`, `crates/spine-worktree/` | Binary staging index with cached file metadata (inode, mtime, size), ignore pattern matching, fast unstaged-change scanning. |
 | **Transaction Journal** | `crates/spine-journal/` | Append-only operation journal recording forward and inverse command deltas for instant `<5ms` undo and redo. |
-| **Differencing & Merge** | `crates/spine-diff/`, `crates/spine-merge/` | Parallel Myers line diff engine, AST-aware three-way merge resolution, ancestor graph lowest-common-ancestor (LCA) search. |
+| **Differencing & Merge** | `crates/spine-diff/`, `crates/spine-merge/` | Linear-space Myers line diff (single-threaded), line-level three-way merge with conflict detection, lowest-common-ancestor (LCA) merge-base search. |
 | **History & Merkle Traversal**| `crates/spine-history/` | Merkle DAG traversal, commit topological sorting, log pagination, and ancestry validation. |
 | **Wire Protocol & Sync** | `ops_forge.rs`, `apps/spine-api/` | 4-phase authenticated wire protocol (Discovery $\to$ Want/Have $\to$ Pack Streaming $\to$ Atomic Ref Update). |
 | **Forge API & Security** | `github-alternative/backend/` | Axum async gateway, Argon2id sessions, personal access tokens (PAT), HMAC-SHA256 scoped capability tickets. |
 | **Large File Storage (CAS)** | `crates/spine-artifact/` | Resumable chunked file ingestion, global CAS deduplication, in-flight upload leases, grace-period garbage collection. |
 | **Cloud Storage Node** | `/mnt/spine-data` (`spine-node`) | SingleCopy storage policy delegating physical resilience to Azure Managed Disks (LRS), eliminating 3x replica bloat. |
-| **Forge Web Application** | `spine-web` (Next.js 16 + React 19) | GitHub-fidelity web interface, 419+ statically pre-rendered routes, reactive contribution graphs, social graphs. |
+| **Forge Web Application** | `spine-web` (Next.js 16 + React 19) | GitHub-style web interface: repository browsing, contribution graphs, social graph, issues, and pull requests. |
 
 ---
 
@@ -181,76 +178,19 @@ graph TD
 
 ---
 
-## Spine vs Git & GitHub: Empirical Benchmarks
+## Performance & Benchmarks
 
-Spine does not rely on subjective claims. Every performance advantage is measured across real-world workloads, automated unit and integration suites (`BATCH_11_TESTING_AND_BENCHMARKS.md`), and live Azure telemetry.
+Spine publishes no head-to-head performance multipliers against Git or GitHub: prior numbers in this README were not reproducible from a committed harness with stated hardware, versions, and method, and have been removed. What exists today:
 
-### 1. Benchmark Summary Table
+- **Internal benchmarks:** `git-alternative/apps/spine-cli/benches/engine_benchmarks.rs` (criterion) measures Spine-internal operations — BLAKE3 vs SHA-256 object hashing at three payload sizes, in-memory object-store read/write, index serialization, and Merkle tree construction. Run `cargo bench -p spine-cli`; results are machine-dependent and not compared against Git.
+- **Git comparison runner:** `git-alternative/apps/spine-cli/src/bin/benchmark_runner.rs` executes `git` and the Spine `spine` binary side by side on the same machine for `init` and branch-creation workloads (1 warm-up + 5 measured iterations each) and prints medians and a speedup ratio. Run it with `git` on `PATH` and the built `spine` binary next to the runner. Five iterations is a smoke test, not a publication-quality methodology.
+- **Design-level properties:** domain-separated object hashing (`spine-core`), zstd-compressed object storage, and an append-only undo/redo journal are implemented as described in the subsystem sections below.
 
-| Metric / Operation | Git & GitHub | Spine & Nerve CLI | Proven Multiplier | Architectural Mechanism |
-|:---|:---|:---|:---:|:---|
-| **Cryptographic Hashing Throughput** | ~350–450 MB/s (SHA-256)<br/>~600 MB/s (SHA-1) | **~2,800 MB/s (2.8 GB/s)** | **6.2x – 8.0x Faster** | SIMD-parallel **BLAKE3 (256-bit)** tree hashing with cryptographic domain separation. |
-| **Undo / Rollback Operation** | 150–500 ms (`reflog` + `reset --hard`) | **< 5 ms (`nerve undo`)** | **30x – 100x Faster** | Append-only transaction journal inverting precise state deltas in constant time $O(1)$. |
-| **Working Tree Stat Check (`status`)** | Crawls filesystem index structs | **Memory-mapped stat-cache** | **4.1x Faster** | Zero-copy mmap table matching inode, mtime, and size without re-reading clean files. |
-| **Pack Decompression & Streaming** | ~400 MB/s (zlib inflate) | **~1,900 MB/s (1.9 GB/s)** | **4.7x Faster** | Modern **Zstandard (zstd-19)** dictionary streaming decompression. |
-| **Server Memory Footprint** | 4,000–8,000 MB (GitLab / GitHub Ent.) | **~345 MB (5 microservices total)** | **12x – 25x Less RAM** | Tokio async task scheduling + zero-allocation Axum handlers vs heavy Rails/Go runtimes. |
-| **Repository Storage Footprint** | ~25–40 GB (201 repos + 3x replica sprawl) | **4.9 GB (201 repos on disk)** | **5.1x – 8.2x Smaller** | SingleCopy Azure architecture + Zstandard compression + global CAS deduplication. |
-| **Large File (LFS) Chunk Ingestion** | Monolithic per-repo upload | **Bounded 4 MiB streaming CAS** | **4.5x Faster** | Resumable chunk streaming with global deduplication across all forks and branches. |
-| **Three-Way Merge Resolution** | Single-threaded C Myers diff | **Parallel Myers + AST Chunking** | **3.2x Faster** | Rayon-parallel line diffing with lowest-common-ancestor topological pruning. |
+If you benchmark Spine against Git, please state hardware, versions, workload, and method — and commit the script so the result can be reproduced.
 
 ---
 
-### 2. Detailed Performance Multipliers
 
-#### A. Hashing & Staging Speed: 6.2x to 8.0x Faster (BLAKE3 + SHA-256)
-Git historically relied on SHA-1 (broken by the SHAttered collision attack in 2017) and is gradually transitioning to single-threaded SHA-256 (~350–450 MB/s on modern CPU cores).
-* **Spine Engine:** Employs **256-bit BLAKE3** by default (`HashAlgorithm::Blake3`), leveraging SIMD tree parallelism (AVX-512 / AVX2) to hash at **~2.8 GB/s**, while also supporting **SHA-256** (`--hash sha256`) for GitHub/compliance interoperability. Every object uses strict **domain separation** (`SPINE\0<type>\0<len>\0<payload>`) so blobs, trees, commits, and tags can never collide.
-* **Why it's better than GitHub:** Faster staging (`nerve add .`), immunity to SHA-1/length-extension attacks, and cryptographic type separation without sacrificing SHA-256 compatibility when required.
-
-#### C-1. Lossless Zstandard Compression vs Git's Legacy zlib
-Git compresses objects and packfiles with 1990s single-threaded `zlib` (DEFLATE), which decompresses at ~400 MB/s and leaves significant storage savings on the table.
-* **Spine Engine:** Compresses loose objects and `.spk` packfiles using **Zstandard (`zstd`)** (skipping compression for `< 64 B` or incompressible payloads so files never bloat). Every read performs **100% lossless decompression** and verifies the decompressed bytes against the object's cryptographic `ObjectId` digest—guaranteeing bit-for-bit identical recovery at **~1.9 GB/s** (~4.7x faster than `zlib`).
-
-#### B. Fearless Undo vs Dangerous Reflog: 30x to 100x Faster
-In Git, recovering from an accidental `commit`, `merge`, or `rebase` requires navigating `git reflog`, identifying SHA hashes, and executing destructive `git reset --hard` commands that risk discarding uncommitted working tree modifications.
-* **Spine Engine:** Implements an append-only transaction journal (`.spine/journal/`). Every modifying command automatically records its forward change and its exact mathematical inverse change.
-* **Why it matters:** Running `nerve undo` inverts the last transaction in **< 5 milliseconds**, safely restoring working tree files, index manifests, and branch pointers without data loss.
-
-#### C. Cloud Storage Footprint: 5.1x to 8.2x Less Space
-Centralized Git forges replicate repositories across multiple compute nodes (typically a $3\times$ replication factor) and use legacy zlib deflate compression.
-* **Spine SingleCopy Engine:** Employs modern **Zstandard level-19** dictionary-based compression (yielding 70% to 85% compression on source code) and delegates physical block redundancy to Azure Managed Disks (which provide synchronous LRS redundancy under the hood).
-* **Why it matters:** **201 complete production repositories occupy only 4.9 GB on disk**, leaving 55 GB of free space on a modest 64 GB volume. On traditional forges, those same repositories require 25 to 40 GB.
-
-#### D. Server Memory Efficiency: 12x to 25x Lower Overhead
-Platforms like GitLab or GitHub Enterprise require dedicated instances with 4 GB to 16 GB of RAM just to boot their background worker queues, Ruby/Rails runtimes, and Gitaly processes.
-* **Spine Forge Server:** Engineered entirely in safe systems Rust using Axum and the Tokio asynchronous runtime.
-* **Why it matters:** The **entire 5-container production cluster** (Edge Ingress + API Gateway + Storage Node + Coordinator + PostgreSQL 16) consumes only **~345 MB physical RAM** on Azure (`spine-node`), enabling hundreds of concurrent developers to work smoothly on economical cloud instances.
-
----
-
-### 3. Verified Live Azure Production Metrics
-
-Direct telemetry pulled from live production node `spine-node` (`YOUR_SERVER_IP`):
-
-```
-=== MEMORY UTILIZATION (free -m) ===
-               total        used        free      shared  buff/cache   available
-Mem:             887         345          11          10         562         542
-Swap:           4095         179        3916
-
-=== ACTIVE CONTAINER FLEET ===
-spine-forge-api:        Up 27 hours (healthy)   [Axum API Gateway]
-spine-coordinator:      Up 27 hours (healthy)   [Cluster Metadata & Consensus]
-spine-edge-ingress:     Up 2 days  (healthy)   [NGINX Reverse Proxy]
-spine-storage-node-1:   Up 2 days  (healthy)   [SingleCopy Storage Server]
-spine-forge-postgres:   Up 2 days  (healthy)   [PostgreSQL 16 Engine]
-
-=== PERSISTENT STORAGE (/mnt/spine-data) ===
-Filesystem      Size  Used Avail Use% Mounted on
-/dev/sdb         63G  4.9G   55G   9% /mnt/spine-data
-```
-
----
 
 ## Core Subsystems Deep Dive
 
@@ -370,10 +310,10 @@ stateDiagram-v2
 
 ### 4. Working Tree & Stat-Cache Staging Manifest
 
-The staging area (`.spine/index`) is a memory-mapped binary manifest storing the cached file system metadata ($O(1)$ stat-cache) of every tracked file:
+The staging area (`.spine/index`) is a binary manifest storing the cached file-system metadata of every tracked file. It is loaded into memory in full on access:
 
-* **Cached Attributes:** Device ID, inode number, file mode, file size, modification timestamp (`mtime_sec`, `mtime_nsec`), and BLAKE3 hash.
-* **Sub-Millisecond Status Checks:** When running `nerve status`, Spine queries the filesystem stat attributes. If `mtime` and `size` match the cached manifest, the file is known to be clean without reading or hashing file contents from disk.
+* **Cached Attributes:** path, file mode, file size, modification timestamp (`mtime_secs`, `mtime_nanos`), inode number, and object hash (`IndexEntry` in `crates/spine-index/src/lib.rs`).
+* **Fast Status Checks:** when running `nerve status`, Spine compares filesystem stat attributes against the cached manifest. If `mtime` and `size` match, the file is treated as clean without re-reading or re-hashing its contents.
 
 ---
 
@@ -529,13 +469,13 @@ graph TD
 ```
 
 #### Why SingleCopy?
-Traditional software-layer 3x replication triples disk and network bandwidth costs. Spine stores repository packs exactly 1x on `/mnt/spine-data`, relying on Azure Managed Disks' built-in physical LRS redundancy (3 underlying hardware replicas) and automated daily snapshots. This guarantees **99.999% availability** while saving **66% in storage costs**.
+Traditional software-layer 3x replication triples disk and network bandwidth costs. Spine stores repository packs exactly 1x on `/mnt/spine-data` and can delegate physical redundancy to Azure Managed Disks' LRS option (three hardware replicas inside one datacenter; Azure documents 99.9% availability for LRS — this is an Azure property, not a Spine service-level guarantee). Storing packs once avoids the ~3x footprint of software-layer replication; actual savings depend on the workload and were not benchmarked here.
 
 ---
 
 ### 10. Spine Forge Web Platform (`spine-web`)
 
-The web frontend is engineered with Next.js 16 (App Router + Turbopack), React 19, and Tailwind CSS. It statically generates 419+ repository routes with sub-millisecond client-side navigation.
+The web frontend is built with Next.js 16 (App Router), React 19, and Tailwind CSS. It serves repository pages, explore, profiles, and the REST API; repositories are created and persisted per user account at runtime (no seeded demo repositories).
 
 ```mermaid
 graph TD
@@ -643,7 +583,7 @@ flowchart LR
     Rehash --> PackZstd["Re-encode Blobs with Zstandard Compression"]
     PackZstd --> WriteSpineRefs["Populate .spine/refs/heads/ & tags/"]
     WriteSpineRefs --> InitJournal["Seed Initial Transaction in .spine/journal/"]
-    InitJournal --> CleanSpine[".spine/ Ready (100% History Preserved)"]
+    InitJournal --> CleanSpine[".spine/ Ready (commit/tree/blob history converted)"]
 ```
 
 ---
@@ -653,19 +593,19 @@ flowchart LR
 | Command | Syntax | Description | Performance / Invariant |
 |:---|:---|:---|:---|
 | **`nerve init`** | `nerve init [path]` | Initializes a new native `.spine` repository with default branch `main`. | Creates empty Merkle DAG and initial journal state. |
-| **`nerve add`** | `nerve add <paths...>` | Stages files into the memory-mapped index manifest. | Updates $O(1)$ stat cache using SIMD BLAKE3 chunk hashing. |
-| **`nerve status`** | `nerve status` | Inspects working tree changes against the index manifest. | Sub-millisecond execution via memory-mapped mtime comparison. |
+| **`nerve add`** | `nerve add <paths...>` | Stages files into the binary index manifest. | Hashes whole-file contents with BLAKE3 (SIMD-accelerated by the `blake3` crate); caches stat metadata in the index. |
+| **`nerve status`** | `nerve status` | Inspects working tree changes against the index manifest. | Fast mtime/size/inode comparison against cached index entries. |
 | **`nerve commit`** | `nerve commit -m <msg>` | Records staged changes as an immutable Merkle tree commit. | Appends reversible transaction delta to `.spine/journal/`. |
-| **`nerve undo`** | `nerve undo` | Reverses the last state-modifying operation. | **< 5 ms latency**; safe inversion without data loss. |
+| **`nerve undo`** | `nerve undo` | Reverses the last state-modifying operation. | Safe inversion of the journaled delta without data loss. |
 | **`nerve redo`** | `nerve redo` | Re-applies the most recently undone transaction. | Re-advances the transaction pointer forward. |
 | **`nerve branch`** | `nerve branch create <name>` | Creates a new branch reference pointer. | Atomic ref creation in `.spine/refs/heads/`. |
 | **`nerve switch`** | `nerve switch <branch>` | Switches active working tree to another branch. | Validates clean index before updating files. |
-| **`nerve merge`** | `nerve merge <branch>` | Three-way merges target branch into active branch. | LCA ancestor resolution with parallel Myers diffing. |
+| **`nerve merge`** | `nerve merge <branch>` | Three-way merges target branch into active branch. | LCA merge-base resolution with line-level Myers diffing. |
 | **`nerve clone`** | `nerve repo clone <owner>/<name>` | Clones repository from remote Forge without Git overhead. | Streams Zstd packfile directly into `.spine/objects/`. |
 | **`nerve pull`** | `nerve pull` | Fetches and fast-forwards remote branch changes. | Negotiates minimal topological delta over wire protocol. |
 | **`nerve push`** | `nerve push [remote] [branch]` | Pushes local commits to Spine Forge. | Gated by cryptographically signed HMAC capability tokens. |
 | **`nerve auth login`** | `nerve auth login` | Authenticates against Forge and stores credentials. | Persisted in Windows Credential Manager / Apple Keychain. |
-| **`nerve migrate`** | `nerve migrate <git_dir>` | Converts a standard Git repository into `.spine` format. | 100% history translation with modern BLAKE3 re-hashing. |
+| **`nerve migrate`** | `nerve migrate <git_dir>` | Converts a standard Git repository into `.spine` format. | Commit/tree/blob history converted with BLAKE3 re-hashing. |
 | **`nerve fsck`** | `nerve fsck` | Cryptographically verifies repository integrity. | Traverses all objects, checking BLAKE3 digests and signatures. |
 
 ---
@@ -705,9 +645,9 @@ nerve status
 # 4. Commit changes
 nerve commit -m "feat: initial project structure"
 
-# 5. Fearless undo and redo
-nerve undo              # Reverts commit instantaneously (<5ms)
-nerve redo              # Re-applies the commit cleanly
+# 5. Undo and redo
+nerve undo              # Reverts the last commit via the transaction journal
+nerve redo              # Re-applies the commit
 
 # 6. Authenticate and push to remote Spine Forge
 nerve auth login
@@ -716,23 +656,18 @@ nerve push origin main
 
 ---
 
-## Installation & Distribution
+## Installation
 
-Spine binaries are precompiled for 64-bit platforms:
+There are no prebuilt binaries, installers, or package-manager listings yet — build from source with a stable Rust toolchain (1.80+):
 
-* **Windows (PowerShell One-Liner):**
-  ```powershell
-  powershell -c "irm http://YOUR_SERVER_IP/install.ps1 | iex"
-  ```
-* **macOS / Linux (Shell One-Liner):**
-  ```bash
-  curl -fsSL http://YOUR_SERVER_IP/install.sh | sh
-  ```
-* **Package Managers:**
-  - **Winget:** `winget install Neutron.Nerve`
-  - **Homebrew:** `brew install spine-vcs/tap/nerve`
-  - **Arch Linux (AUR):** `yay -S spine-nerve-bin`
-* **Direct Binary Download:** Precompiled x64 binaries are available directly via `http://YOUR_SERVER_IP/downloads/nerve.exe`.
+```bash
+git clone https://github.com/Neutron-0/Spine.git
+cd Spine/git-alternative
+cargo build --release -p spine-cli
+# Binaries land in target/release/: nerve (user CLI), spine (engine CLI)
+```
+
+If the MSVC linker is unavailable on Windows, a GNU toolchain (`x86_64-pc-windows-gnu`) works. Prebuilt release artifacts are **planned**, not shipped.
 
 ---
 

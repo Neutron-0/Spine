@@ -1,8 +1,8 @@
 # SPINE ARCHITECTURAL SPECIFICATION
 
-Spine is an enterprise-grade, high-performance distributed version control ecosystem and modern developer collaboration platform engineered entirely in safe systems Rust.
+Spine is an experimental, pre-1.0 distributed version control ecosystem and developer collaboration platform written in Rust (safe Rust with a small number of narrow `unsafe` FFI blocks for Win32 file APIs, credential zeroization, and file locking).
 
-This document describes the end-to-end architectural design, cryptographic storage engines, multi-tenant isolation boundaries, Git LFS data-flow pipelines, Nerve CLI synchronization wire protocols, and cloud infrastructure guarantees of Spine.
+This document describes the end-to-end architectural design, cryptographic storage engines, multi-tenant isolation boundaries, Git LFS data-flow pipelines, Nerve CLI synchronization wire protocols, and cloud infrastructure design of Spine.
 
 ---
 
@@ -451,7 +451,7 @@ sequenceDiagram
 
 ## 7. Azure Cloud SingleCopy Infrastructure & Durability Topology
 
-The production deployment of Spine operates on Microsoft Azure under a high-efficiency **SingleCopy** durability architecture designed to maximize disk performance and eliminate multi-node replication cost while leveraging Azure Managed Disks' built-in physical redundancy (99.999% availability).
+The reference deployment of Spine runs on Microsoft Azure under a **SingleCopy** durability layout: repository packs are stored once on a dedicated data disk, delegating physical redundancy to Azure Managed Disks' LRS option (three hardware replicas in one datacenter; Azure documents 99.9% availability for LRS — an Azure property, not a Spine guarantee).
 
 ### 7.1 Azure Resource Topology
 
@@ -515,7 +515,7 @@ flowchart TD
     end
 
     subgraph NextServer["Next.js 16 Server Architecture (Turbopack)"]
-        SSGEngine["Static Generation (419 Pre-Rendered Repo Routes)"]
+        SSGEngine["Static + Dynamic Page Rendering"]
         APIRoutes["REST API Layer (/api/v1/...)"]
         CacheLayer["Next.js Cache & Dynamic Data Loader"]
     end
