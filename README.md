@@ -658,16 +658,19 @@ nerve push origin main
 
 ## Installation
 
-There are no prebuilt binaries, installers, or package-manager listings yet — build from source with a stable Rust toolchain (1.80+):
+**Build from source (all platforms; the only fully supported path):** requires a stable Rust toolchain (1.80+) and Git.
 
 ```bash
 git clone https://github.com/Neutron-0/Spine.git
 cd Spine/git-alternative
 cargo build --release -p spine-cli
 # Binaries land in target/release/: nerve (user CLI), spine (engine CLI)
+# Or: cargo install --path apps/spine-cli --bin nerve
 ```
 
-If the MSVC linker is unavailable on Windows, a GNU toolchain (`x86_64-pc-windows-gnu`) works. Prebuilt release artifacts are **planned**, not shipped.
+If the MSVC linker is unavailable on Windows, a GNU toolchain (`x86_64-pc-windows-gnu`) works.
+
+**Prebuilt binaries:** the [`v0.2.0` release](https://github.com/Neutron-0/Spine/releases/tag/v0.2.0) carries a Windows x64 binary (`nerve-windows-x86_64.exe`). The `release-nerve.yml` workflow builds Linux (x86_64) and macOS (arm64/x86_64) assets on `v*` tag pushes, but those assets are **not** present in the `v0.2.0` release — Linux/macOS users should build from source. There are no winget/Homebrew/AUR listings. Note: the `v0.2.0` Windows binary's provenance cannot be independently verified against the tagged source from this repository (reproducible-build verification is planned).
 
 ---
 
