@@ -124,9 +124,11 @@ stated hardware, versions, and method, and were removed. What exists:
   Merkle tree construction. Run `cargo bench -p spine-cli`.
 - `git-alternative/apps/spine-cli/src/bin/benchmark_runner.rs`: side-by-side
   `git` vs `spine` timing across the core workloads (1 warm-up + 5 measured
-  iterations each). Caveats: small sample size, and its printed "Memory"
-  column is a hardcoded constant — nothing is measured. Treat it as a smoke
-  test.
+  iterations each; real commands on both sides for every workload, including
+  repack/gc). It aborts with a non-zero exit if any command fails. Caveat:
+  five iterations is a smoke test, not a publication-quality methodology;
+  portable peak-memory measurement is not implemented (earlier fabricated
+  memory figures were removed).
 
 If you benchmark Spine against Git, state hardware, versions, workload, and
 method — and commit the script so the result can be reproduced.
