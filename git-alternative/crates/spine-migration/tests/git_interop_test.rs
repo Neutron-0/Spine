@@ -293,6 +293,95 @@ fn test_archive_security_zip_slip_and_bomb_protection() {
     }
 }
 
+/// Security regression (RUSTSEC-2026-0545 class): encrypted zip entries must
+/// be refused before any entry data is read. zip 0.6 cannot write AES entries,
+/// so the fixture is a hand-crafted stored entry with the encryption
+/// general-purpose flag (bit 0) set; zip 0.6.6's `by_index` rejects flagged
+/// entries with `PASSWORD_REQUIRED` when no password is supplied, which
+/// `extract_zip_secure` must propagate as an error without writing anything.
+#[test]
+fn test_extract_zip_secure_refuses_encrypted_entries() {
+    let tmp = tempdir().unwrap();
+    let zip_path = tmp.path().join("encrypted-flagged.zip");
+
+    let name: &[u8] = b"secret.txt";
+    let data: &[u8] = b"hello";
+
+    // Local file header (stored, encryption flag set).
+    let mut local = Vec::new();
+    local.extend_from_slice(&0x04034b50u32.to_le_bytes()); // signature
+    local.extend_from_slice(&20u16.to_le_bytes()); // version needed
+    local.extend_from_slice(&0x0001u16.to_le_bytes()); // flags: encrypted
+    local.extend_from_slice(&0u16.to_le_bytes()); // method: stored
+    local.extend_from_slice(&0u16.to_le_bytes()); // mod time
+    local.extend_from_slice(&0u16.to_le_bytes()); // mod date
+    local.extend_from_slice(&0u32.to_le_bytes()); // crc-32 (not checked pre-read)
+    local.extend_from_slice(&(data.len() as u32).to_le_bytes()); // compressed size
+    local.extend_from_slice(&(data.len() as u32).to_le_bytes()); // uncompressed size
+    local.extend_from_slice(&(name.len() as u16).to_le_bytes());
+    local.extend_from_slice(&0u16.to_le_bytes()); // extra len
+    local.extend_from_slice(name);
+    local.extend_from_slice(data);
+
+    // Central directory entry.
+    let mut cd = Vec::new();
+    cd.extend_from_slice(&0x02014b50u32.to_le_bytes()); // signature
+    cd.extend_from_slice(&20u16.to_le_bytes()); // version made by
+    cd.extend_from_slice(&20u16.to_le_bytes()); // version needed
+    cd.extend_from_slice(&0x0001u16.to_le_bytes()); // flags: encrypted
+    cd.extend_from_slice(&0u16.to_le_bytes()); // method: stored
+    cd.extend_from_slice(&0u16.to_le_bytes()); // mod time
+    cd.extend_from_slice(&0u16.to_le_bytes()); // mod date
+    cd.extend_from_slice(&0u32.to_le_bytes()); // crc-32
+    cd.extend_from_slice(&(data.len() as u32).to_le_bytes()); // compressed size
+    cd.extend_from_slice(&(data.len() as u32).to_le_bytes()); // uncompressed size
+    cd.extend_from_slice(&(name.len() as u16).to_le_bytes());
+    cd.extend_from_slice(&0u16.to_le_bytes()); // extra len
+    cd.extend_from_slice(&0u16.to_le_bytes()); // comment len
+    cd.extend_from_slice(&0u16.to_le_bytes()); // disk number start
+    cd.extend_from_slice(&0u16.to_le_bytes()); // internal attrs
+    cd.extend_from_slice(&0u32.to_le_bytes()); // external attrs
+    cd.extend_from_slice(&0u32.to_le_bytes()); // local header offset
+    cd.extend_from_slice(name);
+
+    // End of central directory record.
+    let mut eocd = Vec::new();
+    eocd.extend_from_slice(&0x06054b50u32.to_le_bytes()); // signature
+    eocd.extend_from_slice(&0u16.to_le_bytes()); // disk number
+    eocd.extend_from_slice(&0u16.to_le_bytes()); // cd start disk
+    eocd.extend_from_slice(&1u16.to_le_bytes()); // entries on this disk
+    eocd.extend_from_slice(&1u16.to_le_bytes()); // total entries
+    eocd.extend_from_slice(&(cd.len() as u32).to_le_bytes());
+    eocd.extend_from_slice(&(local.len() as u32).to_le_bytes());
+    eocd.extend_from_slice(&0u16.to_le_bytes()); // comment len
+
+    let mut zip_bytes = local;
+    zip_bytes.extend_from_slice(&cd);
+    zip_bytes.extend_from_slice(&eocd);
+    std::fs::write(&zip_path, &zip_bytes).unwrap();
+
+    let extract_dir = tmp.path().join("encrypted-extracted");
+    let res = extract_zip_secure(&zip_path, &extract_dir, &ExtractionLimits::default());
+    assert!(res.is_err(), "encrypted entry must be refused");
+    match res {
+        // zip 0.6.6 rejects flagged entries at by_index with
+        // UnsupportedArchive(PASSWORD_REQUIRED); extract_zip_secure wraps it.
+        Err(ArchiveSecurityError::Zip(ref e)) => {
+            let msg = format!("{:?}", e);
+            assert!(
+                msg.contains("PASSWORD_REQUIRED")
+                    || msg.contains("ncrypted")
+                    || msg.contains("assword"),
+                "expected an encrypted-entry rejection, got: {}",
+                msg
+            );
+        }
+        other => panic!("Expected a zip rejection error, got: {:?}", other),
+    }
+    // Nothing may be written for the refused entry.
+    assert!(!extract_dir.join("secret.txt").exists());
+}
+
 #[test]
 fn test_platform_metadata_and_safe_attribution() {
     let tmp = tempdir().unwrap();

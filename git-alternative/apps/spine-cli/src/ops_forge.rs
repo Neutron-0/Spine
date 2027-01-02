@@ -721,6 +721,10 @@ pub async fn cmd_repo_clone(target: &str, dir: Option<&str>, host: Option<&str>)
     let cursor = std::io::Cursor::new(zip_bytes);
     let mut archive = zip::ZipArchive::new(cursor).context("Invalid ZIP archive from server")?;
     for i in 0..archive.len() {
+        // Encrypted entries abort the clone: zip 0.6.6's `by_index` rejects
+        // them with `PASSWORD_REQUIRED` when no password is supplied (this
+        // extractor never supplies one). Keeps the RUSTSEC-2026-0545 class
+        // unreachable here; full fix is the tracked zip >= 9 migration.
         let mut file = archive.by_index(i)?;
         let Some(enclosed) = file.enclosed_name().map(|p| p.to_path_buf()) else {
             continue;
@@ -1353,6 +1357,10 @@ pub async fn cmd_forge_pull(
     let mut updated = 0usize;
     let mut remote_files = std::collections::HashSet::new();
     for i in 0..archive.len() {
+        // Encrypted entries abort the clone: zip 0.6.6's `by_index` rejects
+        // them with `PASSWORD_REQUIRED` when no password is supplied (this
+        // extractor never supplies one). Keeps the RUSTSEC-2026-0545 class
+        // unreachable here; full fix is the tracked zip >= 9 migration.
         let mut file = archive.by_index(i)?;
         let Some(enclosed) = file.enclosed_name().map(|p| p.to_path_buf()) else {
             continue;

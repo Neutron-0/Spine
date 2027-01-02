@@ -157,6 +157,13 @@ pub fn extract_zip_secure<P: AsRef<Path>, D: AsRef<Path>>(
     let mut seen_entries = HashSet::new();
 
     for i in 0..count {
+        // Encrypted entries are refused here: zip 0.6.6's `by_index` returns
+        // `UnsupportedArchive(PASSWORD_REQUIRED)` for any entry with the
+        // encryption flag when no password is supplied (and this extractor
+        // never supplies one), so encrypted data is never read. This keeps
+        // the RUSTSEC-2026-0545 class (AES auth not verified on early-end or
+        // empty entry data) unreachable on this path; the full fix is the
+        // tracked zip >= 9 migration.
         let mut entry = archive.by_index(i)?;
         let name = entry.name().to_string();
 
